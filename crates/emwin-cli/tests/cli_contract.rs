@@ -1,9 +1,45 @@
+//! CLI failures keep stdout clean and help must not print credentials.
+//! Parsing alone cannot detect environment values exposed by rendered help.
 #![cfg(feature = "query")]
 
 use std::process::Command;
 
 fn command() -> Command {
     Command::new(env!("CARGO_BIN_EXE_emwin-cli"))
+}
+
+#[test]
+fn help_omits_configured_credentials() {
+    for command_name in [
+        "query",
+        #[cfg(feature = "server")]
+        "server",
+        #[cfg(feature = "alert-worker")]
+        "alert-worker",
+    ] {
+        let mut cmd = command();
+        for name in [
+            "EMWIN_OUTPUT_DIR",
+            "EMWIN_PASSWORD",
+            "EMWIN_DATABASE_URL",
+            "EMWIN_OPENAPI_AUTH_TOKEN",
+            "EMWIN_PERSIST_DATABASE_URL",
+            "EMWIN_APPRISE_API_URL",
+        ] {
+            cmd.env(name, "https://credential-marker@example.invalid");
+        }
+        let output = cmd
+            .args([command_name, "--help"])
+            .output()
+            .expect("CLI should run");
+        assert!(output.status.success());
+        for bytes in [output.stdout, output.stderr] {
+            assert!(
+                !String::from_utf8_lossy(&bytes).contains("credential-marker"),
+                "{command_name}"
+            );
+        }
+    }
 }
 
 #[test]

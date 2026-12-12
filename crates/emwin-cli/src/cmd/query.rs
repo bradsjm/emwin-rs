@@ -24,7 +24,7 @@ use std::path::PathBuf;
 #[derive(Debug, Args)]
 pub(crate) struct QueryOptions {
     /// Postgres database URL for archived metadata queries.
-    #[arg(long, env = "EMWIN_DATABASE_URL")]
+    #[arg(long, env = "EMWIN_DATABASE_URL", hide_env_values = true)]
     pub(crate) database_url: String,
     #[command(subcommand)]
     pub(crate) command: QueryCommand,
@@ -137,6 +137,7 @@ enum PreparedQueryCommand {
 
 #[derive(Debug, Args)]
 pub(crate) struct IncidentsArgs {
+    /// VTEC office identifier, for example KOAX.
     #[arg(long)]
     office: Option<String>,
     #[arg(long)]
@@ -200,6 +201,7 @@ pub(crate) struct ProductsArgs {
 
 #[derive(Debug, Args, Clone, Default)]
 pub(crate) struct ArchiveFilterArgs {
+    /// Quote patterns such as 'AFD*.TXT'. Only * is a wildcard.
     #[arg(long)]
     filename: Option<String>,
     #[arg(long)]
@@ -208,6 +210,7 @@ pub(crate) struct ArchiveFilterArgs {
     source: Option<String>,
     #[arg(long)]
     pil: Option<String>,
+    /// Parsed product family, for example nws_text_product.
     #[arg(long)]
     family: Option<String>,
     #[arg(long)]
@@ -216,6 +219,7 @@ pub(crate) struct ArchiveFilterArgs {
     container: Option<String>,
     #[arg(long)]
     wmo_prefix: Option<String>,
+    /// Product office code, for example OAX. Use --vtec-office for KOAX.
     #[arg(long)]
     office: Option<String>,
     #[arg(long)]
@@ -268,6 +272,7 @@ pub(crate) struct ArchiveFilterArgs {
     vtec_action: Option<String>,
     #[arg(long)]
     vtec_office: Option<String>,
+    /// One or more event tracking numbers separated by commas.
     #[arg(long)]
     etn: Option<String>,
     #[arg(long)]
@@ -280,30 +285,37 @@ pub(crate) struct ArchiveFilterArgs {
     hvtec_record: Option<String>,
     #[arg(long)]
     wind_hail_kind: Option<String>,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     lat: Option<f64>,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     lon: Option<f64>,
+    /// Use a positive radius with --lat and --lon. Defaults to 5 miles.
     #[arg(long)]
     distance_miles: Option<f64>,
-    #[arg(long)]
+    /// A bounding box requires both latitude and both longitude limits.
+    #[arg(long, allow_negative_numbers = true)]
     min_lat: Option<f64>,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     max_lat: Option<f64>,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     min_lon: Option<f64>,
-    #[arg(long)]
+    #[arg(long, allow_negative_numbers = true)]
     max_lon: Option<f64>,
+    /// Wind and hail thresholds can match separate reports in the same product.
     #[arg(long)]
     min_wind_mph: Option<f64>,
     #[arg(long)]
     min_hail_inches: Option<f64>,
+    /// Minimum size in bytes, inclusive.
     #[arg(long)]
     min_size: Option<usize>,
+    /// Maximum size in bytes, inclusive.
     #[arg(long)]
     max_size: Option<usize>,
+    /// Earliest source time in Unix seconds, inclusive.
     #[arg(long)]
     source_timestamp_after: Option<i64>,
+    /// Latest source time in Unix seconds, inclusive.
     #[arg(long)]
     source_timestamp_before: Option<i64>,
     #[arg(long, value_parser = parse_rfc3339_utc)]

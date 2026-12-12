@@ -51,7 +51,7 @@ enum Commands {
     #[cfg(feature = "server")]
     Server {
         /// Optional object-store root URI for async blob persistence, for example `file:///tmp/emwin` or `s3://bucket/prefix`.
-        #[arg(long, env = "EMWIN_OUTPUT_DIR")]
+        #[arg(long, env = "EMWIN_OUTPUT_DIR", hide_env_values = true)]
         output_dir: Option<String>,
         /// Whether completed ZIP/ZIS archives should be extracted before downstream handling.
         #[arg(
@@ -65,7 +65,7 @@ enum Commands {
         #[arg(long, env = "EMWIN_USERNAME")]
         username: String,
         /// Password for receivers that require one (for example wxwire).
-        #[arg(long, env = "EMWIN_PASSWORD")]
+        #[arg(long, env = "EMWIN_PASSWORD", hide_env_values = true)]
         password: Option<String>,
         /// Receiver backend to use.
         #[arg(long, value_enum, env = "EMWIN_RECEIVER", default_value_t = ReceiverKind::Qbt)]
@@ -101,7 +101,7 @@ enum Commands {
         #[arg(long, env = "EMWIN_PERSIST_QUEUE_CAPACITY", default_value_t = 1024)]
         persist_queue_capacity: usize,
         /// Optional Postgres metadata sink URL used alongside --output-dir blob storage.
-        #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL")]
+        #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL", hide_env_values = true)]
         persist_database_url: Option<String>,
         /// Maximum Postgres connections used for archive metadata access and persistence.
         #[arg(
@@ -112,20 +112,20 @@ enum Commands {
         )]
         max_db_connections: u32,
         /// Optional Bearer token required for versioned HTTP and SSE API routes.
-        #[arg(long, env = "EMWIN_OPENAPI_AUTH_TOKEN")]
+        #[arg(long, env = "EMWIN_OPENAPI_AUTH_TOKEN", hide_env_values = true)]
         openapi_auth_token: Option<String>,
         /// Optional Apprise API base URL used by alerting contact-point test sends.
-        #[arg(long, env = "EMWIN_APPRISE_API_URL")]
+        #[arg(long, env = "EMWIN_APPRISE_API_URL", hide_env_values = true)]
         alerting_apprise_api_url: Option<String>,
     },
     /// Run the alert worker against Postgres-backed alerting state.
     #[cfg(feature = "alert-worker")]
     AlertWorker {
         /// Postgres metadata sink URL used for alerting state.
-        #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL")]
+        #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL", hide_env_values = true)]
         database_url: String,
         /// Optional Apprise API base URL, for example `http://127.0.0.1:8000`.
-        #[arg(long, env = "EMWIN_APPRISE_API_URL")]
+        #[arg(long, env = "EMWIN_APPRISE_API_URL", hide_env_values = true)]
         apprise_api_url: Option<String>,
         /// Maximum number of source events claimed per poll.
         #[arg(long, env = "EMWIN_ALERT_SOURCE_BATCH_SIZE", default_value_t = 32)]
@@ -423,15 +423,17 @@ mod tests {
                     "postgres://localhost/emwin",
                     "products",
                     "--office",
-                    "KOAX",
-                    "--artifact-kind",
+                    "OAX",
+                    "--family",
                     "nws_text_product",
                     "--min-lat",
-                    "41.0",
+                    "-42.0",
                     "--max-lat",
-                    "42.0",
-                    "--min-lon=-97.0",
-                    "--max-lon=-95.0",
+                    "-41.0",
+                    "--min-lon",
+                    "-97.0",
+                    "--max-lon",
+                    "-95.0",
                     "--limit",
                     "25",
                 ]
@@ -453,6 +455,10 @@ mod tests {
                     "features",
                     "--kind",
                     "polygon",
+                    "--lat",
+                    "-41.0",
+                    "--lon",
+                    "-96.0",
                     "--limit",
                     "25",
                 ]

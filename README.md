@@ -98,13 +98,13 @@ Archive query mode:
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident-products KOAX FF W 2001 --limit 50
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin products --office KOAX --artifact-kind nws_text_product --min-lat 41 --max-lat 42 --min-lon -97 --max-lon -95 --limit 25
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin products --office OAX --family nws_text_product --min-lat 41 --max-lat 42 --min-lon -97 --max-lon -95 --limit 25
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin product 42
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin features --kind polygon --artifact-kind nws_text_product --limit 25
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin features --kind polygon --family nws_text_product --limit 25
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin features-geojson --kind search_point --limit 100
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin aggregate-facets office --artifact-kind nws_text_product --limit 20
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin aggregate-facets office --family nws_text_product --limit 20
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin aggregate-timeseries product_count --start 2025-03-05T12:00:00Z --end 2025-03-05T15:00:00Z --bucket hour
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin aggregate-cells product_count --precision 5 --limit 100
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin aggregate-cells product_count --precision 5 --min-lat 41 --max-lat 42 --min-lon -97 --max-lon -95 --limit 100
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin issues --product-id 42 --kind text_product_parse
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin issue 7
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin product-raw 42 --output ./product.bin
@@ -207,8 +207,8 @@ Archive/incident notes:
 - Archive resource endpoints accept flat query parameters such as `office=MKX`, `lat=41.42`, and `source_timestamp_after=1775586000`; nested forms such as `filters.office=...` and `filters[office]=...` are rejected with `400`.
 - `/v1/streams/incidents` also requires `--persist-database-url`; it emits `incident_change` SSE frames only after incident projection writes or cleanup updates succeed in Postgres.
 - `/v1/streams/products` and `/v1/streams/incidents` are incremental streams, not durable replay logs.
-- Clients should fetch an initial snapshot from the corresponding resource endpoints, then attach the SSE stream.
-- `Last-Event-ID` is best-effort for short reconnect gaps only; if the server emits a lag warning or the client detects a gap, the client must resync from the resource endpoints.
+- Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
+- Streams send new events only. The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after reconnecting or receiving a lag warning.
 - `/v1/health` returns `status: "degraded"` and includes an `archive` status object when archive persistence is configured but archive access is failing.
 
 `/v1/streams/incidents` filter parameters:
