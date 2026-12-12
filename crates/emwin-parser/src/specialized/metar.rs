@@ -154,7 +154,7 @@ pub(crate) fn parse_metar_with_header(
                 reports.push(parsed.into_owned(normalized.clone()));
             }
             None => {
-                // Only a leading station can inherit the header for diagnostics.
+                // Restore a stripped marker for diagnostics even if the station itself is damaged.
                 let mut inherited_marker = None;
                 if collective_kind.is_none() {
                     // Prefer explicit markers even after a sequence number.
@@ -163,13 +163,7 @@ pub(crate) fn parse_metar_with_header(
                         collective_kind = Some(kind);
                     } else {
                         collective_kind = header.and_then(metar_kind);
-                        // A correction can precede the station or follow it.
-                        let report = tokens.strip_prefix(&["COR"]).unwrap_or(&tokens);
-                        if collective_kind.is_some()
-                            && report
-                                .first()
-                                .is_some_and(|station| is_metar_station(station))
-                        {
+                        if collective_kind.is_some() {
                             inherited_marker = header;
                         }
                     }
@@ -196,7 +190,7 @@ pub(crate) fn parse_metar_with_header(
                 if inherited_marker.is_some()
                     || normalized
                         .split_whitespace()
-                        .take_while(|token| *token != "RMK")
+                        .take_while(|token| !starts_remarks(token))
                         .any(|token| token.contains("METAR") || token.contains("SPECI"))
                 {
                     issues.push(ProductParseIssue::new(
@@ -471,12 +465,17 @@ fn metar_kind(token: &str) -> Option<MetarReportKind> {
     }
 }
 
+/// Recognize the same standalone or time-attached RMK as the observation parser.
+fn starts_remarks(token: &str) -> bool {
+    token == "RMK" || matches!(split_observation_suffix(token), Some((_, "RMK")))
+}
+
 /// Find a report marker before the free text that follows RMK.
 fn find_metar_start<'a>(
     tokens: &'a [&'a str],
 ) -> Option<(MetarReportKind, usize, Option<&'a str>)> {
     for (index, token) in tokens.iter().copied().enumerate() {
-        if token == "RMK" {
+        if starts_remarks(token) {
             break;
         }
         if let Some(kind) = metar_kind(token) {
