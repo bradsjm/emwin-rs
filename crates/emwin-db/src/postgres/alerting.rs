@@ -10,6 +10,14 @@ use emwin_service::{
 };
 use sqlx::Row;
 
+/// Outcome of a completed match, including suppression and delivery-key conflicts.
+pub struct AlertRuleDecision {
+    /// An event exists only for a new firing.
+    pub event: Option<AlertEvent>,
+    /// A cooldown suppression skips rendering entirely.
+    pub cooldown_suppressed: bool,
+}
+
 struct DeliveryAttemptUpdate<'a> {
     id: i64,
     claimed_at: chrono::DateTime<chrono::Utc>,
@@ -373,6 +381,21 @@ impl PostgresMetadataSink {
         limit: i64,
         claim_lease: chrono::Duration,
     ) -> PersistResult<Vec<AlertSourceEvent>> {
+        Ok(self
+            .claim_alert_sources_with_progress(limit, claim_lease)
+            .await?
+            .into_iter()
+            .map(|(event, _)| event)
+            .collect())
+    }
+
+    /// Rotate expired claims behind waiting sources and return their durable progress.
+    pub async fn claim_alert_sources_with_progress(
+        &self,
+        limit: i64,
+        claim_lease: chrono::Duration,
+    ) -> PersistResult<Vec<(AlertSourceEvent, Vec<i64>)>> {
+        // Read the progress and claim token in the same update.
         let pool = self.ensure_pool().await?;
         // Bind the interval instead of subtracting an unchecked duration on the worker.
         let rows = sqlx::query(
@@ -381,7 +404,7 @@ impl PostgresMetadataSink {
                 FROM alerting.source_events
                 WHERE processed_at IS NULL
                   AND (claimed_at IS NULL OR claimed_at <= now() - $2::interval)
-                ORDER BY id
+                ORDER BY COALESCE(claimed_at, created_at), id
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
              )
@@ -389,25 +412,45 @@ impl PostgresMetadataSink {
              SET claimed_at = now()
              FROM claimed
              WHERE source_events.id = claimed.id
-             RETURNING source_events.id, source_events.source_kind, source_events.source_id, source_events.payload_json, source_events.source_timestamp, source_events.created_at, source_events.claimed_at, source_events.processed_at",
+             RETURNING source_events.id, source_events.source_kind, source_events.source_id, source_events.payload_json, source_events.source_timestamp, source_events.created_at, source_events.claimed_at, source_events.processed_at, source_events.completed_rule_ids",
         )
         .bind(limit)
         .bind(claim_lease)
         .fetch_all(&pool)
         .await?;
-        rows.into_iter().map(map_alert_source_event).collect()
+        rows.into_iter()
+            .map(|row| {
+                // Keep recovery state separate from the public event payload.
+                let completed = row.try_get("completed_rule_ids")?;
+                Ok((map_alert_source_event(row)?, completed))
+            })
+            .collect()
     }
 
+    /// Save nonmatches and silence suppressions together under the current claim.
+    pub async fn complete_alert_rules(
+        &self,
+        id: i64,
+        claimed_at: chrono::DateTime<chrono::Utc>,
+        rule_ids: &[i64],
+    ) -> PersistResult<bool> {
+        // No firing or attempts need to share this statement.
+        let mut connection = self.ensure_pool().await?.acquire().await?;
+        record_rule_progress(&mut connection, id, claimed_at, rule_ids).await
+    }
+
+    /// Discard partial progress only when the current owner finishes the source.
     pub async fn mark_alert_source_event_processed(
         &self,
         id: i64,
         claimed_at: chrono::DateTime<chrono::Utc>,
     ) -> PersistResult<bool> {
         let pool = self.ensure_pool().await?;
+        // Keep finalization conditional even after the last rule commits.
         let done = sqlx::query(
             "UPDATE alerting.source_events
-             SET processed_at = now()
-             WHERE id = $1 AND claimed_at = $2",
+             SET processed_at = now(), completed_rule_ids = '{}'
+             WHERE id = $1 AND claimed_at = $2 AND processed_at IS NULL",
         )
         .bind(id)
         .bind(claimed_at)
@@ -426,8 +469,58 @@ impl PostgresMetadataSink {
         body: &str,
         payload: serde_json::Value,
     ) -> PersistResult<Option<AlertEvent>> {
+        Ok(self
+            .insert_alert_match(rule, source_event_id, None, delivery_key, &payload, || {
+                Ok((title.to_owned(), body.to_owned()))
+            })
+            .await?
+            .and_then(|decision| decision.event))
+    }
+
+    /// Commit a claimed decision and its delivery work together. None means the claim was lost.
+    pub async fn fire_claimed_alert_rule(
+        &self,
+        rule: &AlertRule,
+        source: &AlertSourceEvent,
+        delivery_key: &str,
+        render: impl FnOnce() -> PersistResult<(String, String)>,
+    ) -> PersistResult<Option<AlertRuleDecision>> {
+        if source.claimed_at.is_none() {
+            return Ok(None);
+        }
+        self.insert_alert_match(
+            rule,
+            source.id,
+            source.claimed_at,
+            delivery_key,
+            &source.payload,
+            render,
+        )
+        .await
+    }
+
+    /// Serialize cooldown checks after recording progress but before rendering the template.
+    async fn insert_alert_match(
+        &self,
+        rule: &AlertRule,
+        source_event_id: i64,
+        claimed_at: Option<chrono::DateTime<chrono::Utc>>,
+        delivery_key: &str,
+        payload: &serde_json::Value,
+        render: impl FnOnce() -> PersistResult<(String, String)>,
+    ) -> PersistResult<Option<AlertRuleDecision>> {
+        // The lock and cooldown query must see successive committed snapshots.
         let pool = self.ensure_pool().await?;
-        let mut tx = pool.begin().await?;
+        // Do not inherit a session default that freezes the first snapshot.
+        let mut tx = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        if let Some(token) = claimed_at
+            && !record_rule_progress(&mut tx, source_event_id, token, &[rule.id]).await?
+        {
+            tx.rollback().await?;
+            return Ok(None);
+        }
         if rule.trigger_policy.cooldown_secs > 0 {
             // Legacy rows may predate validation on rule writes.
             let cooldown = checked_cooldown(rule.trigger_policy.cooldown_secs)?;
@@ -455,10 +548,15 @@ impl PostgresMetadataSink {
             .fetch_one(&mut *tx)
             .await?;
             if recent {
-                tx.rollback().await?;
-                return Ok(None);
+                tx.commit().await?;
+                return Ok(Some(AlertRuleDecision {
+                    event: None,
+                    cooldown_suppressed: true,
+                }));
             }
         }
+        // A render error rolls back the pending completion with this transaction.
+        let (title, body) = render()?;
         // Date the firing after any lock wait, not at transaction start.
         let inserted = sqlx::query(
             "INSERT INTO alerting.events (
@@ -476,25 +574,27 @@ impl PostgresMetadataSink {
         .bind(payload)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(row) = inserted else {
-            tx.rollback().await?;
-            return Ok(None);
-        };
-        let event = map_alert_event(row)?;
-        for target in &rule.targets {
-            sqlx::query(
-                "INSERT INTO alerting.delivery_attempts (
+        // An existing delivery key already represents a completed match.
+        let event = inserted.map(map_alert_event).transpose()?;
+        if let Some(event) = &event {
+            for target in &rule.targets {
+                sqlx::query(
+                    "INSERT INTO alerting.delivery_attempts (
                     alert_event_id, contact_point_id, delivery_key, attempt_no, status
                  ) VALUES ($1, $2, $3, 0, 'pending')",
-            )
-            .bind(event.id)
-            .bind(target.contact_point_id)
-            .bind(format!("{delivery_key}:{}", target.contact_point_id))
-            .execute(&mut *tx)
-            .await?;
+                )
+                .bind(event.id)
+                .bind(target.contact_point_id)
+                .bind(format!("{delivery_key}:{}", target.contact_point_id))
+                .execute(&mut *tx)
+                .await?;
+            }
         }
         tx.commit().await?;
-        Ok(Some(event))
+        Ok(Some(AlertRuleDecision {
+            event,
+            cooldown_suppressed: false,
+        }))
     }
 
     pub async fn rule_has_recent_alert_event(
@@ -561,7 +661,7 @@ impl PostgresMetadataSink {
                     status = 'in_progress'
                     AND claimed_at <= now() - $2::interval
                   )
-                ORDER BY id
+                ORDER BY COALESCE(claimed_at, next_retry_at, created_at), id
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
              )
@@ -829,6 +929,28 @@ impl PostgresMetadataSink {
         .await?;
         Ok(done.rows_affected() > 0)
     }
+}
+
+/// Append only unfinished decisions while holding the original source claim.
+async fn record_rule_progress(
+    connection: &mut sqlx::PgConnection,
+    id: i64,
+    claimed_at: chrono::DateTime<chrono::Utc>,
+    rule_ids: &[i64],
+) -> PersistResult<bool> {
+    // The update locks the source until the accompanying firing commits or rolls back.
+    let done = sqlx::query(
+        "UPDATE alerting.source_events
+         SET completed_rule_ids = completed_rule_ids || $3::bigint[]
+         WHERE id = $1 AND claimed_at = $2 AND processed_at IS NULL
+           AND NOT (completed_rule_ids && $3::bigint[])",
+    )
+    .bind(id)
+    .bind(claimed_at)
+    .bind(rule_ids)
+    .execute(connection)
+    .await?;
+    Ok(done.rows_affected() == 1)
 }
 
 /// Require a duration and cutoff that both Chrono and PostgreSQL can represent.

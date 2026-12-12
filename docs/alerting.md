@@ -164,10 +164,12 @@ Recommended production topology:
 - `caronc/apprise`
 - Postgres
 
-The alert worker may be horizontally scaled if queue-claiming is implemented correctly.
+Before upgrading, drain the old workers and apply migration `0006_alert_rule_progress.sql`. Then start the new workers. Existing pending sources start with no recorded progress. The migration cannot reconstruct earlier suppressions. Keep the column if you roll back. Dropping it discards decisions on pending sources.
+
+Multiple workers can share the queues. Each queue orders eligible rows by the last claim time or, for unclaimed rows, the retry or creation time. A failed row moves behind work that was waiting when the worker claimed it.
 PostgreSQL sets and expires the leases for source events and delivery attempts. Use the same source lease on all workers so they agree on when to reclaim a row.
 Each worker claims one delivery at a time, up to `delivery_batch_size` per poll. An `in_progress` attempt becomes claimable again when its lease expires. Configure the same delivery lease on all workers.
-The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease bounds the entire dispatch, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
+The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease limits the wait for response headers, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
 
 If MCP is added, it should not run inside the alert worker.
 It belongs on the control plane, not the delivery plane.
@@ -187,13 +189,15 @@ The alert worker consumes these rows.
 
 ### 2. Rule Evaluation
 
-The worker loads enabled rules for each claimed source kind. If none apply, it completes the source without reading product data or silences. If evaluation fails, the source stays pending for recovery after its lease expires. The worker continues with other rules on that source, other sources and due deliveries. A retry uses the same delivery key for each successful rule.
+The worker loads enabled rules for each claimed source kind. It skips rule IDs already completed on this source, even if the rules have changed. If no rules remain, it completes the source without reading product data or silences.
+
+The worker records nonmatches, silences, cooldown suppressions and firings on the source. A firing, its delivery attempts and its completion record commit together. If a rule fails, the worker continues with other rules, sources and due deliveries. After the lease expires, a worker retries only unfinished rules. A worker that loses its claim cannot record further decisions. Finalization clears the completed rule IDs.
 
 ### 3. Silence and Dedupe
 
 If the event matches a silence, no delivery work is created.
 
-`cooldown_secs` applies to the same rule and source identity. Zero disables cooldown. Rule writes reject values that put the start of the window outside the supported timestamp range. For a positive cooldown, the insertion transaction locks the rule and checks for a recent firing before it creates delivery work.
+`cooldown_secs` applies to the same rule and source identity. Zero disables cooldown. Rule writes reject values that put the start of the window outside the supported timestamp range. For a positive cooldown, the worker locks the rule in a `READ COMMITTED` transaction. A separate query uses the PostgreSQL clock to check for a recent firing before the worker renders the template.
 
 ### 4. Logical Alert Event Creation
 
@@ -223,7 +227,7 @@ The worker claims pending delivery attempts and sends them through:
 
 Transient failures are retried with bounded exponential backoff and jitter.
 
-The worker stores the HTTP status and up to 256 response characters for audit. It reads at most 1,024 bytes into the excerpt buffer and replaces NUL characters with `�`. Logs exclude the response content.
+The worker stores the HTTP status and up to 256 response characters for audit. It reads at most 1,024 bytes into the excerpt buffer and replaces NUL characters with `�`. After the headers arrive, the worker waits at most half the remaining lease for the excerpt. If the body stalls, the worker uses the received status and omits the excerpt. Logs exclude the response content.
 
 ## Delivery Semantics
 
@@ -364,6 +368,7 @@ Suggested fields:
 - `source_timestamp`
 - `created_at`
 - `claimed_at`
+- `completed_rule_ids`
 - `processed_at`
 
 ### `alert_events`

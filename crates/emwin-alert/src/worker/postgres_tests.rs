@@ -3,14 +3,24 @@
 //! response excerpt can prevent finalization. Database-only tests check tokens
 //! but cannot observe HTTP requests, worker progress or response handling.
 //! A valid rule must fire even when an earlier rule fails on the same event.
+//! Single-claim tests miss starvation when peers reclaim expired rows, and
+//! delivery keys alone cannot preserve suppressions after a partial retry.
+//! A truncated response is not a stalled response: the latter can lose a known
+//! HTTP status at the lease deadline. A filter can fail before a silence check;
+//! only a poll after the silence ends can expose a replay of the skipped rule.
 
 use super::{
-    AlertWorkerConfig, AlertWorkerStats, build_client, process_delivery_attempts, run_once,
+    AlertWorkerConfig, AlertWorkerStats, build_client, process_delivery_attempts,
+    process_source_events, run_once,
 };
-use emwin_db::{PostgresConfig, PostgresMetadataSink};
+use emwin_db::{
+    BlobRole, MetadataSink, PersistedRequest, PostgresConfig, PostgresMetadataSink, StoredBlob,
+    build_completed_file_metadata,
+};
 use emwin_service::{
     AlertContactPointConfig, AlertContactPointInput, AlertDeliveryStatus, AlertMatchCriteria,
-    AlertRuleInput, AlertRuleTarget, AlertTemplate, AlertTriggerPolicy, IncidentFilterInput,
+    AlertRuleInput, AlertRuleTarget, AlertSilenceInput, AlertTemplate, AlertTriggerPolicy,
+    FileFilterInput, IncidentFilterInput, SourceKind,
 };
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -126,6 +136,103 @@ async fn cleanup(sink: &PostgresMetadataSink) {
 }
 
 #[tokio::test]
+async fn stalled_body_does_not_turn_a_received_status_into_a_retry() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("webhook");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let client = reqwest::Client::new();
+    for code in [200, 400] {
+        let send_headers = async {
+            let mut socket = listener.accept().await.expect("request").0;
+            socket
+                .read_exact(&mut [0; 1])
+                .await
+                .expect("request started");
+            let reply = format!("HTTP/1.1 {code} Test\r\nContent-Length: 10\r\n\r\n");
+            socket.write_all(reply.as_bytes()).await.expect("headers");
+            socket
+        };
+        // Hold the socket open and supply an exhausted excerpt deadline.
+        let (response, _socket) = tokio::join!(client.post(&url).send(), send_headers);
+        let outcome = super::classify_delivery_response(
+            response.expect("response"),
+            tokio::time::Instant::now(),
+        )
+        .await;
+        match outcome {
+            Ok(sent) => assert_eq!(
+                (code, sent.response_code, sent.response_excerpt),
+                (200, Some(200), None)
+            ),
+            Err(super::DeliveryFailure::Terminal {
+                response_code,
+                response_excerpt,
+            }) => assert_eq!(
+                (code, response_code, response_excerpt),
+                (400, Some(400), None)
+            ),
+            Err(super::DeliveryFailure::Retryable { .. }) => panic!("unexpected retry for {code}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn concurrent_workers_claim_waiting_rows_before_repeating_expired_work() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let mut sources = Vec::new();
+    let mut deliveries = Vec::new();
+    for office in ["KOAX", "KBOX", "KDMX"] {
+        sources.push(source(&sink, office, false).await);
+        deliveries.push(enqueue(&sink, office, "http://localhost/".into()).await);
+    }
+    sqlx::query(
+        "UPDATE alerting.source_events SET created_at = now() - interval '20 minutes',
+         claimed_at = CASE WHEN id = $1 THEN now() - interval '10 minutes' END
+         WHERE id = ANY($2)",
+    )
+    .bind(sources[0])
+    .bind(&sources)
+    .execute(&sink.pool())
+    .await
+    .expect("expire first source");
+    sqlx::query(
+        "UPDATE alerting.delivery_attempts SET created_at = now() - interval '20 minutes',
+         status = CASE WHEN alert_event_id = $1 THEN 'in_progress' ELSE 'pending' END,
+         claimed_at = CASE WHEN alert_event_id = $1 THEN now() - interval '10 minutes' END
+         WHERE alert_event_id = ANY($2)",
+    )
+    .bind(deliveries[0])
+    .bind(&deliveries)
+    .execute(&sink.pool())
+    .await
+    .expect("expire first delivery");
+    let lease = chrono::Duration::minutes(5);
+    let (a, b) = tokio::join!(
+        sink.claim_pending_alert_source_events(1, lease),
+        sink.claim_pending_alert_source_events(1, lease)
+    );
+    let (c, d) = tokio::join!(
+        sink.claim_due_delivery_attempts(1, lease),
+        sink.claim_due_delivery_attempts(1, lease)
+    );
+    cleanup(&sink).await;
+    let mut claimed_sources = [
+        a.expect("claim source")[0].id,
+        b.expect("peer source")[0].id,
+    ];
+    let mut claimed_deliveries = [
+        c.expect("claim delivery")[0].alert_event_id,
+        d.expect("peer delivery")[0].alert_event_id,
+    ];
+    claimed_sources.sort_unstable();
+    claimed_deliveries.sort_unstable();
+    assert_eq!(claimed_sources, sources[1..]);
+    assert_eq!(claimed_deliveries, deliveries[1..]);
+}
+
+#[tokio::test]
 async fn slow_send_does_not_reserve_or_resend_the_next_workers_delivery() {
     let _queue = QUEUE.lock().await;
     let Some((sink, _guard)) = connect().await else {
@@ -204,6 +311,103 @@ async fn slow_send_does_not_reserve_or_resend_the_next_workers_delivery() {
 }
 
 #[tokio::test]
+async fn repaired_filter_does_not_replay_an_expired_silence() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    // Use a local, unstructured payload that cannot create incident changes.
+    let filename = "WORKER-TEST-SILENCE.BIN";
+    let data = include_bytes!("../../README.md");
+    sink.persist(PersistedRequest {
+        request_key: filename.into(),
+        metadata: build_completed_file_metadata(filename, 1_704_070_800, SourceKind::Qbt, data),
+        blobs: vec![StoredBlob {
+            role: BlobRole::Payload,
+            location: format!("file://{}/README.md", env!("CARGO_MANIFEST_DIR")),
+            size_bytes: data.len(),
+            content_type: None,
+        }],
+    })
+    .await
+    .expect("persist product source");
+    let mut healthy = rule("healthy");
+    healthy.criteria = AlertMatchCriteria::ProductAvailable(Box::default());
+    let mut broken = rule("broken");
+    broken.criteria = AlertMatchCriteria::ProductAvailable(Box::new(FileFilterInput {
+        distance_miles: Some(1.0),
+        ..Default::default()
+    }));
+    let invalid = sink
+        .create_alert_rule(broken.clone())
+        .await
+        .expect("missing coordinates");
+    let valid = sink
+        .create_alert_rule(healthy.clone())
+        .await
+        .expect("matching filter");
+    let now = chrono::Utc::now();
+    let silence = sink
+        .create_alert_silence(AlertSilenceInput {
+            criteria: healthy.criteria.clone(),
+            starts_at: now - chrono::Duration::hours(1),
+            ends_at: now + chrono::Duration::hours(1),
+            reason: "worker-test-silence".into(),
+        })
+        .await
+        .expect("silence");
+    let config = AlertWorkerConfig::default();
+    let stats = AlertWorkerStats::default();
+    process_source_events(&sink, &config, &stats)
+        .await
+        .expect("first poll");
+    sqlx::query(
+        "UPDATE alerting.silences SET ends_at = now() - interval '10 minutes' WHERE id = $1",
+    )
+    .bind(silence.id)
+    .execute(&sink.pool())
+    .await
+    .expect("expire silence");
+    let progress: Vec<i64> = sqlx::query_scalar(
+        "UPDATE alerting.source_events SET claimed_at = now() - interval '10 minutes'
+         WHERE source_kind = 'product_available' AND source_id IN (
+            SELECT id::text FROM products WHERE filename = $1 AND source_timestamp_utc = 1704070800
+         ) RETURNING completed_rule_ids",
+    )
+    .bind(filename)
+    .fetch_one(&sink.pool())
+    .await
+    .expect("expire lease");
+    broken.criteria = healthy.criteria;
+    sink.update_alert_rule(invalid.id, broken)
+        .await
+        .expect("repair filter");
+    process_source_events(&sink, &config, &stats)
+        .await
+        .expect("recovery poll");
+    let repaired = sink
+        .list_alert_rule_events(invalid.id)
+        .await
+        .expect("recovered");
+    let silenced = sink
+        .list_alert_rule_events(valid.id)
+        .await
+        .expect("silenced");
+    sink.delete_alert_silence(silence.id)
+        .await
+        .expect("delete silence");
+    sqlx::query("WITH removed AS (DELETE FROM products WHERE filename = $1 AND source_timestamp_utc = 1704070800 RETURNING id)
+                 DELETE FROM alerting.source_events WHERE source_kind = 'product_available' AND source_id IN (SELECT id::text FROM removed)")
+        .bind(filename).execute(&sink.pool()).await.expect("delete product fixture");
+    cleanup(&sink).await;
+    assert!(progress.contains(&valid.id));
+    assert!(!progress.contains(&invalid.id));
+    assert_eq!(stats.snapshot().source_events_processed_total, 1);
+    assert_eq!(repaired.len(), 1);
+    assert!(silenced.is_empty());
+}
+
+#[tokio::test]
 async fn broken_template_leaves_only_its_source_pending_and_due_work_progresses() {
     let _queue = QUEUE.lock().await;
     let Some((sink, _guard)) = connect().await else {
@@ -217,35 +421,75 @@ async fn broken_template_leaves_only_its_source_pending_and_due_work_progresses(
     let due = enqueue(&sink, "KBOX", server.uri()).await;
     let mut invalid = rule("KOAX");
     invalid.template.title = "{{".into();
-    sink.create_alert_rule(invalid)
+    let broken = sink
+        .create_alert_rule(invalid)
         .await
         .expect("store malformed template");
-    let valid = sink
-        .create_alert_rule(rule("KDMX,KOAX"))
-        .await
-        .expect("valid rule");
+    let mut healthy = rule("KDMX,KOAX");
+    healthy.trigger_policy.cooldown_secs = 60;
+    let valid = sink.create_alert_rule(healthy).await.expect("valid rule");
     let bad = source(&sink, "KOAX", false).await;
     let good = source(&sink, "KDMX", false).await;
-    let config = AlertWorkerConfig::default();
+    let update = source(&sink, "KOAX", false).await;
+    // Process one row per poll to control which update starts the cooldown.
+    let config = AlertWorkerConfig {
+        source_batch_size: 1,
+        ..Default::default()
+    };
     let client = build_client(config.http_timeout).expect("client");
-    let result = run_once(&sink, &config, &client, &AlertWorkerStats::default()).await;
+    let stats = AlertWorkerStats::default();
+    for _ in 0..3 {
+        run_once(&sink, &config, &client, &stats)
+            .await
+            .expect("poll isolates source errors");
+    }
+    assert_eq!(stats.snapshot().source_events_processed_total, 1);
+    sqlx::query(
+        "UPDATE alerting.events SET created_at = now() - interval '2 minutes' WHERE rule_id = $1",
+    )
+    .bind(valid.id)
+    .execute(&sink.pool())
+    .await
+    .expect("expire cooldown");
+    sqlx::query("UPDATE alerting.source_events SET claimed_at = now() - interval '10 minutes' WHERE id IN ($1,$2)")
+        .bind(bad).bind(update).execute(&sink.pool()).await.expect("expire claims");
+    sink.update_alert_rule(broken.id, rule("KOAX"))
+        .await
+        .expect("repair rule");
+    for _ in 0..2 {
+        process_source_events(&sink, &config, &stats)
+            .await
+            .expect("retry unfinished work");
+    }
+    let repaired = sink
+        .list_alert_rule_events(broken.id)
+        .await
+        .expect("recovered firings");
     let events = sink
         .list_alert_rule_events(valid.id)
         .await
         .expect("firings");
     let deliveries = sink.list_alert_deliveries().await.expect("deliveries");
     let processed: Vec<(i64, bool)> = sqlx::query_as(
-        "SELECT id, processed_at IS NOT NULL FROM alerting.source_events
-         WHERE id IN ($1, $2) ORDER BY id",
+        "SELECT id, processed_at IS NOT NULL AND cardinality(completed_rule_ids) = 0 FROM alerting.source_events
+         WHERE id IN ($1, $2, $3) ORDER BY id",
     )
     .bind(bad)
     .bind(good)
+    .bind(update)
     .fetch_all(&sink.pool())
     .await
     .expect("source results");
     cleanup(&sink).await;
-    result.expect("poll isolates source errors");
-    assert_eq!(processed, [(bad, false), (good, true)]);
+    assert_eq!(processed, [(bad, true), (good, true), (update, true)]);
+    assert_eq!(stats.snapshot().alert_matches_cooldown_suppressed_total, 1);
+    assert_eq!(
+        repaired
+            .iter()
+            .map(|e| e.source_event_id)
+            .collect::<Vec<_>>(),
+        [update, bad]
+    );
     let mut sources: Vec<_> = events.iter().map(|event| event.source_event_id).collect();
     sources.sort_unstable();
     assert_eq!(sources, [bad, good]);

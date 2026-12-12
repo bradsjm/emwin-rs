@@ -1,6 +1,9 @@
 //! These round trips protect the PostgreSQL schema, persistence, leases and cooldowns.
 //! Distinct delivery keys can bypass a racy cooldown check. Claim-token tests alone
-//! cannot detect duplicate firings or rule writes that accept invalid time ranges.
+//! cannot detect stale transaction snapshots under REPEATABLE READ or rule writes
+//! that accept invalid time ranges. A stale owner or a failed attempt insert
+//! must not leave a firing or completed decision behind; checking finalization
+//! alone cannot detect those earlier writes.
 
 mod common;
 
@@ -295,11 +298,57 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
     let stale_claimed_at = claimed_token_event
         .claimed_at
         .expect("claimed source event should include claim token");
-    sqlx::query("UPDATE alerting.source_events SET claimed_at = now() WHERE id = $1")
+    sqlx::query("UPDATE alerting.source_events SET claimed_at = now() - interval '10 minutes' WHERE id = $1")
         .bind(stale_token_id)
         .execute(&sink.pool())
         .await
         .expect("claim token update should succeed");
+    let (current, _) = sink
+        .claim_alert_sources_with_progress(1, chrono::Duration::minutes(5))
+        .await
+        .expect("reclaim source")
+        .pop()
+        .expect("recovered row");
+    assert_eq!(current.id, stale_token_id);
+    let mut rule = sink
+        .create_alert_rule(incident_rule("source-lease", 0))
+        .await
+        .expect("create rule");
+    let stale_completion = sink
+        .complete_alert_rules(stale_token_id, stale_claimed_at, &[rule.id])
+        .await
+        .expect("stale completion");
+    let render = || Ok(("title".into(), "body".into()));
+    let stale_firing = sink
+        .fire_claimed_alert_rule(&rule, &claimed_token_event, "source-lease", render)
+        .await
+        .expect("stale firing");
+    // A deleted target can invalidate the cached rule between evaluation and enqueue.
+    rule.targets.push(AlertRuleTarget {
+        contact_point_id: -1,
+        position: 0,
+    });
+    let failed = sink
+        .fire_claimed_alert_rule(&rule, &current, "source-lease", render)
+        .await;
+    let progress: Vec<i64> =
+        sqlx::query_scalar("SELECT completed_rule_ids FROM alerting.source_events WHERE id = $1")
+            .bind(stale_token_id)
+            .fetch_one(&sink.pool())
+            .await
+            .expect("progress after failure");
+    let firings = sink
+        .list_alert_rule_events(rule.id)
+        .await
+        .expect("firings after failure");
+    sink.delete_alert_rule(rule.id).await.expect("remove rule");
+    assert!(!stale_completion);
+    assert!(stale_firing.is_none());
+    assert!(
+        matches!(failed, Err(emwin_db::PersistError::Sqlx(sqlx::Error::Database(ref error))) if error.code().as_deref() == Some("23503"))
+    );
+    assert!(progress.is_empty());
+    assert!(firings.is_empty());
     assert!(
         !sink
             .mark_alert_source_event_processed(stale_token_id, stale_claimed_at)
@@ -472,6 +521,18 @@ async fn simultaneous_incident_updates_obey_per_source_cooldown() {
     let Some(sink) = connect_test_sink().await else {
         return;
     };
+    // Configure every session in this test's private pool before either contender starts.
+    let pool = sink.pool();
+    let mut sessions = Vec::new();
+    for _ in 0..pool.options().get_max_connections() {
+        let mut session = pool.acquire().await.expect("dedicated session");
+        sqlx::query("SET default_transaction_isolation = 'repeatable read'")
+            .execute(&mut *session)
+            .await
+            .expect("set isolation default");
+        sessions.push(session);
+    }
+    drop(sessions);
     let name = "cooldown-race";
     let rule = sink
         .create_alert_rule(incident_rule(name, 60))

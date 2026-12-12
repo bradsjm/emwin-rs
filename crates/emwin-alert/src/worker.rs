@@ -278,8 +278,9 @@ async fn process_source_events(
     config: &AlertWorkerConfig,
     stats: &AlertWorkerStats,
 ) -> AlertResult<()> {
+    // Recover prior rule decisions with the exact claim that owns this poll.
     let events = sink
-        .claim_pending_alert_source_events(
+        .claim_alert_sources_with_progress(
             config.source_batch_size,
             chrono_duration(config.source_claim_lease)?,
         )
@@ -300,13 +301,14 @@ async fn process_source_events(
     let mut incident_rules = None;
     let env = Environment::new();
     // Reuse successful rule reads without coupling failures across source kinds.
-    for event in events {
+    for (event, completed) in events {
         // Each source kind has its own rule cache for this poll.
         let rules = match event.source_kind {
             AlertSourceKind::ProductAvailable => &mut qbt_rules,
             AlertSourceKind::IncidentChange => &mut incident_rules,
         };
-        if let Err(error) = process_source_event(sink, &event, rules, &env, stats).await {
+        if let Err(error) = process_source_event(sink, &event, &completed, rules, &env, stats).await
+        {
             tracing::warn!(
                 %error,
                 source_event_id = event.id,
@@ -323,16 +325,29 @@ async fn process_source_events(
 async fn process_source_event(
     sink: &PostgresMetadataSink,
     event: &AlertSourceEvent,
+    completed: &[i64],
     cache: &mut Option<Vec<AlertRule>>,
     env: &Environment<'_>,
     stats: &AlertWorkerStats,
 ) -> AlertResult<()> {
+    // Only the original owner can commit progress or finish the source.
+    let Some(claimed_at) = event.claimed_at else {
+        return Err(AlertError::InvalidConfig(format!(
+            "claimed source event {} did not include claimed_at",
+            event.id
+        )));
+    };
     // Read rules first so unused product blobs and silences are never fetched.
     let rules = match cache {
         Some(rules) => rules,
         None => cache.insert(sink.list_enabled_alert_rules(event.source_kind).await?),
     };
-    if !rules.is_empty() {
+    // A decision persists by rule ID even if its template or filters have changed.
+    let mut pending = rules
+        .iter()
+        .filter(|rule| !completed.contains(&rule.id))
+        .peekable();
+    if pending.peek().is_some() {
         // Only product rules need the retained payload.
         let metadata = if event.source_kind == AlertSourceKind::ProductAvailable {
             Some(sink.load_product_metadata_for_source_event(event).await?)
@@ -343,42 +358,40 @@ async fn process_source_event(
         let silences = sink.list_active_alert_silences(Utc::now()).await?;
         // A bad rule must not starve later rules matching this same source.
         let mut failed = false;
-        for rule in rules {
-            if let Err(error) =
-                evaluate_rule(sink, event, rule, metadata.as_ref(), &silences, env, stats).await
-            {
-                failed = true;
-                tracing::warn!(%error, source_event_id = event.id, rule_id = rule.id,
-                    "could not evaluate rule; leaving source pending for lease recovery");
+        // Batch the rules that do not need a firing transaction.
+        let mut skipped = Vec::new();
+        for rule in pending {
+            match evaluate_rule(sink, event, rule, metadata.as_ref(), &silences, env, stats).await {
+                Ok(Evaluation::Skipped) => skipped.push(rule.id),
+                Ok(Evaluation::Committed) => (),
+                Ok(Evaluation::ClaimLost) => {
+                    log_source_claim_loss(event, stats);
+                    return Ok(());
+                }
+                Err(error) => {
+                    failed = true;
+                    tracing::warn!(%error, source_event_id = event.id, rule_id = rule.id,
+                        "could not evaluate rule; leaving source pending for lease recovery");
+                }
             }
+        }
+        if !skipped.is_empty()
+            && !sink
+                .complete_alert_rules(event.id, claimed_at, &skipped)
+                .await?
+        {
+            log_source_claim_loss(event, stats);
+            return Ok(());
         }
         if failed {
             return Ok(());
         }
     }
-    // Finalize only with the original source claim token.
-    let Some(claimed_at) = event.claimed_at else {
-        return Err(AlertError::InvalidConfig(format!(
-            "claimed source event {} did not include claimed_at",
-            event.id
-        )));
-    };
     if !sink
         .mark_alert_source_event_processed(event.id, claimed_at)
         .await?
     {
-        // Count stale finalizations separately from successful evaluations.
-        let source_claim_lost_total = stats
-            .source_claim_lost_total
-            .fetch_add(1, Ordering::Relaxed)
-            + 1;
-        tracing::warn!(
-            source_event_id = event.id,
-            source_kind = ?event.source_kind,
-            source_id = %event.source_id,
-            source_claim_lost_total,
-            "skipped source event finalization because claim lease was lost"
-        );
+        log_source_claim_loss(event, stats);
     } else {
         stats
             .source_events_processed_total
@@ -388,7 +401,33 @@ async fn process_source_event(
     Ok(())
 }
 
-/// Evaluate one rule independently. Delivery keys prevent duplicate firings on replay.
+/// Count stale progress writes and finalizations separately from successful evaluations.
+fn log_source_claim_loss(event: &AlertSourceEvent, stats: &AlertWorkerStats) {
+    // Stop evaluating this source once a newer claimant takes over.
+    let source_claim_lost_total = stats
+        .source_claim_lost_total
+        .fetch_add(1, Ordering::Relaxed)
+        + 1;
+    tracing::warn!(
+        source_event_id = event.id,
+        source_kind = ?event.source_kind,
+        source_id = %event.source_id,
+        source_claim_lost_total,
+        "stopped alert source evaluation because claim lease was lost"
+    );
+}
+
+/// Tell the source loop whether it must persist this decision or stop processing.
+enum Evaluation {
+    /// Record a nonmatch or silence with the rest of the skipped rules.
+    Skipped,
+    /// A transaction already recorded this decision.
+    Committed,
+    /// A newer claim owns the source.
+    ClaimLost,
+}
+
+/// Evaluate one unfinished rule independently.
 async fn evaluate_rule(
     sink: &PostgresMetadataSink,
     event: &AlertSourceEvent,
@@ -397,53 +436,36 @@ async fn evaluate_rule(
     silences: &[emwin_service::AlertSilence],
     env: &Environment<'_>,
     stats: &AlertWorkerStats,
-) -> AlertResult<()> {
+) -> AlertResult<Evaluation> {
     if !event_matches_criteria(&rule.criteria, event, metadata)? {
-        return Ok(());
+        return Ok(Evaluation::Skipped);
     }
     if let Some(silence_id) = matching_silence(event, metadata, silences)? {
         stats
             .alert_matches_silenced_total
             .fetch_add(1, Ordering::Relaxed);
         log_silenced_match(event, rule, silence_id);
-        return Ok(());
+        return Ok(Evaluation::Skipped);
     }
-    if rule.trigger_policy.cooldown_secs > 0 {
-        // Skip template rendering for recent matches. The transaction checks again under lock.
-        let since = Utc::now()
-            .checked_sub_signed(chrono_duration(Duration::from_secs(
-                rule.trigger_policy.cooldown_secs,
-            ))?)
-            .ok_or_else(|| {
-                AlertError::InvalidConfig("cooldown_secs exceeds the supported date range".into())
-            })?;
-        if sink
-            .rule_has_recent_alert_event(rule.id, &event.source_id, since)
-            .await?
-        {
-            stats
-                .alert_matches_cooldown_suppressed_total
-                .fetch_add(1, Ordering::Relaxed);
-            log_cooldown_suppressed_match(event, rule, rule.trigger_policy.cooldown_secs);
-            return Ok(());
-        }
-    }
-    // Snapshot both rendered fields with the firing.
-    let (title, body) = render_rule(env, rule, event)?;
     // Preserve the same idempotency key across source retries.
     let delivery_key = build_delivery_key(rule, event);
-    // Queue all targets in the same transaction as the firing.
-    let inserted = sink
-        .insert_alert_event_with_attempts(
-            rule,
-            event.id,
-            &delivery_key,
-            &title,
-            &body,
-            event.payload.clone(),
-        )
-        .await?;
-    if let Some(alert_event) = inserted {
+    // PostgreSQL checks the claim and cooldown before asking for rendered fields.
+    let Some(decision) = sink
+        .fire_claimed_alert_rule(rule, event, &delivery_key, || {
+            render_rule(env, rule, event)
+                .map_err(|error| emwin_db::PersistError::InvalidRequest(error.to_string()))
+        })
+        .await?
+    else {
+        return Ok(Evaluation::ClaimLost);
+    };
+    if decision.cooldown_suppressed {
+        stats
+            .alert_matches_cooldown_suppressed_total
+            .fetch_add(1, Ordering::Relaxed);
+        log_cooldown_suppressed_match(event, rule, rule.trigger_policy.cooldown_secs);
+    }
+    if let Some(alert_event) = decision.event {
         stats
             .alert_events_created_total
             .fetch_add(1, Ordering::Relaxed);
@@ -456,7 +478,7 @@ async fn evaluate_rule(
             "created alert event"
         );
     }
-    Ok(())
+    Ok(Evaluation::Committed)
 }
 
 /// Claim and dispatch one attempt at a time up to the per-poll limit.
@@ -602,17 +624,16 @@ async fn process_delivery_attempts(
             );
             continue;
         }
-        // Bound the entire dispatch, including middleware retries and per-target overrides.
-        let result = tokio::select! {
-            biased;
-            _ = tokio::time::sleep_until(started + config.delivery_claim_lease) => {
-                Err(DeliveryFailure::Retryable {
-                    response_code: None,
-                    response_excerpt: Some("Delivery lease expired before a response arrived".into()),
-                })
-            }
-            outcome = deliver_attempt(client, &dispatch_config, &event, &contact_point, &attempt) => outcome,
-        };
+        // Bound the request, not classification of a response already received.
+        let result = deliver_attempt(
+            client,
+            &dispatch_config,
+            &event,
+            &contact_point,
+            &attempt,
+            started + config.delivery_claim_lease,
+        )
+        .await;
         match result {
             Ok(outcome) => {
                 let finalized = sink
@@ -1076,8 +1097,10 @@ async fn deliver_attempt(
     event: &AlertEvent,
     contact_point: &AlertContactPointRecord,
     attempt: &AlertDeliveryAttempt,
+    deadline: Instant,
 ) -> Result<AlertDispatchOutcome, DeliveryFailure> {
-    match &contact_point.config {
+    // Both transports share one deadline and status classification path.
+    let request = match &contact_point.config {
         AlertContactPointConfig::Webhook {
             url,
             authorization_header,
@@ -1116,18 +1139,7 @@ async fn deliver_attempt(
             if let Some(timeout_secs) = timeout_secs {
                 request = request.timeout(Duration::from_secs(*timeout_secs));
             }
-            let response = request.send().await.map_err(classify_transport_error)?;
-            let status = response.status();
-            // Keep only the storage-safe response prefix.
-            let body = response_excerpt(response).await;
-            if status.is_success() {
-                Ok(AlertDispatchOutcome {
-                    response_code: Some(i32::from(status.as_u16())),
-                    response_excerpt: body,
-                })
-            } else {
-                Err(classify_response(status, body))
-            }
+            request
         }
         AlertContactPointConfig::Apprise { destination_url } => {
             let apprise_api_url =
@@ -1143,7 +1155,7 @@ async fn deliver_attempt(
                             .to_string(),
                         ),
                     })?;
-            let response = client
+            client
                 .post(format!("{}/notify", apprise_api_url.trim_end_matches('/')))
                 .json(&serde_json::json!({
                     "urls": destination_url,
@@ -1151,21 +1163,42 @@ async fn deliver_attempt(
                     "body": event.body,
                     "type": "info",
                 }))
-                .send()
-                .await
-                .map_err(classify_transport_error)?;
-            let status = response.status();
-            // Keep only the storage-safe response prefix.
-            let body = response_excerpt(response).await;
-            if status.is_success() {
-                Ok(AlertDispatchOutcome {
-                    response_code: Some(i32::from(status.as_u16())),
-                    response_excerpt: body,
-                })
-            } else {
-                Err(classify_response(status, body))
-            }
         }
+    };
+    // Include middleware retries and per-target timeout overrides in the lease.
+    let response = tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(deadline) => {
+            return Err(DeliveryFailure::Retryable {
+                response_code: None,
+                response_excerpt: Some("Delivery lease expired before a response arrived".into()),
+            });
+        }
+        result = request.send() => result.map_err(classify_transport_error)?,
+    };
+    classify_delivery_response(response, deadline).await
+}
+
+/// Reserve half the remaining lease for finalization even when the body stalls.
+async fn classify_delivery_response(
+    response: reqwest::Response,
+    deadline: Instant,
+) -> Result<AlertDispatchOutcome, DeliveryFailure> {
+    // An optional audit excerpt cannot change the received status.
+    let status = response.status();
+    // A late response leaves no budget for waiting on body bytes.
+    let budget = deadline.saturating_duration_since(Instant::now()) / 2;
+    // A failed or timed-out read leaves the excerpt unset.
+    let body = tokio::time::timeout(budget, response_excerpt(response))
+        .await
+        .unwrap_or_default();
+    if status.is_success() {
+        Ok(AlertDispatchOutcome {
+            response_code: Some(i32::from(status.as_u16())),
+            response_excerpt: body,
+        })
+    } else {
+        Err(classify_response(status, body))
     }
 }
 
