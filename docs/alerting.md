@@ -165,7 +165,7 @@ Recommended production topology:
 - Postgres
 
 The alert worker may be horizontally scaled if queue-claiming is implemented correctly.
-Source events and delivery attempts use lease-based claims, so crashed workers do not permanently strand rows.
+PostgreSQL sets and expires the leases for source events and delivery attempts. Use the same source lease on all workers so they agree on when to reclaim a row.
 Each worker claims one delivery at a time, up to `delivery_batch_size` per poll. An `in_progress` attempt becomes claimable again when its lease expires. Configure the same delivery lease on all workers.
 The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease bounds the entire dispatch, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
 

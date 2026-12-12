@@ -249,6 +249,12 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
     .execute(&mut *guard)
     .await
     .expect("isolate pending rows");
+    // A lease outside the interval range must return an error, not panic or claim work.
+    assert!(
+        sink.claim_pending_alert_source_events(1, chrono::Duration::MAX)
+            .await
+            .is_err()
+    );
     let stale_id = insert_alert_source_event(
         &sink,
         "source-lease-stale",

@@ -367,19 +367,20 @@ impl PostgresMetadataSink {
         rows.into_iter().map(map_alert_delivery_attempt).collect()
     }
 
+    /// Use PostgreSQL time for both claiming and expiring source leases.
     pub async fn claim_pending_alert_source_events(
         &self,
         limit: i64,
         claim_lease: chrono::Duration,
     ) -> PersistResult<Vec<AlertSourceEvent>> {
         let pool = self.ensure_pool().await?;
-        let lease_cutoff = chrono::Utc::now() - claim_lease;
+        // Bind the interval instead of subtracting an unchecked duration on the worker.
         let rows = sqlx::query(
             "WITH claimed AS (
                 SELECT id
                 FROM alerting.source_events
                 WHERE processed_at IS NULL
-                  AND (claimed_at IS NULL OR claimed_at <= $2)
+                  AND (claimed_at IS NULL OR claimed_at <= now() - $2::interval)
                 ORDER BY id
                 LIMIT $1
                 FOR UPDATE SKIP LOCKED
@@ -391,7 +392,7 @@ impl PostgresMetadataSink {
              RETURNING source_events.id, source_events.source_kind, source_events.source_id, source_events.payload_json, source_events.source_timestamp, source_events.created_at, source_events.claimed_at, source_events.processed_at",
         )
         .bind(limit)
-        .bind(lease_cutoff)
+        .bind(claim_lease)
         .fetch_all(&pool)
         .await?;
         rows.into_iter().map(map_alert_source_event).collect()
