@@ -343,11 +343,7 @@ async fn process_source_event(
         None => cache.insert(sink.list_enabled_alert_rules(event.source_kind).await?),
     };
     // A decision persists by rule ID even if its template or filters have changed.
-    let mut pending = rules
-        .iter()
-        .filter(|rule| !completed.contains(&rule.id))
-        .peekable();
-    if pending.peek().is_some() {
+    if rules.iter().any(|rule| !completed.contains(&rule.id)) {
         // Only product rules need the retained payload.
         let metadata = if event.source_kind == AlertSourceKind::ProductAvailable {
             Some(sink.load_product_metadata_for_source_event(event).await?)
@@ -360,7 +356,10 @@ async fn process_source_event(
         let mut failed = false;
         // Batch the rules that do not need a firing transaction.
         let mut skipped = Vec::new();
-        for rule in pending {
+        for rule in rules {
+            if completed.contains(&rule.id) {
+                continue;
+            }
             match evaluate_rule(sink, event, rule, metadata.as_ref(), &silences, env, stats).await {
                 Ok(Evaluation::Skipped) => skipped.push(rule.id),
                 Ok(Evaluation::Committed) => (),
