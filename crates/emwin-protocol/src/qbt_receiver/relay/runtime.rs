@@ -279,6 +279,8 @@ async fn run_accept_loop(
             _ = shutdown_rx.changed() => return Ok(()),
             accept = listener.accept() => {
                 let (stream, peer) = accept?;
+                // Rust 1.94 still requires the unstable atomic_try_update feature for try_update.
+                #[allow(deprecated)]
                 if state.metrics.downstream_active_clients
                     .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
                         (current < config.max_clients as u64).then_some(current + 1)

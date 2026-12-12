@@ -263,6 +263,8 @@ impl QbtReceiverClient for QbtReceiver {
     }
 }
 
+// Explicit stop tests miss reconnection after dropping the last owner.
+// A warning cannot keep consuming the last slot. The initial drop alone cannot show starvation.
 #[cfg(test)]
 mod tests {
     use super::runtime::{dispatch_events, try_send_event};
@@ -404,6 +406,21 @@ mod tests {
 
         assert_eq!(telemetry.snapshot.event_queue_drop_total, 2);
         assert_eq!(telemetry.backpressure.dropped_since_last_report(), 1);
+
+        for total in 2..=4 {
+            try_send_event(&tx, Ok(QbtReceiverEvent::Disconnected), &mut telemetry);
+            assert!(matches!(
+                rx.try_recv(),
+                Ok(Ok(QbtReceiverEvent::Disconnected))
+            ));
+            try_send_event(&tx, Ok(QbtReceiverEvent::Disconnected), &mut telemetry);
+            assert!(
+                matches!(rx.try_recv(), Ok(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
+                QbtProtocolWarning::BackpressureDrop { total_dropped_events, dropped_since_last_report: 1, .. }
+            )))) if total_dropped_events == total)
+            );
+            assert_eq!(telemetry.snapshot.event_queue_drop_total, total + 1);
+        }
     }
 
     #[tokio::test]
@@ -457,6 +474,43 @@ mod tests {
             second,
             Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(_)))
         ));
+    }
+
+    #[tokio::test]
+    async fn drop_active_receiver_closes_stream_without_reconnecting() {
+        use futures::StreamExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listen");
+        let addr = listener.local_addr().expect("bound address");
+        let mut config = valid_config();
+        config.servers = vec![(addr.ip().to_string(), addr.port())];
+        let mut client = QbtReceiver::builder(config).build().expect("build client");
+        client.start().expect("start client");
+        let mut events = client.events().expect("stream");
+        let telemetry = Arc::clone(&client.telemetry);
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(QbtReceiverEvent::Telemetry(_)))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(QbtReceiverEvent::Connected(_)))
+        ));
+        drop(client);
+        while let Some(event) = events.next().await {
+            assert!(matches!(
+                event,
+                Ok(QbtReceiverEvent::Telemetry(_) | QbtReceiverEvent::Disconnected)
+            ));
+        }
+        assert_eq!(
+            telemetry
+                .lock()
+                .expect("telemetry")
+                .connection_attempts_total,
+            1
+        );
     }
 
     #[tokio::test]

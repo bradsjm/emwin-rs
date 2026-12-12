@@ -339,14 +339,22 @@ socket.read -> decoder.feed
 channel full:
   -> drop event
   -> increment telemetry counters
-  -> attempt emit Warning(BackpressureDrop)
+  -> defer Warning(BackpressureDrop) until space is available
 ```
+
+When two slots are free, the receiver sends the pending warning before the next event.
+When only one slot is free, the event takes priority. A queue of capacity one can send
+one warning instead, but must deliver a regular event before another warning.
+Deferred warnings do not increase the drop counters.
 
 Reconnect/survivability behavior:
 
 - watchdog timeout closes current session and triggers reconnect loop
 - one-pass round-robin endpoint rotation is applied before each reconnect delay
-- process continues unless explicitly stopped
+
+Stopping or dropping the receiver cancels pending connection attempts and reconnect delays.
+Closing the shutdown channel also terminates the loop. Explicit `stop()` waits up to five seconds
+before aborting a task that has not stopped.
 
 ### 10.1 Core Telemetry Schema
 
@@ -430,10 +438,12 @@ Implication for TCP failover:
 Algorithm summary:
 
 1. Group segments by key: `<lower(filename)>_<timestamp_utc>`.
-2. Insert segment by `block_number` into ordered map.
-3. When map size equals `total_blocks`, concatenate in block order.
-4. Emit `CompletedFile { filename, data }`.
-5. Cache completed keys to suppress duplicate reconstruction.
+2. Keep the first valid segment's `total_blocks` for each incomplete file.
+3. Ignore conflicting totals without refreshing the file's retention time.
+4. For a new single-block file, emit it without allocating an inflight slot or evicting another file.
+5. For a multipart file, store segments by `block_number` until all blocks from 1 through `total_blocks` arrive.
+6. Concatenate the blocks in order and emit `CompletedFile { filename, data }`.
+7. Cache completed keys to suppress duplicate reconstruction (default: 100 keys).
 
 ### 11.4 Incomplete-File Retention Limits
 

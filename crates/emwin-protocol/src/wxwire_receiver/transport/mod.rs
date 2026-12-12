@@ -36,7 +36,8 @@ pub struct XmppWxWireTransport {
     socket: Option<session::XmppSocket>,
     room_bare: BareJid,
     label: String,
-    read_buf: String,
+    /// Keeps raw XML bytes until a complete stanza is available.
+    read_buf: Vec<u8>,
     sm_enabled: bool,
     sm_handled_stanzas: u64,
     last_heartbeat: Instant,
@@ -72,6 +73,7 @@ impl XmppWxWireTransport {
         })
     }
 
+    /// Appends one bounded read without decoding a partial UTF-8 character.
     async fn read_more(&mut self, timeout: Duration) -> WxWireReceiverResult<()> {
         let socket = self
             .socket
@@ -89,10 +91,9 @@ impl XmppWxWireTransport {
             return Err(WxWireTransportError::StreamEnded.into());
         }
 
-        let chunk = String::from_utf8_lossy(&buf[..read]);
         append_with_read_limit(
             &mut self.read_buf,
-            chunk.as_ref(),
+            &buf[..read],
             "xmpp read buffer exceeded limit",
         )?;
         Ok(())
@@ -197,5 +198,68 @@ impl WxWireTransport for XmppWxWireTransport {
             }
             Ok(())
         })
+    }
+}
+
+// Whole-stanza decoder tests miss damaged UTF-8 when the final handshake read
+// contains only a prefix of the first live product.
+#[cfg(test)]
+mod tests {
+    use super::{
+        WxWireTransport, XmppWxWireTransport,
+        session::{XmppSession, XmppSocket},
+    };
+    use crate::wxwire_receiver::codec::{WxWireDecoder, WxWireFrameDecoder};
+    use crate::wxwire_receiver::model::WxWireReceiverFrameEvent;
+    use std::time::{Duration, Instant};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn split_product_survives_handshake_to_live_transition() {
+        let stanza = "<message xmlns='jabber:client' type='groupchat' from='room@host/nick'><x xmlns='nwws-oi' issue='2026-03-05T00:00:00Z'>é雪🌧</x></message>".as_bytes();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        for split in 0..=stanza.len() {
+            let mut peer = TcpStream::connect(listener.local_addr().expect("address"))
+                .await
+                .expect("connect");
+            let (socket, _) = listener.accept().await.expect("accept");
+            let mut session = XmppSession::new("host".into(), XmppSocket::Plain(socket));
+            peer.write_all(&[&b"<presence/>"[..], &stanza[..split]].concat())
+                .await
+                .expect("join and product prefix");
+            session
+                .wait_for_tag("presence", Duration::from_secs(1))
+                .await
+                .expect("join confirmation");
+            let (socket, read_buf) = session.into_parts();
+            let mut transport = XmppWxWireTransport {
+                socket,
+                read_buf,
+                room_bare: "room@host".parse().expect("room"),
+                label: String::new(),
+                sm_enabled: false,
+                sm_handled_stanzas: 0,
+                last_heartbeat: Instant::now(),
+                write_timeout: Duration::from_secs(1),
+            };
+            peer.write_all(&stanza[split..])
+                .await
+                .expect("product suffix");
+            drop(peer);
+            let xml = transport
+                .next_stanza()
+                .await
+                .unwrap_or_else(|err| panic!("split {split}: {err}"));
+            let events = WxWireDecoder.feed(&xml).expect("decode stanza");
+            let [WxWireReceiverFrameEvent::File(file)] = events.as_slice() else {
+                panic!("split {split}: {events:?}")
+            };
+            assert_eq!(
+                file.data.as_ref(),
+                "\x01é雪🌧\r\r\n\x03".as_bytes(),
+                "split {split}"
+            );
+        }
     }
 }

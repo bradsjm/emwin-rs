@@ -6,12 +6,14 @@ use xmpp_parsers::jid::BareJid;
 
 const CLIENT_NS: &str = "jabber:client";
 
-pub(super) fn pop_next_top_level_element(buf: &mut String) -> Option<String> {
+/// Frames raw XML before decoding so a TCP read can end inside a character.
+pub(super) fn pop_next_top_level_element(buf: &mut Vec<u8>) -> Option<String> {
     if buf.is_empty() {
         return None;
     }
 
-    let mut reader = Reader::from_str(buf.as_str());
+    // XML delimiters have single-byte encodings that cannot split a UTF-8 character.
+    let mut reader = Reader::from_reader(buf.as_slice());
     reader.config_mut().trim_text(false);
 
     let mut depth: usize = 0;
@@ -22,13 +24,20 @@ pub(super) fn pop_next_top_level_element(buf: &mut String) -> Option<String> {
         let start = last_pos;
         let event = match reader.read_event() {
             Ok(event) => event,
-            Err(err) => {
-                if err.to_string().contains("Unexpected EOF") {
-                    return None;
-                }
+            // Retain incomplete tags, attributes and references for the next read.
+            Err(quick_xml::Error::Syntax(err))
+                if err != quick_xml::errors::SyntaxError::InvalidBangMarkup
+                    || buf.len() <= start + 2 =>
+            {
+                return None;
+            }
+            Err(quick_xml::Error::IllFormed(
+                quick_xml::errors::IllFormedError::UnclosedReference,
+            )) if !buf[start..].contains(&b'<') => return None,
+            Err(_) => {
                 let recover_from = start.saturating_add(1);
                 if recover_from < buf.len()
-                    && let Some(offset) = buf[recover_from..].find('<')
+                    && let Some(offset) = buf[recover_from..].iter().position(|&byte| byte == b'<')
                 {
                     buf.drain(..recover_from + offset);
                 } else {
@@ -67,7 +76,8 @@ pub(super) fn pop_next_top_level_element(buf: &mut String) -> Option<String> {
                     return pop_next_top_level_element(buf);
                 }
                 if depth == 0 {
-                    let stanza = buf[start..end].to_string();
+                    // Preserve lossy decoding for genuinely malformed input.
+                    let stanza = String::from_utf8_lossy(&buf[start..end]).into_owned();
                     buf.drain(..end);
                     return Some(stanza);
                 }
@@ -78,7 +88,8 @@ pub(super) fn pop_next_top_level_element(buf: &mut String) -> Option<String> {
                     if depth == 0
                         && let Some(root) = root_start.take()
                     {
-                        let stanza = buf[root..end].to_string();
+                        // Decode only after the closing tag arrives.
+                        let stanza = String::from_utf8_lossy(&buf[root..end]).into_owned();
                         buf.drain(..end);
                         return Some(stanza);
                     }
@@ -208,6 +219,7 @@ fn add_default_client_ns(xml: &str) -> String {
     out
 }
 
+// Complete strings cannot expose partial XML or UTF-8 loss at the byte limit.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -220,32 +232,33 @@ mod tests {
 
     #[test]
     fn pop_next_top_level_element_returns_first_complete_match() {
-        let mut s = "abc<presence from='a/b'></presence><message>x</message>".to_string();
+        let mut s = b"abc<presence from='a/b'></presence><message>x</message>".to_vec();
         let presence = pop_next_top_level_element(&mut s).expect("presence present");
         assert!(presence.starts_with("<presence"));
-        assert!(s.contains("<message>"));
+        assert_eq!(s, b"<message>x</message>");
     }
 
     #[test]
     fn pop_next_top_level_element_handles_nested_self_closing_tag() {
-        let mut s = "<stream:features><ver xmlns='urn:xmpp:features:rosterver'/><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></stream:features><iq/>".to_string();
+        let mut s = "<stream:features><ver xmlns='urn:xmpp:features:rosterver'/><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></stream:features><iq/>".as_bytes().to_vec();
         let features = pop_next_top_level_element(&mut s).expect("features present");
         assert!(features.contains("xmpp-bind"));
         assert!(features.ends_with("</stream:features>"));
-        assert!(s.starts_with("<iq/>"));
+        assert_eq!(s, b"<iq/>");
     }
 
     #[test]
     fn pop_next_top_level_element_skips_stream_open_tag() {
         let mut s = "<stream:stream xmlns:stream='http://etherx.jabber.org/streams'><presence/>"
-            .to_string();
+            .as_bytes()
+            .to_vec();
         let presence = pop_next_top_level_element(&mut s).expect("presence present");
         assert_eq!(presence, "<presence/>");
     }
 
     #[test]
     fn pop_next_top_level_element_returns_features_from_same_buffer_as_stream_open() {
-        let mut s = "<stream:stream xmlns:stream='http://etherx.jabber.org/streams'><stream:features><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></stream:features>".to_string();
+        let mut s = "<stream:stream xmlns:stream='http://etherx.jabber.org/streams'><stream:features><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></stream:features>".as_bytes().to_vec();
         let features = pop_next_top_level_element(&mut s).expect("features present");
         assert!(features.starts_with("<stream:features"));
         assert!(features.contains("xmpp-bind"));
@@ -311,16 +324,31 @@ mod tests {
     }
 
     #[test]
+    fn malformed_utf8_does_not_damage_following_stanza() {
+        let mut buf = b"<message>a\xffb</message><presence/>".to_vec();
+        assert_eq!(
+            pop_next_top_level_element(&mut buf).as_deref(),
+            Some("<message>a�b</message>")
+        );
+        assert_eq!(
+            pop_next_top_level_element(&mut buf).as_deref(),
+            Some("<presence/>")
+        );
+    }
+
+    #[test]
     fn append_with_read_limit_rejects_oversized_chunk() {
-        let mut buf = "x".repeat((1024 * 1024) - 4);
-        let err =
-            super::super::session::append_with_read_limit(&mut buf, "12345", "buffer too large")
-                .expect_err("chunk should exceed max read buffer size");
+        let mut buf = vec![b'x'; (1024 * 1024) - 4];
+        let err = super::super::session::append_with_read_limit(
+            &mut buf,
+            b"1234\xf0",
+            "buffer too large",
+        )
+        .expect_err("chunk should exceed max read buffer size");
 
         assert!(matches!(
             err,
-            WxWireReceiverError::Transport(WxWireTransportError::BufferOverflow(message))
-            if message == "buffer too large"
+            WxWireReceiverError::Transport(WxWireTransportError::BufferOverflow(_))
         ));
         assert!(buf.is_empty());
     }

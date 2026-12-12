@@ -1,6 +1,6 @@
 use crate::config::{LiveConfigRequest, build_qbt_receiver_config, build_wxwire_receiver_config};
 use crate::error::{LiveError, LiveResult};
-use crate::ingest::{run_incident_event_relay_loop, run_qbt_ingest_loop, run_wxwire_ingest_loop};
+use crate::ingest::{normalized_server_count, run_incident_event_relay_loop, run_ingest_loop};
 use crate::persistence::{
     FilePersistenceRuntime, run_incident_cleanup_loop, shutdown_runtime,
     start_runtime_with_postgres,
@@ -11,6 +11,7 @@ use crate::types::{
     AppState, IncidentBroadcastEvent, LiveBroadcastEvent, LiveOptions, LiveStatsSnapshot,
     LiveTelemetry, ReceiverKind,
 };
+use emwin_protocol::ingest::{IngestConfig, IngestReceiver};
 #[cfg(any(test, feature = "test-support"))]
 use emwin_service::SourceKind;
 use emwin_service::{
@@ -80,6 +81,39 @@ impl LiveRuntime {
                 "--persist-database-url requires --output-dir for blob storage",
             ));
         }
+
+        // Retain the receiver-specific context for missing credential errors.
+        let context = match receiver {
+            ReceiverKind::Qbt => "server mode",
+            ReceiverKind::Wxwire => "wxwire server mode",
+        };
+        // Normalize the selected receiver's options before allocating worker resources.
+        let request = LiveConfigRequest {
+            username: Some(username),
+            password,
+            raw_servers,
+            server_list_path,
+            idle_timeout_secs: 90,
+            qbt_watchdog_timeout_secs: 20,
+            username_context: context,
+            password_context: context,
+        };
+        // Capture the initial QBT endpoint count before the receiver takes ownership.
+        let (config, active_servers) = match receiver {
+            ReceiverKind::Qbt => {
+                // Apply QBT server-list and watchdog settings.
+                let config = build_qbt_receiver_config(request)?;
+                // Count each endpoint only once, as in the round-robin rotation.
+                let count = normalized_server_count(&config.servers);
+                (IngestConfig::Qbt(config), count)
+            }
+            ReceiverKind::Wxwire => (
+                IngestConfig::WxWire(build_wxwire_receiver_config(request)?),
+                0,
+            ),
+        };
+        // Validate credentials synchronously but leave network setup to the ingest task.
+        let ingest_receiver = IngestReceiver::build(config)?;
 
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let started_persistence = match output_dir {
@@ -153,42 +187,15 @@ impl LiveRuntime {
             }
         }
 
-        let ingest = match receiver {
-            ReceiverKind::Qbt => {
-                let config = build_qbt_receiver_config(LiveConfigRequest {
-                    username: Some(username),
-                    password,
-                    raw_servers,
-                    server_list_path,
-                    idle_timeout_secs: 90,
-                    qbt_watchdog_timeout_secs: 20,
-                    username_context: "server mode",
-                    password_context: "server mode",
-                })?;
-                tokio::spawn(run_qbt_ingest_loop(
-                    config,
-                    Arc::clone(&state),
-                    shutdown_rx.clone(),
-                ))
-            }
-            ReceiverKind::Wxwire => {
-                let config = build_wxwire_receiver_config(LiveConfigRequest {
-                    username: Some(username),
-                    password,
-                    raw_servers,
-                    server_list_path,
-                    idle_timeout_secs: 90,
-                    qbt_watchdog_timeout_secs: 0,
-                    username_context: "wxwire server mode",
-                    password_context: "wxwire server mode",
-                })?;
-                tokio::spawn(run_wxwire_ingest_loop(
-                    config,
-                    Arc::clone(&state),
-                    shutdown_rx.clone(),
-                ))
-            }
-        };
+        state
+            .active_servers
+            .store(active_servers, Ordering::Relaxed);
+        // Both validated transports publish to the same product queue.
+        let ingest = tokio::spawn(run_ingest_loop(
+            ingest_receiver,
+            Arc::clone(&state),
+            shutdown_rx.clone(),
+        ));
         let mode = match (cleanup_sink, archive_sink, persistence_runtime) {
             (Some(cleanup_sink), Some(archive_sink), Some(persistence_runtime)) => {
                 RuntimeMode::PersistenceWithArchive {
@@ -329,27 +336,26 @@ impl LiveRuntime {
 
         let _ = self.inner.shutdown_tx.send(true);
 
-        await_task(tasks.ingest, "ingest").await?;
-        tasks.product_processor.shutdown().await?;
-        match tasks.mode {
-            RuntimeMode::IngestOnly => {}
+        // Result::and evaluates each shutdown even after a failure and keeps the first error.
+        let mut result = await_task(tasks.ingest, "ingest").await;
+        result = result.and(tasks.product_processor.shutdown().await);
+        // Join all auxiliary tasks before draining persistence.
+        let persistence_runtime = match tasks.mode {
+            RuntimeMode::IngestOnly => return result,
             RuntimeMode::PersistenceOnly {
                 persistence_runtime,
-            } => {
-                let _ = shutdown_runtime(persistence_runtime).await?;
-            }
+            } => persistence_runtime,
             RuntimeMode::PersistenceWithArchive {
                 cleanup,
                 incident_relay,
                 persistence_runtime,
             } => {
-                await_task(cleanup, "cleanup").await?;
-                await_task(incident_relay, "incident relay").await?;
-                let _ = shutdown_runtime(persistence_runtime).await?;
+                result = result.and(await_task(cleanup, "cleanup").await);
+                result = result.and(await_task(incident_relay, "incident relay").await);
+                persistence_runtime
             }
-        }
-
-        Ok(())
+        };
+        result.and(shutdown_runtime(persistence_runtime).await.map(|_| ()))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -618,12 +624,113 @@ impl ArchiveQueryService for TrackedArchiveQueryService {
     }
 }
 
+/// Keep the worker's original error and add task context only to join failures.
 async fn await_task(task: JoinHandle<LiveResult<()>>, name: &str) -> LiveResult<()> {
-    match task.await {
-        Ok(Ok(())) => Ok(()),
-        Ok(Err(err)) => Err(LiveError::runtime(format!("{name} task failed: {err}"))),
-        Err(err) => Err(LiveError::runtime(format!(
-            "{name} task join failed: {err}"
-        ))),
+    task.await
+        .map_err(|err| LiveError::runtime(format!("{name} task join failed: {err}")))?
+}
+
+// Config helpers and isolated queue tests miss workers started before validation
+// and queued products lost when a failed ingest task short-circuits shutdown.
+#[cfg(test)]
+mod tests {
+    use super::{
+        AppState, LiveError, LiveOptions, LiveRuntime, LiveRuntimeInner, ProductProcessorProducer,
+        ProductProcessorRuntime, ReceiverKind, RuntimeMode, RuntimeTasks,
+    };
+    use crate::product_processor::ProductWorkItem;
+    use bytes::Bytes;
+    use emwin_protocol::ingest::{IngestError, ProductOrigin};
+    use std::sync::Arc;
+    use std::time::SystemTime;
+    use tokio::sync::{Mutex, watch};
+
+    #[tokio::test]
+    async fn rejects_blank_credentials_before_persistence_setup() {
+        for (receiver, username, password) in [
+            (ReceiverKind::Qbt, "  ", None),
+            (ReceiverKind::Wxwire, " ", Some("password")),
+            (ReceiverKind::Wxwire, "user", Some("\t")),
+        ] {
+            for output_dir in [None, Some(String::new())] {
+                let result = LiveRuntime::start(LiveOptions {
+                    receiver,
+                    username: username.into(),
+                    password: password.map(String::from),
+                    raw_servers: Vec::new(),
+                    server_list_path: None,
+                    output_dir,
+                    post_process_archives: false,
+                    quiet: true,
+                    persistence_queue_capacity: 1,
+                    postgres_database_url: None,
+                    max_db_connections: 1,
+                    file_retention_secs: 60,
+                    max_retained_files: 1,
+                })
+                .await;
+                assert!(matches!(
+                    (receiver, result),
+                    (
+                        ReceiverKind::Qbt,
+                        Err(LiveError::Ingest(IngestError::Qbt(_)))
+                    ) | (
+                        ReceiverKind::Wxwire,
+                        Err(LiveError::Ingest(IngestError::WxWire(_)))
+                    )
+                ));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_ingest_still_drains_queued_products() {
+        let producer = ProductProcessorProducer::new(2);
+        let state = AppState::new(None, producer.clone(), None, true, 2, 60);
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let ingest =
+            tokio::spawn(async { Err(LiveError::Io(std::io::ErrorKind::BrokenPipe.into())) });
+        let product_processor = ProductProcessorRuntime::spawn(
+            producer.clone(),
+            Arc::clone(&state),
+            false,
+            None,
+            shutdown_rx,
+        );
+        let runtime = LiveRuntime {
+            inner: Arc::new(LiveRuntimeInner {
+                state,
+                shutdown_tx,
+                tasks: Mutex::new(Some(RuntimeTasks {
+                    ingest,
+                    product_processor,
+                    mode: RuntimeMode::IngestOnly,
+                })),
+            }),
+        };
+        for filename in ["one.bin", "two.bin"] {
+            assert!(
+                producer
+                    .enqueue(ProductWorkItem::new(
+                        filename.into(),
+                        Bytes::from_static(b"payload"),
+                        SystemTime::UNIX_EPOCH,
+                        ProductOrigin::Qbt
+                    ))
+                    .accepted
+            );
+        }
+        let result = runtime.shutdown().await;
+        assert_eq!(producer.stats_snapshot().completed_total, 2);
+        assert_eq!(
+            runtime
+                .get_retained_file("two.bin")
+                .expect("retained product")
+                .data,
+            &b"payload"[..]
+        );
+        assert!(
+            matches!(result, Err(LiveError::Io(err)) if err.kind() == std::io::ErrorKind::BrokenPipe)
+        );
     }
 }

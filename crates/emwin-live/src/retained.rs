@@ -4,7 +4,7 @@ use bytes::Bytes;
 #[cfg(any(test, feature = "test-support"))]
 use emwin_protocol::ingest::ProductOrigin;
 use emwin_service::{CompletedFileMetadata, RetainedFile};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone)]
@@ -17,17 +17,22 @@ struct StoredRetainedFile {
 #[derive(Debug)]
 pub(crate) struct RetainedFiles {
     by_name: HashMap<String, StoredRetainedFile>,
-    order: VecDeque<(String, u64)>,
+    /// Tracks insertion order for capacity eviction and newest-first listings.
+    order: BTreeMap<u64, String>,
+    /// Indexes completion times independently because products can finish out of order.
+    by_completion: BTreeSet<(SystemTime, u64)>,
     next_generation: u64,
     max_entries: usize,
     ttl: Duration,
 }
 
 impl RetainedFiles {
+    /// Creates an empty store with independent capacity and age limits.
     pub(crate) fn new(max_entries: usize, ttl: Duration) -> Self {
         Self {
             by_name: HashMap::new(),
-            order: VecDeque::new(),
+            order: BTreeMap::new(),
+            by_completion: BTreeSet::new(),
             next_generation: 1,
             max_entries: max_entries.max(1),
             ttl: ttl.max(Duration::from_secs(1)),
@@ -47,6 +52,7 @@ impl RetainedFiles {
         self.insert_processed(filename, data, metadata, completed_at)
     }
 
+    /// Replaces the previous generation without leaving stale index entries.
     pub(crate) fn insert_processed(
         &mut self,
         filename: String,
@@ -54,12 +60,22 @@ impl RetainedFiles {
         metadata: CompletedFileMetadata,
         completed_at: SystemTime,
     ) -> CompletedFileMetadata {
-        self.evict_expired();
+        // Discard an already expired completion before it can evict a fresh file.
+        let now = SystemTime::now();
+        self.evict_expired(now);
+        if now.duration_since(completed_at).unwrap_or_default() > self.ttl {
+            return metadata;
+        }
+        // Remove both indexes before the name points to its replacement.
+        if let Some(previous) = self.by_name.get(&filename) {
+            self.remove(previous.generation);
+        }
 
         let generation = self.next_generation;
         self.next_generation = self.next_generation.saturating_add(1);
 
-        self.order.push_back((filename.clone(), generation));
+        self.order.insert(generation, filename.clone());
+        self.by_completion.insert((completed_at, generation));
         self.by_name.insert(
             filename,
             StoredRetainedFile {
@@ -72,80 +88,59 @@ impl RetainedFiles {
             },
         );
 
-        while self.by_name.len() > self.max_entries {
-            if let Some((oldest, generation)) = self.order.pop_front() {
-                if self
-                    .by_name
-                    .get(&oldest)
-                    .is_some_and(|stored| stored.generation == generation)
-                {
-                    self.by_name.remove(&oldest);
-                }
-            } else {
-                break;
-            }
+        // Each insert can exceed capacity by at most one live generation.
+        if self.by_name.len() > self.max_entries
+            && let Some((&oldest, _)) = self.order.first_key_value()
+        {
+            self.remove(oldest);
         }
-        self.compact_stale_order_entries();
 
         metadata
     }
 
+    /// Lists retained products in reverse insertion order.
     pub(crate) fn list(&mut self) -> Vec<CompletedFileMetadata> {
-        self.evict_expired();
+        self.evict_expired(SystemTime::now());
         self.order
-            .iter()
+            .values()
             .rev()
-            .filter_map(|(name, generation)| {
-                self.by_name
-                    .get(name)
-                    .filter(|stored| stored.generation == *generation)
-            })
-            .map(|stored| stored.file.metadata.clone())
+            .map(|name| self.by_name[name].file.metadata.clone())
             .collect()
     }
 
+    /// Looks up one name without scanning other retained files.
     pub(crate) fn get(&mut self, filename: &str) -> Option<RetainedFile> {
-        self.evict_expired();
+        self.evict_expired(SystemTime::now());
         self.by_name.get(filename).map(|stored| stored.file.clone())
     }
 
+    /// Counts only files within the retention window.
     pub(crate) fn len(&mut self) -> usize {
-        self.evict_expired();
+        self.evict_expired(SystemTime::now());
         self.by_name.len()
     }
 
-    fn evict_expired(&mut self) {
-        let now = SystemTime::now();
-        self.order.retain(|(name, generation)| {
-            let Some(stored) = self.by_name.get(name) else {
-                return false;
-            };
-            if stored.generation != *generation {
-                return false;
-            }
-            let age = now
-                .duration_since(stored.file.completed_at)
-                .unwrap_or(Duration::from_secs(0));
-            if age > self.ttl {
-                self.by_name.remove(name);
-                return false;
-            }
-            true
-        });
+    /// Stops as soon as the oldest completion is still fresh.
+    fn evict_expired(&mut self, now: SystemTime) {
+        while let Some(&(completed_at, generation)) = self.by_completion.first()
+            && now.duration_since(completed_at).unwrap_or_default() > self.ttl
+        {
+            self.remove(generation);
+        }
     }
 
-    fn compact_stale_order_entries(&mut self) {
-        if self.order.len() <= self.max_entries.saturating_mul(4).max(16) {
-            return;
+    /// Removes one generation from all indexes together.
+    fn remove(&mut self, generation: u64) {
+        if let Some(name) = self.order.remove(&generation)
+            && let Some(stored) = self.by_name.remove(&name)
+        {
+            self.by_completion
+                .remove(&(stored.file.completed_at, generation));
         }
-        self.order.retain(|(name, generation)| {
-            self.by_name
-                .get(name)
-                .is_some_and(|stored| stored.generation == *generation)
-        });
     }
 }
 
+// Expired late arrivals must not displace fresh files. In-order TTL tests miss that case.
 #[cfg(test)]
 mod tests {
     use super::RetainedFiles;
@@ -203,6 +198,34 @@ mod tests {
         let listed = ttl_files.list();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].filename, "fresh.txt");
+    }
+
+    #[test]
+    fn expired_late_arrival_does_not_displace_a_fresh_file() {
+        let mut files = RetainedFiles::new(2, Duration::from_secs(60));
+        let now = SystemTime::now();
+        for (name, age) in [("one.bin", 0), ("two.bin", 30), ("late.bin", 90)] {
+            files.insert(
+                name.into(),
+                Bytes::from_static(b"data"),
+                1,
+                ProductOrigin::Qbt,
+                now - Duration::from_secs(age),
+            );
+        }
+        assert!(files.get("late.bin").is_none());
+        assert_eq!(files.len(), 2);
+        assert_eq!(
+            files
+                .list()
+                .into_iter()
+                .map(|m| m.filename)
+                .collect::<Vec<_>>(),
+            ["two.bin", "one.bin"]
+        );
+        files.evict_expired(now + Duration::from_secs(31));
+        assert!(files.get("two.bin").is_none());
+        assert_eq!(files.get("one.bin").expect("fresh file").data, &b"data"[..]);
     }
 
     #[test]

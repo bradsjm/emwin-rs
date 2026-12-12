@@ -270,6 +270,8 @@ impl WxWireReceiverClient for WxWireReceiver {
     }
 }
 
+// Explicit disconnect tests miss a blocked connection or a retry after the owner drops.
+// A deferred warning is not a lost event. Full-queue checks alone miss last-slot starvation.
 #[cfg(test)]
 mod tests {
     use super::runtime::try_send_event;
@@ -488,6 +490,52 @@ mod tests {
         assert!(saw_file);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn stop_interrupts_blocked_connect() {
+        let (started, mut attempts) = mpsc::channel(1);
+        let factory: TransportFactory = Arc::new(move |_, _, _, _| {
+            started.try_send(()).expect("first connection");
+            Box::pin(std::future::pending())
+        });
+        let mut client = WxWireReceiver::builder(valid_config())
+            .with_transport_factory(factory)
+            .build()
+            .expect("build client");
+        client.start().expect("start client");
+        assert_eq!(attempts.recv().await, Some(()));
+        client.stop().await.expect("cancel pending connection");
+        assert_eq!(client.telemetry_snapshot().stops_total, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drop_during_backoff_closes_stream_without_reconnecting() {
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&attempts);
+        let factory: TransportFactory = Arc::new(move |_, _, _, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(WxWireTransportError::TcpConnect("offline".into()).into()) })
+        });
+        let mut client = WxWireReceiver::builder(valid_config())
+            .with_transport_factory(factory)
+            .build()
+            .expect("build client");
+        client.start().expect("start client");
+        let mut events = client.events().expect("stream");
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Frame(
+                WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError { .. })
+            )))
+        ));
+        drop(client);
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Disconnected))
+        ));
+        assert!(events.next().await.is_none());
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
     #[tokio::test]
     async fn initial_connect_failure_retries_and_recovers() {
         let attempts = Arc::new(AtomicUsize::new(0));
@@ -598,8 +646,10 @@ mod tests {
     }
 
     #[test]
-    fn failed_backpressure_warning_send_counts_as_drop() {
-        let (tx, mut rx) = mpsc::channel(1);
+    fn backpressure_defers_warning_when_only_one_slot_is_free() {
+        let (tx, mut rx) = mpsc::channel(2);
+        tx.try_send(Ok(WxWireReceiverEvent::Connected("seed".into())))
+            .expect("seed queue");
         tx.try_send(Ok(WxWireReceiverEvent::Disconnected))
             .expect("channel should accept initial event");
 
@@ -609,11 +659,25 @@ mod tests {
 
         try_send_event(&tx, Ok(WxWireReceiverEvent::Disconnected), &mut telemetry);
 
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 9);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 5);
+        assert_eq!(telemetry.snapshot.event_queue_drop_total, 8);
+        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 4);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Ok(WxWireReceiverEvent::Connected(_)))
+        ));
+        try_send_event(
+            &tx,
+            Ok(WxWireReceiverEvent::Connected("next".into())),
+            &mut telemetry,
+        );
 
         let queued = rx.try_recv().expect("original event should remain");
         assert!(matches!(queued, Ok(WxWireReceiverEvent::Disconnected)));
+        assert!(
+            matches!(rx.try_recv(), Ok(Ok(WxWireReceiverEvent::Connected(label))) if label == "next")
+        );
+        assert_eq!(telemetry.snapshot.event_queue_drop_total, 8);
+        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 4);
     }
 
     #[derive(Debug)]

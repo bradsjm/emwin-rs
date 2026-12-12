@@ -25,7 +25,8 @@ pub(super) struct ConnectedSession {
     pub(super) socket: Option<XmppSocket>,
     pub(super) room_bare: BareJid,
     pub(super) label: String,
-    pub(super) read_buf: String,
+    /// Includes any partial stanza that followed the room join confirmation.
+    pub(super) read_buf: Vec<u8>,
     pub(super) sm_enabled: bool,
 }
 
@@ -226,7 +227,8 @@ impl XmppSocket {
 pub(super) struct XmppSession {
     endpoint_host: String,
     socket: Option<XmppSocket>,
-    read_buf: String,
+    /// Keeps raw XML bytes until a complete stanza is available.
+    read_buf: Vec<u8>,
 }
 
 impl XmppSession {
@@ -248,11 +250,12 @@ impl XmppSession {
         Self {
             endpoint_host,
             socket: Some(socket),
-            read_buf: String::new(),
+            read_buf: Vec::new(),
         }
     }
 
-    pub(super) fn into_parts(self) -> (Option<XmppSocket>, String) {
+    /// Preserves the unread byte suffix across the handoff to the live transport.
+    pub(super) fn into_parts(self) -> (Option<XmppSocket>, Vec<u8>) {
         (self.socket, self.read_buf)
     }
 
@@ -315,6 +318,7 @@ impl XmppSession {
         Ok(())
     }
 
+    /// Appends one bounded read without decoding a partial UTF-8 character.
     async fn read_more(&mut self, timeout: Duration) -> WxWireReceiverResult<()> {
         let mut buf = [0u8; 8192];
         let socket = self
@@ -330,10 +334,9 @@ impl XmppSession {
         if read == 0 {
             return Err(WxWireTransportError::StreamEnded.into());
         }
-        let chunk = String::from_utf8_lossy(&buf[..read]);
         append_with_read_limit(
             &mut self.read_buf,
-            chunk.as_ref(),
+            &buf[..read],
             "xmpp handshake read buffer exceeded limit",
         )?;
         Ok(())
@@ -410,16 +413,17 @@ pub(super) fn remaining_connect_timeout(deadline: Instant) -> WxWireReceiverResu
         .ok_or_else(|| WxWireTransportError::ConnectTimeout.into())
 }
 
+/// Counts all buffered bytes, including incomplete UTF-8 sequences.
 pub(super) fn append_with_read_limit(
-    read_buf: &mut String,
-    chunk: &str,
+    read_buf: &mut Vec<u8>,
+    chunk: &[u8],
     overflow_message: &str,
 ) -> WxWireReceiverResult<()> {
     if read_buf.len().saturating_add(chunk.len()) > MAX_READ_BUFFER_BYTES {
         read_buf.clear();
         return Err(WxWireTransportError::BufferOverflow(overflow_message.to_string()).into());
     }
-    read_buf.push_str(chunk);
+    read_buf.extend_from_slice(chunk);
     Ok(())
 }
 

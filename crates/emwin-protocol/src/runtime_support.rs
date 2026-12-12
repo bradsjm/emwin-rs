@@ -50,7 +50,27 @@ impl<TEvent, TError> Default for ReceiverRuntime<TEvent, TError> {
     }
 }
 
+/// Treats a lost sender as a shutdown request even if the stored value is false.
+pub(crate) fn shutdown_requested(rx: &watch::Receiver<bool>) -> bool {
+    *rx.borrow() || rx.has_changed().is_err()
+}
+
+/// Signals the task before detaching its handle when the owner goes away.
+impl<TEvent, TError> Drop for ReceiverRuntime<TEvent, TError> {
+    /// Requests cooperative termination without blocking the caller.
+    fn drop(&mut self) {
+        self.request_shutdown();
+    }
+}
+
 impl<TEvent, TError> ReceiverRuntime<TEvent, TError> {
+    /// Notifies any active connection, session or retry wait.
+    fn request_shutdown(&self) {
+        if let Some(tx) = &self.shutdown_tx {
+            let _ = tx.send(true);
+        }
+    }
+
     /// Returns whether the receiver is currently running.
     pub(crate) fn is_running(&self) -> bool {
         self.running
@@ -81,9 +101,7 @@ impl<TEvent, TError> ReceiverRuntime<TEvent, TError> {
             return false;
         }
 
-        if let Some(tx) = &self.shutdown_tx {
-            let _ = tx.send(true);
-        }
+        self.request_shutdown();
 
         let mut timed_out = false;
         if let Some(handle) = self.join_handle.take() {
@@ -129,6 +147,8 @@ impl<TEvent, TError> ReceiverRuntime<TEvent, TError> {
 pub(crate) struct BackpressureTracker {
     event_queue_drop_total: u64,
     dropped_since_last_report: u64,
+    /// Reserves the next available slot for an event after a warning.
+    event_due: bool,
 }
 
 impl BackpressureTracker {
@@ -138,6 +158,7 @@ impl BackpressureTracker {
         Self {
             event_queue_drop_total,
             dropped_since_last_report,
+            event_due: false,
         }
     }
 
@@ -193,10 +214,15 @@ pub(crate) fn try_send_with_backpressure_warning<
     FOnDrop: FnMut(&BackpressureTracker),
 {
     let mut on_drop = on_drop;
-    if tracker.has_pending_report() {
+    // Each receiver has a single event producer, so the consumer can only free more slots.
+    let slots = event_tx.capacity();
+    if tracker.has_pending_report()
+        && (slots >= 2 || (slots == 1 && event_tx.max_capacity() == 1 && !tracker.event_due))
+    {
         let warning = build_warning(tracker);
         match event_tx.try_send(Ok(warning)) {
             Ok(()) => {
+                tracker.event_due = true;
                 tracker.clear_pending_report();
                 on_warning_sent();
             }
@@ -207,8 +233,11 @@ pub(crate) fn try_send_with_backpressure_warning<
         }
     }
 
-    if let Err(err) = event_tx.try_send(event) {
-        tracker.record_send_failure(err);
-        on_drop(tracker);
+    match event_tx.try_send(event) {
+        Ok(()) => tracker.event_due = false,
+        Err(err) => {
+            tracker.record_send_failure(err);
+            on_drop(tracker);
+        }
     }
 }

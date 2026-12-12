@@ -32,12 +32,19 @@ Rules:
 6. Runtime emits `Connected` only after room join presence confirmation is observed.
 7. Runtime emits `Disconnected` on reconnect transitions and clean shutdown.
 
+Stopping or dropping the receiver cancels pending connection attempts and reconnect delays.
+Closing the shutdown channel also terminates the loop. Explicit `stop()` waits up to five seconds
+before aborting a task that has not stopped.
+
 ## 4. Message Scope and Filtering
 
 The runtime accepts only XMPP `groupchat` messages whose `from` bare JID equals the fixed room bare JID.
 
 All other stanza types are ignored after parse and transport-level validation.
 Top-level stanza extraction uses an event-driven XML reader for streamed stanza framing.
+The receiver retains partial XML and UTF-8 sequences across reads, including the transition
+from the handshake to live delivery. The 1 MiB limit includes all unread bytes.
+The receiver decodes complete stanzas as UTF-8 and replaces malformed sequences with U+FFFD.
 
 ## 5. Payload Decoding Rules
 
@@ -77,6 +84,11 @@ Weather Wire emits full-file events only. It does not emit chunk/segment data ev
 2. If queue is full, events are dropped and accounted.
 3. Runtime emits `Warning::BackpressureDrop` with window and total counters.
 4. Handler failures are isolated and converted to `Warning::HandlerError`.
+
+When two slots are free, the receiver sends the pending warning before the next event.
+When only one slot is free, the event takes priority. A queue of capacity one can send
+one warning instead, but must deliver a regular event before another warning.
+Deferred warnings do not increase the drop counters.
 
 ## 8. Idle Timeout
 

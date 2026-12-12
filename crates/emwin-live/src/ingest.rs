@@ -5,52 +5,21 @@ use crate::shared::lock_unpoisoned;
 use crate::types::{AppState, LiveEventKind, LiveTelemetry};
 use emwin_db::PostgresMetadataSink;
 use emwin_protocol::ingest::{
-    IngestConfig, IngestError, IngestEvent, IngestReceiver, IngestTelemetry, IngestWarning,
-    ProductOrigin,
+    IngestError, IngestEvent, IngestReceiver, IngestTelemetry, IngestWarning, ProductOrigin,
 };
-use emwin_protocol::qbt_receiver::{QbtProtocolWarning, QbtReceiverConfig};
-use emwin_protocol::wxwire_receiver::WxWireReceiverConfig;
+use emwin_protocol::qbt_receiver::QbtProtocolWarning;
 use emwin_service::ReceiverFrame;
 use futures::StreamExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::watch;
 
-pub(crate) async fn run_qbt_ingest_loop(
-    config: QbtReceiverConfig,
+/// Starts the validated receiver and forwards events until shutdown.
+pub(crate) async fn run_ingest_loop(
+    mut ingest: IngestReceiver,
     state: Arc<AppState>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> LiveResult<()> {
-    state
-        .active_servers
-        .store(normalized_server_count(&config.servers), Ordering::Relaxed);
-    let mut ingest = IngestReceiver::build(IngestConfig::Qbt(config))?;
-    ingest.start()?;
-
-    let mut events = ingest.events()?;
-    loop {
-        tokio::select! {
-            _ = shutdown_rx.changed() => break,
-            item = events.next() => {
-                let Some(item) = item else {
-                    break;
-                };
-                handle_ingest_event(item, &state)?;
-            }
-        }
-    }
-
-    drop(events);
-    ingest.stop().await?;
-    Ok(())
-}
-
-pub(crate) async fn run_wxwire_ingest_loop(
-    config: WxWireReceiverConfig,
-    state: Arc<AppState>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> LiveResult<()> {
-    let mut ingest = IngestReceiver::build(IngestConfig::WxWire(config))?;
     ingest.start()?;
 
     let mut events = ingest.events()?;
@@ -211,7 +180,8 @@ fn handle_ingest_event(
     Ok(())
 }
 
-fn normalized_server_count(servers: &[(String, u16)]) -> usize {
+/// Matches the unique endpoint count in the QBT server rotation.
+pub(crate) fn normalized_server_count(servers: &[(String, u16)]) -> usize {
     let mut normalized = servers.to_vec();
     normalized.sort_unstable();
     normalized.dedup();

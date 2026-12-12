@@ -3,7 +3,9 @@ use super::{
     TransportFuture, WxWireReceiverConfig, WxWireReceiverError, WxWireReceiverEvent,
     WxWireReceiverEventHandler, WxWireReceiverResult, WxWireReceiverTelemetrySnapshot,
 };
-use crate::runtime_support::{lock_unpoisoned, try_send_with_backpressure_warning};
+use crate::runtime_support::{
+    lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
+};
 use crate::wxwire_receiver::codec::{WxWireDecoder, WxWireFrameDecoder};
 use crate::wxwire_receiver::config::WXWIRE_PRIMARY_HOST;
 use crate::wxwire_receiver::model::{WxWireReceiverFrameEvent, WxWireReceiverWarning};
@@ -13,6 +15,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch};
 use tracing::warn;
 
+/// Runs the transport and cancels pending handshakes when shutdown starts.
 pub(super) async fn run_weather_wire_loop(
     config: WxWireReceiverConfig,
     event_tx: mpsc::Sender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
@@ -30,17 +33,6 @@ pub(super) async fn run_weather_wire_loop(
         tokio::time::interval(Duration::from_secs(config.telemetry_emit_interval_secs));
     telemetry_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     telemetry_tick.tick().await;
-    if *shutdown_rx.borrow() {
-        telemetry.snapshot.stops_total = telemetry.snapshot.stops_total.saturating_add(1);
-        try_send_event(
-            &event_tx,
-            Ok(WxWireReceiverEvent::Disconnected),
-            &mut telemetry,
-        );
-        update_telemetry_sink(&telemetry_sink, &telemetry);
-        return;
-    }
-
     let connect_timeout = Duration::from_secs(config.connect_timeout_secs);
     let write_timeout = Duration::from_secs(config.write_timeout_secs);
     let mut transport: Option<Box<dyn WxWireTransport>> = None;
@@ -48,7 +40,7 @@ pub(super) async fn run_weather_wire_loop(
     let mut reconnect_backoff = RECONNECT_BACKOFF_INITIAL;
 
     loop {
-        if *shutdown_rx.borrow() {
+        if shutdown_requested(&shutdown_rx) {
             telemetry.snapshot.stops_total = telemetry.snapshot.stops_total.saturating_add(1);
             if let Some(mut connected) = transport.take() {
                 let _ = connected.disconnect().await;
@@ -63,16 +55,20 @@ pub(super) async fn run_weather_wire_loop(
         }
 
         if transport.is_none() {
-            match connect_single_endpoint(
-                &transport_factory,
-                config.username.clone(),
-                config.password.clone(),
-                connect_timeout,
-                write_timeout,
-                &mut telemetry,
-            )
-            .await
-            {
+            // Return to the common shutdown path if the owner cancels the handshake.
+            let connection = tokio::select! {
+                biased;
+                _ = shutdown_rx.changed() => continue,
+                result = connect_single_endpoint(
+                    &transport_factory,
+                    config.username.clone(),
+                    config.password.clone(),
+                    connect_timeout,
+                    write_timeout,
+                    &mut telemetry,
+                ) => result,
+            };
+            match connection {
                 Ok(connected) => {
                     reconnect_backoff = RECONNECT_BACKOFF_INITIAL;
                     last_message_time = Instant::now();

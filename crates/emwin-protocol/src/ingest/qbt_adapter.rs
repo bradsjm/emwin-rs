@@ -10,8 +10,7 @@ use crate::qbt_receiver::{
 };
 use futures::{Stream, StreamExt, future};
 
-const DEFAULT_DUPLICATE_CACHE_SIZE: usize = 100;
-
+/// Assembles QBT segments with the default retention and duplicate limits.
 pub(crate) fn adapt_qbt_events<'a, S>(
     events: S,
 ) -> impl Stream<Item = Result<IngestEvent, IngestError>> + Send + 'a
@@ -19,10 +18,9 @@ where
     S: Stream<Item = Result<QbtReceiverEvent, QbtReceiverError>> + Send + 'a,
 {
     events
-        .scan(
-            QbtFileAssembler::new(DEFAULT_DUPLICATE_CACHE_SIZE),
-            |assembler, item| future::ready(Some(map_qbt_event(item, assembler))),
-        )
+        .scan(QbtFileAssembler::default(), |assembler, item| {
+            future::ready(Some(map_qbt_event(item, assembler)))
+        })
         .filter_map(future::ready)
 }
 

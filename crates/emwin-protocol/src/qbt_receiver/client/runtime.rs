@@ -9,12 +9,15 @@ use super::{
 use crate::qbt_receiver::protocol::auth::{REAUTH_INTERVAL_SECS, build_logon_message, xor_ff};
 use crate::qbt_receiver::protocol::codec::{QbtFrameDecoder, QbtProtocolDecoder};
 use crate::qbt_receiver::protocol::model::{QbtAuthMessage, QbtFrameEvent, QbtProtocolWarning};
-use crate::runtime_support::{lock_unpoisoned, try_send_with_backpressure_warning};
+use crate::runtime_support::{
+    lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::sync::{mpsc, watch};
 
+/// Rotates endpoints until shutdown interrupts a connection, session or retry.
 pub(super) async fn run_connection_loop(
     config: QbtReceiverConfig,
     event_tx: mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
@@ -35,7 +38,7 @@ pub(super) async fn run_connection_loop(
     emit_telemetry(event_tx.clone(), &mut telemetry, &telemetry_sink);
 
     let mut attempts_in_pass = 0usize;
-    while !*shutdown_rx.borrow() {
+    while !shutdown_requested(&shutdown_rx) {
         let endpoint_count = server_list.endpoint_count();
         if endpoint_count == 0 {
             try_send_event(
@@ -64,16 +67,16 @@ pub(super) async fn run_connection_loop(
             .expect("endpoint count checked above");
         attempts_in_pass = attempts_in_pass.saturating_add(1);
 
-        let connect = connect_with_timeout(
-            &host,
-            port,
-            Duration::from_secs(
-                config
-                    .connection_timeout_secs
-                    .clamp(1, MAX_CONNECT_TIMEOUT_SECS),
-            ),
-        )
-        .await;
+        // Do not let DNS or TCP setup outlive the receiver's shutdown window.
+        let connect = tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => break,
+            result = connect_with_timeout(
+                &host,
+                port,
+                Duration::from_secs(config.connection_timeout_secs.clamp(1, MAX_CONNECT_TIMEOUT_SECS)),
+            ) => result,
+        };
 
         match connect {
             Ok(stream) => {
@@ -122,7 +125,9 @@ pub(super) async fn run_connection_loop(
             }
         }
 
-        if !*shutdown_rx.borrow() && completed_failed_pass(attempts_in_pass, endpoint_count) {
+        if !shutdown_requested(&shutdown_rx)
+            && completed_failed_pass(attempts_in_pass, endpoint_count)
+        {
             attempts_in_pass = 0;
             tokio::select! {
                 _ = tokio::time::sleep(reconnect_delay) => {}

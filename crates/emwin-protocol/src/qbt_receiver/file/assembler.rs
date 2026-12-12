@@ -33,7 +33,7 @@ pub trait QbtSegmentAssembler {
 }
 
 /// File assembler that tracks in-flight products until all blocks arrive.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct QbtFileAssembler {
     /// Inflight files being assembled, keyed by file_key().
     by_key: HashMap<String, InflightFile>,
@@ -58,6 +58,14 @@ struct InflightFile {
     parts: BTreeMap<u32, QbtSegment>,
     /// Last time a segment was received for this file.
     last_seen: Instant,
+}
+
+/// Uses the ingest limit of 100 recently completed files.
+impl Default for QbtFileAssembler {
+    /// Applies the same inflight limits as the explicit constructor.
+    fn default() -> Self {
+        Self::new(100)
+    }
 }
 
 impl QbtFileAssembler {
@@ -134,6 +142,7 @@ impl QbtFileAssembler {
 }
 
 impl QbtSegmentAssembler for QbtFileAssembler {
+    /// Accepts blocks only if they agree with the first accepted block count.
     fn push(&mut self, segment: QbtSegment) -> Result<Option<QbtCompletedFile>, QbtReceiverError> {
         if segment.filename.eq_ignore_ascii_case("FILLFILE.TXT") {
             return Ok(None);
@@ -152,7 +161,19 @@ impl QbtSegmentAssembler for QbtFileAssembler {
 
         let now = Instant::now();
         self.evict_stale_inflight(now);
-        if !self.by_key.contains_key(&key) {
+        // Reject a conflicting total before refreshing the file's last-seen time.
+        if let Some(inflight) = self.by_key.get(&key) {
+            if inflight.total_blocks != segment.total_blocks {
+                return Ok(None);
+            }
+        } else if segment.total_blocks == 1 {
+            self.remember_completed(key);
+            return Ok(Some(QbtCompletedFile {
+                filename: segment.filename,
+                data: segment.content,
+                timestamp_utc: segment.timestamp_utc,
+            }));
+        } else {
             self.evict_overflow_inflight(self.max_inflight_files);
         }
 
@@ -166,7 +187,6 @@ impl QbtSegmentAssembler for QbtFileAssembler {
                 parts: BTreeMap::new(),
                 last_seen: now,
             });
-        entry.total_blocks = total_blocks;
         entry.last_seen = now;
         entry.parts.insert(segment.block_number, segment);
 
@@ -200,6 +220,9 @@ impl QbtSegmentAssembler for QbtFileAssembler {
     }
 }
 
+// Consistent blocks must survive conflicting totals and unrelated singletons.
+// Ordered reconstruction alone misses both premature completion and capacity eviction.
+// An explicit cache size also hides a default that forgets every completed file.
 #[cfg(test)]
 mod tests {
     use super::{QbtFileAssembler, QbtSegmentAssembler};
@@ -238,11 +261,52 @@ mod tests {
     }
 
     #[test]
-    fn suppresses_duplicate_completed_files() {
+    fn conflicting_totals_do_not_complete_or_replace_the_original_file() {
         let mut asm = QbtFileAssembler::new(10);
-        let _ = asm
-            .push(seg("dup.txt", 1, 1, b"X"))
-            .expect("push should succeed");
+        for block in [
+            seg("a.txt", 3, 3, b"C"),
+            seg("a.txt", 1, 2, b"wrong"),
+            seg("a.txt", 1, 1, b"wrong"),
+            seg("a.txt", 1, 3, b"A"),
+        ] {
+            assert!(asm.push(block).expect("push block").is_none());
+        }
+        let file = asm
+            .push(seg("a.txt", 2, 3, b"B"))
+            .expect("push block")
+            .expect("complete original");
+        assert_eq!(file.data, &b"ABC"[..]);
+    }
+
+    #[test]
+    fn singleton_does_not_evict_an_incomplete_file() {
+        let mut asm = QbtFileAssembler::with_limits(10, 1, Duration::from_secs(60));
+        assert!(
+            asm.push(seg("a.txt", 1, 2, b"A"))
+                .expect("push block")
+                .is_none()
+        );
+        for (block, expected) in [
+            (seg("b.txt", 1, 1, b"X"), &b"X"[..]),
+            (seg("a.txt", 2, 2, b"B"), &b"AB"[..]),
+        ] {
+            assert_eq!(
+                asm.push(block).expect("push block").expect("complete").data,
+                expected
+            );
+        }
+    }
+
+    #[test]
+    fn default_suppresses_duplicate_completed_files() {
+        let mut asm = QbtFileAssembler::default();
+        assert_eq!(
+            asm.push(seg("dup.txt", 1, 1, b"X"))
+                .expect("push")
+                .expect("complete")
+                .data,
+            &b"X"[..]
+        );
         let dup = asm
             .push(seg("dup.txt", 1, 1, b"X"))
             .expect("push should succeed");
