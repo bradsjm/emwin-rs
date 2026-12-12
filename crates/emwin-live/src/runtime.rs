@@ -355,7 +355,7 @@ impl LiveRuntime {
                 persistence_runtime
             }
         };
-        result.and(shutdown_runtime(persistence_runtime).await.map(|_| ()))
+        shutdown_runtime(persistence_runtime, result).await
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -632,6 +632,7 @@ async fn await_task(task: JoinHandle<LiveResult<()>>, name: &str) -> LiveResult<
 
 // Config helpers and isolated queue tests miss workers started before validation
 // and queued products lost when a failed ingest task short-circuits shutdown.
+// Ingest-only shutdown cannot expose a blocked or detached persistence worker.
 #[cfg(test)]
 mod tests {
     use super::{
@@ -683,8 +684,17 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn failed_ingest_still_drains_queued_products() {
+    fn failed_ingest_runtime(mode: RuntimeMode) -> (LiveRuntime, ProductProcessorProducer) {
+        let persistence = match &mode {
+            RuntimeMode::IngestOnly => None,
+            RuntimeMode::PersistenceOnly {
+                persistence_runtime,
+            }
+            | RuntimeMode::PersistenceWithArchive {
+                persistence_runtime,
+                ..
+            } => Some(persistence_runtime.producer()),
+        };
         let producer = ProductProcessorProducer::new(2);
         let state = AppState::new(None, producer.clone(), None, true, 2, 60);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -694,7 +704,7 @@ mod tests {
             producer.clone(),
             Arc::clone(&state),
             false,
-            None,
+            persistence,
             shutdown_rx,
         );
         let runtime = LiveRuntime {
@@ -704,10 +714,80 @@ mod tests {
                 tasks: Mutex::new(Some(RuntimeTasks {
                     ingest,
                     product_processor,
-                    mode: RuntimeMode::IngestOnly,
+                    mode,
                 })),
             }),
         };
+        (runtime, producer)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failed_ingest_stops_blocked_persistence_before_returning() {
+        use emwin_db::{
+            BlobEntry, BlobWriter, NoopMetadataSink, PersistResult, PersistenceConfig, StoredBlob,
+        };
+        use futures::future::BoxFuture;
+        use tokio::sync::mpsc;
+
+        struct BlockedStorage(mpsc::Sender<()>);
+
+        impl BlobWriter for BlockedStorage {
+            fn write<'a>(&'a self, _: &'a BlobEntry) -> BoxFuture<'a, PersistResult<StoredBlob>> {
+                Box::pin(async {
+                    self.0.send(()).await.expect("signal pending write");
+                    std::future::pending().await
+                })
+            }
+
+            fn delete<'a>(&'a self, _: &'a StoredBlob) -> BoxFuture<'a, PersistResult<()>> {
+                unreachable!()
+            }
+        }
+
+        for archive in [false, true] {
+            let (tx, mut writes) = mpsc::channel(1);
+            let persistence_runtime = super::FilePersistenceRuntime::spawn(
+                PersistenceConfig::new(1),
+                BlockedStorage(tx),
+                NoopMetadataSink,
+            );
+            let mode = if archive {
+                RuntimeMode::PersistenceWithArchive {
+                    cleanup: tokio::spawn(async { Ok(()) }),
+                    incident_relay: tokio::spawn(async { Ok(()) }),
+                    persistence_runtime,
+                }
+            } else {
+                RuntimeMode::PersistenceOnly {
+                    persistence_runtime,
+                }
+            };
+            let (runtime, producer) = failed_ingest_runtime(mode);
+            assert!(
+                producer
+                    .enqueue(ProductWorkItem::new(
+                        "blocked.bin".into(),
+                        Bytes::from_static(b"payload"),
+                        SystemTime::UNIX_EPOCH,
+                        ProductOrigin::Qbt,
+                    ))
+                    .accepted
+            );
+            writes.recv().await.expect("worker started write");
+            let result =
+                tokio::time::timeout(std::time::Duration::from_secs(2), runtime.shutdown())
+                    .await
+                    .expect("blocked persistence must not stall failed shutdown");
+            assert!(
+                matches!(result, Err(LiveError::Io(err)) if err.kind() == std::io::ErrorKind::BrokenPipe)
+            );
+            assert!(writes.is_closed(), "worker still owns storage");
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_ingest_still_drains_queued_products() {
+        let (runtime, producer) = failed_ingest_runtime(RuntimeMode::IngestOnly);
         for filename in ["one.bin", "two.bin"] {
             assert!(
                 producer

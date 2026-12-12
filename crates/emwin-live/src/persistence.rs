@@ -8,7 +8,7 @@ use emwin_db::{
     BlobWriter, NoopMetadataSink, ObjectStoreBlobWriter, PersistenceConfig, PersistenceProducer,
     PersistenceRuntime, PostgresConfig, PostgresMetadataSink,
 };
-use emwin_service::{CompletedFileMetadata, IncidentCleanupResult, PersistenceStats};
+use emwin_service::{CompletedFileMetadata, IncidentCleanupResult};
 use object_store::parse_url_opts;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -86,23 +86,17 @@ fn parse_storage_target(raw: &str) -> LiveResult<StorageTarget> {
     Ok(StorageTarget(url))
 }
 
+/// Wait for in-flight persistence unless an earlier failure requires a bounded shutdown.
 pub(crate) async fn shutdown_runtime(
     runtime: FilePersistenceRuntime,
-) -> LiveResult<PersistenceStats> {
-    runtime
-        .shutdown()
-        .await
-        .map(|stats| PersistenceStats {
-            queue_len: stats.queue_len,
-            queue_capacity: stats.queue_capacity,
-            enqueued_total: stats.enqueued_total,
-            evicted_total: stats.evicted_total,
-            persisted_total: stats.persisted_total,
-            failed_total: stats.failed_total,
-            retry_exhausted_total: stats.retry_exhausted_total,
-            stale_dropped_total: stats.stale_dropped_total,
-        })
-        .map_err(Into::into)
+    prior_result: LiveResult<()>,
+) -> LiveResult<()> {
+    if let Err(error) = prior_result {
+        let _ = runtime.shutdown_with_timeout(Duration::from_secs(1)).await;
+        return Err(error);
+    }
+    runtime.shutdown().await?;
+    Ok(())
 }
 
 /// Cancels the interval or database operation when the live runtime shuts down.

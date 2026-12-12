@@ -206,6 +206,29 @@ impl<M: Clone + Send + 'static> PersistenceRuntime<M> {
 
     /// Closes the queue, drops queued requests, and returns final runtime stats.
     pub async fn shutdown(self) -> PersistResult<PersistenceStats> {
+        self.close_queue();
+        Ok(self.task.await?)
+    }
+
+    /// Like [`Self::shutdown`], but aborts and joins the worker if in-flight I/O exceeds the grace period.
+    /// Cancellation returns a join error and leaves blobs intact because metadata may have committed.
+    pub async fn shutdown_with_timeout(
+        mut self,
+        grace: Duration,
+    ) -> PersistResult<PersistenceStats> {
+        self.close_queue();
+        // Borrow the handle so a timeout cannot detach the worker.
+        if let Ok(result) = tokio::time::timeout(grace, &mut self.task).await {
+            return Ok(result?);
+        }
+        tracing::warn!(?grace, "aborting persistence worker after shutdown timeout");
+        self.task.abort();
+        Ok(self.task.await?)
+    }
+
+    /// Reject further writes and discard requests that have not started.
+    fn close_queue(&self) {
+        // Report the number of requests that will not reach storage.
         let dropped = self.producer.close();
         if dropped > 0 {
             info!(
@@ -213,6 +236,5 @@ impl<M: Clone + Send + 'static> PersistenceRuntime<M> {
                 "dropped queued persistence requests during shutdown"
             );
         }
-        Ok(self.task.await?)
     }
 }
