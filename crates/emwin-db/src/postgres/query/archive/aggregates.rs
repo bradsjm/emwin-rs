@@ -59,6 +59,7 @@ pub(crate) async fn list_facet_aggregate_query(
     })
 }
 
+/// Count matching rows in half-open UTC buckets, including empty buckets.
 pub(crate) async fn list_timeseries_aggregate_query(
     pool: &PgPool,
     query: TimeseriesAggregateQuery,
@@ -143,6 +144,7 @@ pub(crate) async fn list_timeseries_aggregate_query(
     })
 }
 
+/// Count each product once per cell intersected by its matching geometries.
 pub(crate) async fn list_cell_aggregate_query(
     pool: &PgPool,
     query: CellAggregateQuery,
@@ -161,7 +163,7 @@ pub(crate) async fn list_cell_aggregate_query(
     let limit = query.limit.clamp(1, 1000);
     let precision = i32::from(query.precision);
     let mut builder = QueryBuilder::<Postgres>::new(
-        "WITH RECURSIVE matching_features AS (
+        "WITH matching_features AS (
             SELECT DISTINCT
                 features.product_id,
                 features.feature_geom",
@@ -170,59 +172,30 @@ pub(crate) async fn list_cell_aggregate_query(
     builder.push(" WHERE 1 = 1");
     append_product_filters(&mut builder, &query.filters)?;
     append_feature_spatial_filter(&mut builder, &query.filters)?;
+    // Descend the geohash tree once per feature. A global tree would rescan every
+    // geometry for each prefix, then repeat those intersections to count products.
     builder.push(
-        "), geohash_prefixes(cell) AS (
-            SELECT chars.ch
-            FROM ",
+        ") SELECT cell, COUNT(DISTINCT product_id) AS count
+        FROM matching_features
+        CROSS JOIN LATERAL (
+            WITH RECURSIVE prefixes(cell) AS (
+                VALUES (''::text)
+                UNION ALL
+                SELECT cell || chars.ch
+                FROM prefixes CROSS JOIN ",
     );
     builder.push(geohash_alphabet_sql());
-    builder.push(
-        " AS chars(ch)
-            WHERE EXISTS (
-                SELECT 1
-                FROM matching_features
-                WHERE ST_Intersects(
-                    matching_features.feature_geom,
-                    ST_SetSRID(ST_GeomFromGeoHash(chars.ch), 4326)
-                )
-            )
-            UNION ALL
-            SELECT geohash_prefixes.cell || chars.ch
-            FROM geohash_prefixes
-            CROSS JOIN ",
-    );
-    builder.push(geohash_alphabet_sql());
-    builder.push(" AS chars(ch) WHERE char_length(geohash_prefixes.cell) < ");
+    builder.push(" AS chars(ch) WHERE char_length(cell) < ");
     builder.push_bind(precision);
     builder.push(
-        " AND EXISTS (
-                SELECT 1
-                FROM matching_features
-                WHERE ST_Intersects(
-                    matching_features.feature_geom,
-                    ST_SetSRID(ST_GeomFromGeoHash(geohash_prefixes.cell || chars.ch), 4326)
+        " AND ST_Intersects(
+                    feature_geom, ST_SetSRID(ST_GeomFromGeoHash(cell || chars.ch), 4326)
                 )
-            )
-        ), candidate_cells AS (
-            SELECT cell
-            FROM geohash_prefixes
-            WHERE char_length(cell) = ",
+            ) SELECT cell FROM prefixes WHERE char_length(cell) = ",
     );
     builder.push_bind(precision);
-    builder.push(
-        ")
-        SELECT
-            candidate_cells.cell,
-            COUNT(DISTINCT matching_features.product_id) AS count
-        FROM candidate_cells
-        INNER JOIN matching_features
-            ON ST_Intersects(
-                matching_features.feature_geom,
-                ST_SetSRID(ST_GeomFromGeoHash(candidate_cells.cell), 4326)
-            )",
-    );
     builder
-        .push(" GROUP BY candidate_cells.cell ORDER BY count DESC, candidate_cells.cell ASC LIMIT ")
+        .push(") AS hits GROUP BY cell ORDER BY count DESC, cell ASC LIMIT ")
         .push_bind(i64::try_from(limit).expect("limit should fit in i64"));
 
     let items = builder
