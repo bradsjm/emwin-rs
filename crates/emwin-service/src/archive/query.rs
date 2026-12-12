@@ -426,6 +426,17 @@ impl Default for ProductListQuery {
 impl ProductListQuery {
     pub fn validate(&self) -> ServiceResult<()> {
         validate_archive_size_inputs(self.min_size, self.max_size)?;
+        // Reject non-finite thresholds before PostgreSQL compares them with observations.
+        for (name, threshold) in [
+            ("min_wind_mph", self.min_wind_mph),
+            ("min_hail_inches", self.min_hail_inches),
+        ] {
+            if threshold.is_some_and(|value| !value.is_finite()) {
+                return Err(ServiceError::InvalidRequest(format!(
+                    "{name} must be a finite number"
+                )));
+            }
+        }
         validate_archive_spatial_inputs(
             self.lat,
             self.lon,
@@ -844,9 +855,9 @@ fn validate_archive_spatial_inputs(
                 "distance_miles requires both lat and lon".to_string(),
             ));
         }
-        if !distance_miles.is_finite() || distance_miles < 0.0 {
+        if !distance_miles.is_finite() || distance_miles <= 0.0 {
             return Err(ServiceError::InvalidRequest(
-                "distance_miles must be a non-negative finite number".to_string(),
+                "distance_miles must be a finite value greater than 0".to_string(),
             ));
         }
     }
@@ -858,6 +869,15 @@ fn validate_archive_size_inputs(
     min_size: Option<usize>,
     max_size: Option<usize>,
 ) -> ServiceResult<()> {
+    // Archive sizes must fit the signed BIGINT column, even on 64-bit clients.
+    for (name, value) in [("min_size", min_size), ("max_size", max_size)] {
+        if value.is_some_and(|size| i64::try_from(size).is_err()) {
+            return Err(ServiceError::InvalidRequest(format!(
+                "{name} must not exceed {} bytes",
+                i64::MAX
+            )));
+        }
+    }
     if min_size.zip(max_size).is_some_and(|(min, max)| min > max) {
         return Err(ServiceError::InvalidRequest(
             "min_size must be less than or equal to max_size".to_string(),

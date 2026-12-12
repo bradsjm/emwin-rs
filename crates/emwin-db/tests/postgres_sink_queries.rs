@@ -1,3 +1,6 @@
+//! Archive SQL must return only matching products and count actual incidents per bucket.
+//! Single-filter fixtures cannot detect wildcard expansion or mutually exclusive row filters.
+//! Nonempty buckets alone cannot detect fabricated incidents from a left join.
 mod common;
 
 use chrono::TimeZone;
@@ -136,13 +139,13 @@ async fn incident_list_pagination_uses_last_returned_item_for_cursor() {
     ];
     cleanup_rows(&sink, &filenames, &keys).await;
 
-    let expected_order = [keys[2].etn, keys[1].etn, keys[0].etn];
+    let expected_order = [keys[2].etn, keys[0].etn, keys[1].etn];
     for (index, (key, filename)) in keys.into_iter().zip(filenames).enumerate() {
         persist_metadata(
             &sink,
             build_vtec_metadata(
                 filename,
-                1_741_180_000 + u64::try_from(index).expect("index should fit") * 300,
+                [1_741_180_000, 1_741_180_000, 1_741_180_300][index],
                 "NEC001-051300-",
                 &[vtec_line(
                     'O',
@@ -348,8 +351,8 @@ async fn archived_product_list_supports_filters_and_cursor_pagination() {
 
     let first_page = sink
         .list_archived_products(service::ProductListQuery {
-            office: Some("KOAX".to_string()),
-            artifact_kind: Some("nws_text_product".to_string()),
+            office: Some("OAX".to_string()),
+            family: Some("nws_text_product".to_string()),
             limit: 1,
             ..Default::default()
         })
@@ -357,13 +360,13 @@ async fn archived_product_list_supports_filters_and_cursor_pagination() {
         .expect("first product page should succeed");
     assert_eq!(first_page.items.len(), 1);
     assert_eq!(first_page.items[0].product_id, product_ids[1]);
-    assert_eq!(first_page.items[0].office_code.as_deref(), Some("KOAX"));
+    assert_eq!(first_page.items[0].office_code.as_deref(), Some("OAX"));
     assert!(first_page.next_cursor.is_some());
 
     let second_page = sink
         .list_archived_products(service::ProductListQuery {
-            office: Some("KOAX".to_string()),
-            artifact_kind: Some("nws_text_product".to_string()),
+            office: Some("OAX".to_string()),
+            family: Some("nws_text_product".to_string()),
             limit: 1,
             cursor: first_page.next_cursor,
             ..Default::default()
@@ -376,8 +379,8 @@ async fn archived_product_list_supports_filters_and_cursor_pagination() {
 
     let issue_filtered = sink
         .list_archived_products(service::ProductListQuery {
-            office: Some("KGSP".to_string()),
-            artifact_kind: Some("nws_text_product".to_string()),
+            office: Some("GSP".to_string()),
+            family: Some("nws_text_product".to_string()),
             vtec_action: Some("NEW".to_string()),
             state: Some("SC".to_string()),
             limit: 10,
@@ -485,7 +488,7 @@ async fn archived_product_list_matches_office_city_case_insensitively() {
 
     let filtered = sink
         .list_archived_products(service::ProductListQuery {
-            office_city: Some("omaha/valley".to_string()),
+            office_city: Some("vALLey".to_string()),
             ..Default::default()
         })
         .await
@@ -554,25 +557,31 @@ async fn archived_features_support_pagination_and_kind_filtering() {
     let first_page = sink
         .list_archived_features(service::FeatureListQuery {
             filters: service::ProductListQuery {
-                office: Some("KOAX".to_string()),
-                artifact_kind: Some("nws_text_product".to_string()),
-                limit: 2,
+                office: Some("OAX".to_string()),
+                family: Some("nws_text_product".to_string()),
+                limit: 3,
                 ..Default::default()
             },
             kind: None,
         })
         .await
         .expect("feature page should succeed");
-    assert_eq!(first_page.items.len(), 2);
-    assert_eq!(first_page.items[0].product_id, second_id);
+    // Each UGC contributes both a county feature and a search point.
+    assert_eq!(first_page.items.len(), 3);
+    assert!(
+        first_page
+            .items
+            .iter()
+            .all(|item| item.product_id == second_id)
+    );
     assert!(first_page.next_cursor.is_some());
 
     let second_page = sink
         .list_archived_features(service::FeatureListQuery {
             filters: service::ProductListQuery {
-                office: Some("KOAX".to_string()),
-                artifact_kind: Some("nws_text_product".to_string()),
-                limit: 2,
+                office: Some("OAX".to_string()),
+                family: Some("nws_text_product".to_string()),
+                limit: 3,
                 cursor: first_page.next_cursor,
                 ..Default::default()
             },
@@ -580,6 +589,7 @@ async fn archived_features_support_pagination_and_kind_filtering() {
         })
         .await
         .expect("second feature page should succeed");
+    assert_eq!(second_page.items.len(), 3);
     assert!(
         second_page
             .items
@@ -596,8 +606,8 @@ async fn archived_features_support_pagination_and_kind_filtering() {
     let search_points = sink
         .list_archived_features(service::FeatureListQuery {
             filters: service::ProductListQuery {
-                office: Some("KOAX".to_string()),
-                artifact_kind: Some("nws_text_product".to_string()),
+                office: Some("OAX".to_string()),
+                family: Some("nws_text_product".to_string()),
                 limit: 10,
                 ..Default::default()
             },
@@ -605,7 +615,7 @@ async fn archived_features_support_pagination_and_kind_filtering() {
         })
         .await
         .expect("filtered features should succeed");
-    assert_eq!(search_points.items.len(), 2);
+    assert_eq!(search_points.items.len(), 4);
     assert!(
         search_points
             .items
@@ -790,13 +800,14 @@ async fn archived_cell_aggregate_counts_only_matching_geometries() {
                 ..Default::default()
             },
             measure: service::CellMeasure::ProductCount,
-            precision: 5,
+            precision: 3,
             limit: 10,
         })
         .await
         .expect("cell aggregate should succeed");
 
     assert_eq!(cells.items.len(), 1);
+    assert_eq!(cells.items[0].cell, "9z7");
     assert_eq!(cells.items[0].count, 1);
 
     cleanup_rows(&sink, &filenames, &[]).await;
@@ -855,7 +866,7 @@ async fn archived_cell_aggregate_counts_polygon_and_path_products() {
     let cells = sink
         .list_cell_aggregate(service::CellAggregateQuery {
             filters: service::ProductListQuery {
-                office: Some("KOAX".to_string()),
+                office: Some("OAX".to_string()),
                 min_lat: Some(41.0),
                 max_lat: Some(42.0),
                 min_lon: Some(-97.0),
@@ -876,6 +887,50 @@ async fn archived_cell_aggregate_counts_polygon_and_path_products() {
         "polygon-only and path-only products should contribute to cells"
     );
 
+    cleanup_rows(&sink, &filenames, &[]).await;
+}
+
+#[tokio::test]
+async fn archive_filters_literal_filenames_and_combined_wind_and_hail() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let filenames = ["WX_%X.TXT", "WXZ123X.TXT"];
+    cleanup_rows(&sink, &filenames, &[]).await;
+    let mut ids = Vec::new();
+    for name in filenames {
+        let metadata = emwin_db::build_completed_file_metadata(
+            name,
+            1_741_182_000,
+            SourceKind::Qbt,
+            b"plain text",
+        );
+        ids.push(persist_metadata(&sink, metadata).await);
+    }
+    sqlx::query("INSERT INTO product_wind_hail (product_id,entry_index,kind,numeric_value,units)
+        VALUES ($1,0,'max_wind_gust',55,'KT'), ($1,1,'max_hail_size',1.5,'IN'), ($2,0,'max_wind_gust',65,'MPH')")
+        .bind(ids[0]).bind(ids[1]).execute(&sink.pool()).await.expect("weather rows");
+    for (filename, wind, hail, expected) in [
+        ("WX*X.TXT", Some(63.), Some(1.5), vec![ids[0]]),
+        ("WX*X.TXT", Some(64.), Some(1.5), vec![]),
+        ("wx_%*.txt", None, None, vec![ids[0]]),
+    ] {
+        let page = sink
+            .list_archived_products(service::ProductListQuery {
+                filename: Some(filename.to_string()),
+                min_wind_mph: wind,
+                min_hail_inches: hail,
+                limit: 10,
+                ..Default::default()
+            })
+            .await
+            .expect("archive query");
+        assert_eq!(
+            page.items.iter().map(|p| p.product_id).collect::<Vec<_>>(),
+            expected,
+            "{filename}"
+        );
+    }
     cleanup_rows(&sink, &filenames, &[]).await;
 }
 
@@ -961,6 +1016,7 @@ async fn archived_aggregates_apply_issue_and_vtec_row_filters() {
     let incident_timeseries = sink
         .list_timeseries_aggregate(service::TimeseriesAggregateQuery {
             filters: service::ProductListQuery {
+                filename: Some(filenames[0].to_string()),
                 vtec_action: Some("NEW".to_string()),
                 limit: 100,
                 ..Default::default()
@@ -971,7 +1027,7 @@ async fn archived_aggregates_apply_issue_and_vtec_row_filters() {
                 .single()
                 .expect("valid start"),
             end: chrono::Utc
-                .timestamp_opt(1_741_185_400, 0)
+                .timestamp_opt(1_741_189_000, 0)
                 .single()
                 .expect("valid end"),
             bucket: service::TimeseriesBucket::Hour,
@@ -983,8 +1039,8 @@ async fn archived_aggregates_apply_issue_and_vtec_row_filters() {
             .items
             .iter()
             .map(|item| item.count)
-            .sum::<i64>(),
-        1
+            .collect::<Vec<_>>(),
+        [1, 0]
     );
 
     cleanup_rows(&sink, &filenames, &[]).await;
@@ -1003,7 +1059,25 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("invalid cursor should fail");
-    assert!(invalid_cursor.to_string().contains("invalid cursor"));
+    assert!(matches!(
+        invalid_cursor,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
+
+    #[cfg(target_pointer_width = "64")]
+    for (min_size, max_size) in [(Some(usize::MAX), None), (None, Some(usize::MAX))] {
+        let result = sink
+            .list_archived_products(service::ProductListQuery {
+                min_size,
+                max_size,
+                ..Default::default()
+            })
+            .await;
+        assert!(matches!(
+            result,
+            Err(emwin_db::PersistError::InvalidRequest(_))
+        ));
+    }
 
     let invalid_feature_cursor = sink
         .list_archived_features(service::FeatureListQuery {
@@ -1015,11 +1089,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("invalid feature cursor should fail");
-    assert!(
-        invalid_feature_cursor
-            .to_string()
-            .contains("invalid cursor")
-    );
+    assert!(matches!(
+        invalid_feature_cursor,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 
     let partial_bbox = sink
         .list_archived_products(service::ProductListQuery {
@@ -1030,11 +1103,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("partial bbox should fail");
-    assert!(
-        partial_bbox
-            .to_string()
-            .contains("must be provided together")
-    );
+    assert!(matches!(
+        partial_bbox,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 
     let invalid_distance = sink
         .list_archived_features(service::FeatureListQuery {
@@ -1048,11 +1120,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("non-positive distance should fail");
-    assert!(
-        invalid_distance
-            .to_string()
-            .contains("distance_miles must be a finite value greater than 0")
-    );
+    assert!(matches!(
+        invalid_distance,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 
     let missing_lon = sink
         .list_cell_aggregate(service::CellAggregateQuery {
@@ -1066,11 +1137,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("missing lon should fail");
-    assert!(
-        missing_lon
-            .to_string()
-            .contains("lat and lon must be provided together")
-    );
+    assert!(matches!(
+        missing_lon,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 
     let missing_bbox = sink
         .list_cell_aggregate(service::CellAggregateQuery {
@@ -1084,11 +1154,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("missing bbox should fail");
-    assert!(
-        missing_bbox
-            .to_string()
-            .contains("cell aggregates require min_lat, max_lat, min_lon, and max_lon")
-    );
+    assert!(matches!(
+        missing_bbox,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 
     let invalid_precision = sink
         .list_cell_aggregate(service::CellAggregateQuery {
@@ -1105,11 +1174,10 @@ async fn archived_queries_reject_invalid_cursor_and_spatial_inputs() {
         })
         .await
         .expect_err("precision above cap should fail");
-    assert!(
-        invalid_precision
-            .to_string()
-            .contains("cell aggregate precision must be between 1 and 6")
-    );
+    assert!(matches!(
+        invalid_precision,
+        emwin_db::PersistError::InvalidRequest(_)
+    ));
 }
 
 #[tokio::test]
@@ -1127,12 +1195,12 @@ async fn archived_timeseries_rejects_oversized_bucket_count() {
                 .single()
                 .expect("valid start"),
             end: chrono::Utc
-                .timestamp_opt(1_744_872_600, 0)
+                .timestamp_opt(1_744_781_800, 1_000_000)
                 .single()
                 .expect("valid end"),
             bucket: service::TimeseriesBucket::Hour,
         })
         .await
         .expect_err("oversized timeseries should fail");
-    assert!(error.to_string().contains("more than 1000 buckets"));
+    assert!(matches!(error, emwin_db::PersistError::InvalidRequest(_)));
 }

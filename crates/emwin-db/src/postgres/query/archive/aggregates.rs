@@ -69,11 +69,8 @@ pub(crate) async fn list_timeseries_aggregate_query(
         ));
     }
 
-    let bucket_duration = query.bucket.duration();
-    let bucket_seconds = bucket_duration.num_seconds();
-    let span_seconds = (query.end - query.start).num_seconds();
-    let bucket_count = (span_seconds + bucket_seconds - 1) / bucket_seconds;
-    if bucket_count > 1_000 {
+    // A partial final bucket also counts toward the response limit.
+    if query.end - query.start > query.bucket.duration() * 1_000 {
         return Err(PersistError::InvalidRequest(
             "timeseries request would produce more than 1000 buckets".to_string(),
         ));
@@ -83,7 +80,7 @@ pub(crate) async fn list_timeseries_aggregate_query(
         "WITH matching_products AS (
             SELECT
                 products.id,
-                to_timestamp(products.source_timestamp_utc) AS source_time
+                products.source_timestamp_utc
             FROM products
             WHERE 1 = 1",
     );
@@ -102,16 +99,27 @@ pub(crate) async fn list_timeseries_aggregate_query(
         .push("') AS bucket_start WHERE bucket_start < ")
         .push_bind(query.end)
         .push(") SELECT buckets.bucket_start, buckets.bucket_end, ");
+    // Count only actual child rows, not the all-null tuple in empty buckets.
+    builder.push(match query.measure {
+        TimeseriesMeasure::ProductCount => "COUNT(matching_products.id)",
+        TimeseriesMeasure::IssueCount => "COUNT(product_issues.id)",
+        TimeseriesMeasure::IncidentCount => "COUNT(DISTINCT (product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn)) FILTER (WHERE product_vtec.product_id IS NOT NULL)",
+    });
+    // Round both half-open bounds up to whole seconds so the timestamp index remains usable.
+    builder.push(" AS count FROM buckets LEFT JOIN matching_products
+        ON matching_products.source_timestamp_utc >= CEIL(EXTRACT(EPOCH FROM buckets.bucket_start))::bigint
+        AND matching_products.source_timestamp_utc < CEIL(EXTRACT(EPOCH FROM buckets.bucket_end))::bigint");
     match query.measure {
-        TimeseriesMeasure::ProductCount => {
-            builder.push("COUNT(DISTINCT matching_products.id) AS count FROM buckets LEFT JOIN matching_products ON matching_products.source_time >= buckets.bucket_start AND matching_products.source_time < buckets.bucket_end");
-        }
+        TimeseriesMeasure::ProductCount => {}
         TimeseriesMeasure::IssueCount => {
-            builder.push("COUNT(product_issues.id) AS count FROM buckets LEFT JOIN matching_products ON matching_products.source_time >= buckets.bucket_start AND matching_products.source_time < buckets.bucket_end LEFT JOIN product_issues ON product_issues.product_id = matching_products.id");
+            builder.push(
+                " LEFT JOIN product_issues ON product_issues.product_id = matching_products.id",
+            );
             append_issue_alias_filters(&mut builder, "product_issues", &query.filters);
         }
         TimeseriesMeasure::IncidentCount => {
-            builder.push("COUNT(DISTINCT (product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn)) AS count FROM buckets LEFT JOIN matching_products ON matching_products.source_time >= buckets.bucket_start AND matching_products.source_time < buckets.bucket_end LEFT JOIN product_vtec ON product_vtec.product_id = matching_products.id");
+            builder
+                .push(" LEFT JOIN product_vtec ON product_vtec.product_id = matching_products.id");
             append_vtec_alias_filters(&mut builder, "product_vtec", &query.filters)?;
         }
     }
@@ -169,7 +177,7 @@ pub(crate) async fn list_cell_aggregate_query(
     );
     builder.push(geohash_alphabet_sql());
     builder.push(
-        " AS chars
+        " AS chars(ch)
             WHERE EXISTS (
                 SELECT 1
                 FROM matching_features
@@ -184,7 +192,7 @@ pub(crate) async fn list_cell_aggregate_query(
             CROSS JOIN ",
     );
     builder.push(geohash_alphabet_sql());
-    builder.push(" AS chars WHERE char_length(geohash_prefixes.cell) < ");
+    builder.push(" AS chars(ch) WHERE char_length(geohash_prefixes.cell) < ");
     builder.push_bind(precision);
     builder.push(
         " AND EXISTS (

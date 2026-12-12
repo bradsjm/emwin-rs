@@ -8,12 +8,26 @@ use emwin_db::{
 use emwin_service::{IncidentChange, IncidentChangeAction, IncidentChangeTrigger, SourceKind};
 use sqlx::Row;
 use std::sync::atomic::{AtomicU64, Ordering};
-use tokio::sync::OnceCell;
 use tokio::sync::broadcast;
+use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Duration, timeout};
 
 static NEXT_SAMPLE_ID: AtomicU64 = AtomicU64::new(1);
-static SHARED_SINK: OnceCell<Option<PostgresMetadataSink>> = OnceCell::const_new();
+// Each test has its own Tokio runtime, but they share tables and cleanup operations.
+static DATABASE: Mutex<()> = Mutex::const_new(());
+
+pub(crate) struct TestSink {
+    sink: PostgresMetadataSink,
+    _exclusive: MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for TestSink {
+    type Target = PostgresMetadataSink;
+
+    fn deref(&self) -> &Self::Target {
+        &self.sink
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct TestIncidentKey {
@@ -43,20 +57,17 @@ pub(crate) fn test_database_url() -> Option<String> {
     std::env::var("EMWIN_PG_TEST_DATABASE_URL").ok()
 }
 
-pub(crate) async fn connect_test_sink() -> Option<PostgresMetadataSink> {
-    SHARED_SINK
-        .get_or_init(|| async {
-            let database_url = test_database_url()?;
-            let mut config = PostgresConfig::new(database_url);
-            config.application_name = "emwin-db-test".to_string();
-            Some(
-                PostgresMetadataSink::connect(config)
-                    .await
-                    .expect("postgres sink should connect"),
-            )
-        })
+pub(crate) async fn connect_test_sink() -> Option<TestSink> {
+    let mut config = PostgresConfig::new(test_database_url()?);
+    config.application_name = "emwin-db-test".to_string();
+    let exclusive = DATABASE.lock().await;
+    let sink = PostgresMetadataSink::connect(config)
         .await
-        .clone()
+        .expect("postgres sink should connect");
+    Some(TestSink {
+        sink,
+        _exclusive: exclusive,
+    })
 }
 
 pub(crate) fn sample_case() -> SampleCase {
@@ -275,6 +286,15 @@ pub(crate) async fn cleanup_rows(
     }
 
     for filename in filenames {
+        // A fixture can create incidents without a separate test key.
+        sqlx::query(
+            "DELETE FROM incidents USING products WHERE products.filename = $1
+                    AND products.id IN (incidents.first_product_id, incidents.latest_product_id)",
+        )
+        .bind(*filename)
+        .execute(&sink.pool())
+        .await
+        .expect("fixture incident cleanup");
         sqlx::query("DELETE FROM products WHERE filename = $1")
             .bind(*filename)
             .execute(&sink.pool())

@@ -20,10 +20,8 @@ pub(crate) fn incident_select_sql() -> String {
     )
 }
 
-pub(crate) fn archived_product_summary_select_sql() -> String {
-    String::from(
-        "SELECT
-            id AS product_id,
+/// Fields common to the summary and detail projections.
+const PRODUCT_COLUMNS: &str = "id AS product_id,
             filename,
             source_timestamp_utc,
             ingested_at,
@@ -63,15 +61,18 @@ pub(crate) fn archived_product_summary_select_sql() -> String {
             latlon_count,
             time_mot_loc_count,
             wind_hail_count,
-            issue_count
-         FROM products",
-    )
+            issue_count";
+
+/// Select summary fields without loading the archived JSON document.
+pub(crate) fn archived_product_summary_select_sql() -> String {
+    format!("SELECT {PRODUCT_COLUMNS} FROM products")
 }
 
+/// Include storage locations and the document in the SELECT list, before FROM.
 pub(crate) fn archived_product_detail_select_sql() -> String {
-    let mut sql = archived_product_summary_select_sql();
-    sql.push_str(", payload_location, metadata_location, product_json");
-    sql
+    format!(
+        "SELECT {PRODUCT_COLUMNS}, payload_location, metadata_location, product_json FROM products"
+    )
 }
 
 pub(crate) fn archived_issue_select_sql() -> String {
@@ -82,7 +83,8 @@ pub(crate) fn archived_issue_select_sql() -> String {
             product_issues.kind,
             product_issues.code,
             product_issues.message,
-            product_issues.line
+            product_issues.line,
+            products.source_timestamp_utc
          FROM product_issues
          INNER JOIN products ON products.id = product_issues.product_id",
     )

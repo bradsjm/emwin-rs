@@ -62,49 +62,20 @@ pub(crate) async fn list_incidents_query(
             .push_bind(active_at)
             .push(")");
     }
+    // Time sorts descending, then the four non-null key columns sort ascending.
     if let Some(cursor) = cursor.as_ref() {
         builder
-            .push(
-                " AND (
-                    latest_product_timestamp_utc < ",
-            )
+            .push(" AND (latest_product_timestamp_utc < ")
             .push_bind(cursor.latest_product_timestamp_utc)
-            .push(
-                " OR (
-                    latest_product_timestamp_utc = ",
-            )
+            .push(" OR (latest_product_timestamp_utc = ")
             .push_bind(cursor.latest_product_timestamp_utc)
-            .push(
-                " AND (
-                    office > ",
-            )
+            .push(" AND (office, phenomena, significance, etn) > (")
             .push_bind(&cursor.office)
-            .push(
-                " OR (
-                    office = ",
-            )
-            .push_bind(&cursor.office)
-            .push(" AND phenomena > ")
+            .push(", ")
             .push_bind(&cursor.phenomena)
-            .push(
-                ") OR (
-                    office = ",
-            )
-            .push_bind(&cursor.office)
-            .push(" AND phenomena = ")
-            .push_bind(&cursor.phenomena)
-            .push(" AND significance > ")
+            .push(", ")
             .push_bind(&cursor.significance)
-            .push(
-                ") OR (
-                    office = ",
-            )
-            .push_bind(&cursor.office)
-            .push(" AND phenomena = ")
-            .push_bind(&cursor.phenomena)
-            .push(" AND significance = ")
-            .push_bind(&cursor.significance)
-            .push(" AND etn > ")
+            .push(", ")
             .push_bind(cursor.etn)
             .push(")))");
     }

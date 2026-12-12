@@ -1,3 +1,5 @@
+//! Issue list and detail queries must expose the same persisted parse failure.
+//! A valid warning may have no issues, so feed the parser an invalid WMO header.
 mod common;
 
 use common::*;
@@ -9,12 +11,15 @@ async fn archived_issue_queries_return_list_and_detail() {
         return;
     };
 
-    let sample = sample_case();
-    let metadata = sample.metadata;
-    let incident_key = sample.incident_key;
-    cleanup_rows(&sink, &[&metadata.filename], &[incident_key]).await;
-
-    let product_id = persist_metadata(&sink, metadata.clone()).await;
+    let filename = "ISSUE-DETAIL.TXT";
+    cleanup_rows(&sink, &[filename], &[]).await;
+    let metadata = emwin_db::build_completed_file_metadata(
+        filename,
+        1_741_180_000,
+        SourceKind::Qbt,
+        b"000 \nINVALID HEADER\nAFDBOX\nBody\n",
+    );
+    let product_id = persist_metadata(&sink, metadata).await;
     let issue_id = product_issue_id(&sink, product_id).await;
 
     let issues = sink
@@ -38,7 +43,7 @@ async fn archived_issue_queries_return_list_and_detail() {
     assert_eq!(issue.kind, "text_product_parse");
     assert_eq!(issue.code, "invalid_wmo_header");
 
-    cleanup_rows(&sink, &[&metadata.filename], &[incident_key]).await;
+    cleanup_rows(&sink, &[filename], &[]).await;
 }
 
 #[tokio::test]

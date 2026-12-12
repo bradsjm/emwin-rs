@@ -99,16 +99,6 @@ pub(super) fn append_product_filters(
     );
     bool_filter!(builder, query, has_wind_hail, "products.has_wind_hail");
 
-    if let Some(min_size) = query.min_size {
-        builder
-            .push(" AND products.size_bytes >= ")
-            .push_bind(i64::try_from(min_size).expect("size should fit in i64"));
-    }
-    if let Some(max_size) = query.max_size {
-        builder
-            .push(" AND products.size_bytes <= ")
-            .push_bind(i64::try_from(max_size).expect("size should fit in i64"));
-    }
     if let Some(after) = query.source_timestamp_after {
         builder
             .push(" AND products.source_timestamp_utc >= ")
@@ -189,33 +179,41 @@ pub(super) fn append_product_filters(
         builder.push(")");
     }
 
-    if query.wind_hail_kind.is_some()
-        || query.min_wind_mph.is_some()
-        || query.min_hail_inches.is_some()
-    {
-        builder.push(
-            " AND EXISTS (SELECT 1 FROM product_wind_hail WHERE product_wind_hail.product_id = products.id",
-        );
-        if let Some(values) = split_csv_values(query.wind_hail_kind.as_deref(), normalize_lower) {
-            builder.push(" AND ");
-            append_in_clause(builder, "product_wind_hail.kind", values);
-        }
-        if let Some(min_wind_mph) = query.min_wind_mph {
-            builder.push(
-                " AND product_wind_hail.kind IN ('legacy_wind', 'max_wind_gust') AND CASE WHEN UPPER(COALESCE(product_wind_hail.units, '')) IN ('KTS', 'KT') THEN product_wind_hail.numeric_value * 1.15078 ELSE product_wind_hail.numeric_value END >= ",
-            )
-            .push_bind(min_wind_mph);
-        }
-        if let Some(min_hail_inches) = query.min_hail_inches {
-            builder.push(
-                " AND product_wind_hail.kind IN ('legacy_hail', 'max_hail_size') AND product_wind_hail.numeric_value >= ",
-            )
-            .push_bind(min_hail_inches);
-        }
+    // Each threshold may match a different observation in the same product.
+    const OBSERVATION: &str =
+        " AND EXISTS (SELECT 1 FROM product_wind_hail WHERE product_id = products.id AND ";
+    if let Some(values) = split_csv_values(query.wind_hail_kind.as_deref(), normalize_lower) {
+        builder.push(OBSERVATION);
+        append_in_clause(builder, "product_wind_hail.kind", values);
         builder.push(")");
+    }
+    // Compare wind speeds in miles per hour, as in the live filter.
+    if let Some(wind) = query.min_wind_mph {
+        builder.push(OBSERVATION)
+            .push("kind IN ('legacy_wind', 'max_wind_gust') AND units IS NOT NULL AND CASE WHEN UPPER(units) IN ('KTS', 'KT') THEN numeric_value * 1.15078 ELSE numeric_value END >= ")
+            .push_bind(wind).push(")");
+    }
+    // Hail size is recorded in inches.
+    if let Some(hail) = query.min_hail_inches {
+        builder
+            .push(OBSERVATION)
+            .push("kind IN ('legacy_hail', 'max_hail_size') AND numeric_value >= ")
+            .push_bind(hail)
+            .push(")");
     }
 
     append_spatial_filter(builder, query)?;
+    // Spatial validation checks the full query, including the signed byte limits.
+    if let Some(min_size) = query.min_size {
+        builder
+            .push(" AND products.size_bytes >= ")
+            .push_bind(min_size as i64);
+    }
+    if let Some(max_size) = query.max_size {
+        builder
+            .push(" AND products.size_bytes <= ")
+            .push_bind(max_size as i64);
+    }
     Ok(())
 }
 
@@ -303,7 +301,12 @@ fn append_like_filter(
     let Some(raw_value) = raw_value.map(str::trim).filter(|value| !value.is_empty()) else {
         return;
     };
-    let pattern = raw_value.replace('*', "%");
+    // Only '*' is a wildcard. Escape literal SQL pattern characters first.
+    let pattern = raw_value
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+        .replace('*', "%");
     builder
         .push(" AND ")
         .push(column)

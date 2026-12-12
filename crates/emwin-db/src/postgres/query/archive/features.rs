@@ -46,7 +46,7 @@ pub(crate) async fn list_archived_features_query(
             .push_bind(cursor.feature_kind.ordinal())
             .push(" AND features.feature_row_id < ")
             .push_bind(cursor.feature_row_id)
-            .push(")))))");
+            .push("))))))");
     }
 
     builder.push(

@@ -8,7 +8,7 @@ use crate::error::{PersistError, PersistResult};
 use emwin_service::{
     ArchivedIssue, ArchivedIssueCursor, ArchivedIssueListQuery, PaginatedResponse,
 };
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 pub(crate) async fn list_archived_issues_query(
     pool: &PgPool,
@@ -54,29 +54,23 @@ pub(crate) async fn list_archived_issues_query(
     );
     builder.push_bind(i64::try_from(limit + 1).expect("limit should fit in i64"));
 
-    let mut items = builder
-        .build()
-        .fetch_all(pool)
-        .await?
-        .into_iter()
-        .map(|row| archived_issue_from_row(&row))
-        .collect::<Vec<_>>();
-
-    let next_cursor = if items.len() > limit {
-        items.pop().expect("overflow item should exist");
-        let tail = items
-            .last()
-            .expect("page with next cursor should retain at least one item");
-        let source_timestamp_utc = fetch_issue_cursor_timestamp(pool, tail.id).await?;
+    // Capture cursor values from this snapshot, even if ingestion replaces the issues later.
+    let mut rows = builder.build().fetch_all(pool).await?;
+    // Never advance past the first row of the next page.
+    let next_cursor = if rows.len() > limit {
+        rows.truncate(limit);
+        // The normalized page limit is at least one.
+        let tail = &rows[limit - 1];
         Some(encode_cursor(&ArchivedIssueCursor {
-            source_timestamp_utc,
-            product_id: tail.product_id,
-            issue_id: tail.id,
+            source_timestamp_utc: tail.try_get("source_timestamp_utc")?,
+            product_id: tail.try_get("product_id")?,
+            issue_id: tail.try_get("id")?,
         })?)
     } else {
         None
     };
-
+    // Public issue records omit the timestamp used for sorting.
+    let items = rows.iter().map(archived_issue_from_row).collect();
     Ok(PaginatedResponse { items, next_cursor })
 }
 
@@ -97,17 +91,4 @@ pub(crate) async fn get_archived_issue_query(
         .await
         .map(|row| row.map(|row| archived_issue_from_row(&row)))
         .map_err(PersistError::from)
-}
-
-async fn fetch_issue_cursor_timestamp(pool: &PgPool, issue_id: i64) -> PersistResult<i64> {
-    sqlx::query_scalar::<_, i64>(
-        "SELECT products.source_timestamp_utc
-         FROM product_issues
-         INNER JOIN products ON products.id = product_issues.product_id
-         WHERE product_issues.id = $1",
-    )
-    .bind(issue_id)
-    .fetch_one(pool)
-    .await
-    .map_err(PersistError::from)
 }
