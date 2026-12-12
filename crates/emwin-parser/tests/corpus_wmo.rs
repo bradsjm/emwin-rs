@@ -1,9 +1,131 @@
+//! WMO enrichment must preserve reports, their order, and each group's conditions.
+//! Routing checks alone miss panics on damaged winds, dropped stations, and truncated visibility.
+
 mod common;
 
 use common::{
     assert_family, assert_supported_family, assert_wmo, enrich, fixture_cases, issue_codes,
 };
-use emwin_parser::{TafForecastGroupKind, enrich_product};
+use emwin_parser::{MetarReportKind, ProductArtifact, TafForecastGroupKind, enrich_product};
+
+#[test]
+fn aviation_metar_survives_damaged_wind() {
+    let result = enrich_product(
+        "SAUS70.TXT",
+        b"SAUS70 KWBC 200400\nMETAR KMWN 200350Z 12\xff05KT 10SM CLR=",
+    );
+    let reports = &result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_metar)
+        .expect("METAR")
+        .reports;
+    assert_eq!(reports[0].station, "KMWN");
+    assert!(reports[0].wind.is_none());
+    assert_eq!(reports[0].visibility.as_deref(), Some("10SM"));
+}
+
+#[test]
+fn aviation_taf_survives_damaged_wind_and_shear() {
+    for wind in ["12�05KT", "WS020/12�KT"] {
+        let text = format!("FTUS42 KGSP 140501\nTAFHKY\nTAF KHKY 140501Z 1405/1424 {wind} P6SM=");
+        let result = enrich_product("TAFHKY.txt", text.as_bytes());
+        let taf = result
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_taf)
+            .expect("TAF");
+        assert_eq!(taf.station, "KHKY");
+        assert!(taf.initial_conditions.wind.is_none());
+        assert!(taf.initial_conditions.wind_shear.is_none());
+        assert_eq!(taf.initial_conditions.visibility.as_deref(), Some("P6SM"));
+    }
+}
+
+#[test]
+fn aviation_mixed_collective_preserves_first_report() {
+    for first in ["", "SPECI "] {
+        let text = format!(
+            "SAUS70 KWBC 200400\nMETAR\n\n{first}KMWN 200350Z 31037G65KT 0000=\nSPECI KDSM 200355Z 33007KT 10SM CLR="
+        );
+        let result = enrich_product("SAUS70.TXT", text.as_bytes());
+        let reports = &result
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_metar)
+            .expect("collective")
+            .reports;
+        let kind = if first.is_empty() {
+            MetarReportKind::Metar
+        } else {
+            MetarReportKind::Speci
+        };
+        assert_eq!(
+            reports
+                .iter()
+                .map(|r| (r.station.as_str(), r.kind))
+                .collect::<Vec<_>>(),
+            [("KMWN", kind), ("KDSM", MetarReportKind::Speci)]
+        );
+    }
+}
+
+#[test]
+fn aviation_metar_keeps_whole_miles() {
+    let result = enrich_product(
+        "SAUS70.TXT",
+        b"SAUS70 KWBC 200400\nMETAR KMWN 200350Z 31037KT 1 1/2SM BR=",
+    );
+    let reports = &result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_metar)
+        .expect("METAR")
+        .reports;
+    assert_eq!(reports[0].visibility.as_deref(), Some("1 1/2SM"));
+}
+
+#[test]
+fn aviation_taf_preserves_visibility_by_group() {
+    let result = enrich_product(
+        "TAFHKY.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAFHKY.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("KHKY");
+    assert_eq!(taf.groups[1].valid_from.as_deref(), Some("1407"));
+    assert_eq!(
+        taf.groups[1].conditions.visibility.as_deref(),
+        Some("1 1/2SM")
+    );
+
+    let result = enrich_product(
+        "TAFMD3.TXT",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAFMD3.TXT"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("YWLM");
+    assert_eq!(
+        taf.groups
+            .iter()
+            .map(|g| g.conditions.visibility.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("9999"),
+            Some("9999"),
+            Some("9999"),
+            Some("3000"),
+            Some("3000"),
+            Some("1000")
+        ]
+    );
+}
 
 #[test]
 fn metar_corpus_routes_to_wmo_bulletins() {

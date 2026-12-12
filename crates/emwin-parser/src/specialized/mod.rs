@@ -20,6 +20,24 @@ pub mod spc_outlook;
 pub mod taf;
 pub mod wwp;
 
+/// Preserves metric visibility and joins whole miles to an adjacent SM fraction.
+fn aviation_visibility(token: &str, previous: Option<&str>) -> Option<String> {
+    if token == "CAVOK" || (token.len() == 4 && token.bytes().all(|b| b.is_ascii_digit())) {
+        return Some(token.to_owned());
+    }
+    // A separate whole-mile count belongs only to a numeric fraction.
+    let miles = token.strip_suffix("SM")?;
+    if let Some((numerator, denominator)) = miles.split_once('/')
+        && let Some(whole) = previous
+        && [whole, numerator, denominator]
+            .iter()
+            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Some(format!("{whole} {token}"));
+    }
+    Some(token.to_owned())
+}
+
 pub use cf6::{Cf6Amount, Cf6Bulletin, Cf6DayRow};
 pub use cli::{CliBulletin, CliReport};
 pub use cwa::{CwaBulletin, CwaGeometry, CwaGeometryKind};

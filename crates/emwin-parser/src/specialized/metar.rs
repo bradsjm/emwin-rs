@@ -346,7 +346,9 @@ fn parse_metar_body(
     let mut remarks_tokens = Vec::new();
     let mut in_remarks = false;
 
-    for token in &normalized_tokens[index..] {
+    // Limit visibility lookbehind to the observation body.
+    let conditions = &normalized_tokens[index..];
+    for (position, token) in conditions.iter().enumerate() {
         if token == "COR" {
             continue;
         }
@@ -364,8 +366,12 @@ fn parse_metar_body(
             wind = Some(parsed);
             continue;
         }
-        if visibility.is_none() && is_visibility_token(token) {
-            visibility = Some(token.to_string());
+        if visibility.is_none()
+            && let Some(value) =
+                super::aviation_visibility(token, conditions[..position].last().map(String::as_str))
+                    .or_else(|| (token == "9999NDV").then(|| token.to_string()))
+        {
+            visibility = Some(value);
             continue;
         }
         if temperature_c.is_none()
@@ -455,7 +461,7 @@ fn find_metar_start<'a>(
 }
 
 fn parse_wind(token: &str) -> Option<MetarWind> {
-    if !token.ends_with("KT") {
+    if !token.ends_with("KT") || !token.is_ascii() {
         return None;
     }
     let core = token.strip_suffix("KT")?;
@@ -479,14 +485,6 @@ fn parse_wind(token: &str) -> Option<MetarWind> {
         gust_kt,
         is_variable,
     })
-}
-
-fn is_visibility_token(token: &str) -> bool {
-    token == "CAVOK"
-        || token == "9999"
-        || token == "9999NDV"
-        || token.ends_with("SM")
-        || token.chars().all(|ch| ch.is_ascii_digit()) && token.len() == 4
 }
 
 fn is_weather_token(token: &str) -> bool {

@@ -83,15 +83,24 @@ pub(crate) fn classify_text_metar(
         looks_like_metar_text_product,
         &METAR_TEXT_SPEC,
         |context| {
+            // Only the first nonempty report determines whether to restore the header.
+            let first = context
+                .body_text
+                .trim_start_matches(|ch: char| ch.is_whitespace() || ch == '=');
+            // Keep explicitly marked bulletins borrowed, including joined markers like METARKMWN.
+            let restored;
+            // A later SPECI must not suppress the kind of an earlier bare report.
             let bulletin_text = if matches!(context.header.afos.as_str(), "METAR" | "SPECI")
-                && !looks_like_metar_wmo_bulletin(context.body_text)
+                && !first.starts_with("METAR")
+                && !first.starts_with("SPECI")
             {
-                format!("{} {}", context.header.afos, context.body_text.trim_start())
+                restored = format!("{} {}", context.header.afos, first);
+                &restored
             } else {
-                context.body_text.to_string()
+                context.body_text
             };
             parsed_with_issues(
-                parse_metar_bulletin(&bulletin_text).ok_or(SupportedFamilyFailure::ParseFailure)?,
+                parse_metar_bulletin(bulletin_text).ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
         |parts, bulletin, issues| {

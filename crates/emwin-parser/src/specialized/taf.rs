@@ -366,8 +366,9 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
                 probability_percent,
                 body_end,
             )
-        } else if let Some(probability) = first.strip_prefix("PROB") {
-            let probability_percent = probability.parse::<u8>().ok()?;
+        } else {
+            // Only a probability marker can introduce the remaining group form.
+            let probability_percent = first.strip_prefix("PROB")?.parse::<u8>().ok()?;
             let next = *tokens.get(index)?;
             let (change_kind, valid_from, valid_to) = if matches!(next, "TEMPO" | "INTER") {
                 index += 1;
@@ -399,8 +400,6 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
                 Some(probability_percent),
                 tokens.len(),
             )
-        } else {
-            return None;
         };
 
     let body = tokens[index..body_end].join(" ");
@@ -417,15 +416,18 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
 fn parse_conditions(tokens: &[&str]) -> TafConditions {
     let mut conditions = TafConditions::default();
 
-    for token in tokens {
+    for (position, token) in tokens.iter().enumerate() {
         if conditions.wind.is_none()
             && let Some(wind) = parse_wind(token)
         {
             conditions.wind = Some(wind);
             continue;
         }
-        if conditions.visibility.is_none() && is_visibility_token(token) {
-            conditions.visibility = Some((*token).to_string());
+        if conditions.visibility.is_none()
+            && let Some(value) =
+                super::aviation_visibility(token, tokens[..position].last().copied())
+        {
+            conditions.visibility = Some(value);
             continue;
         }
         if conditions.wind_shear.is_none()
@@ -456,7 +458,7 @@ fn is_group_marker(token: &str) -> bool {
 }
 
 fn parse_wind(token: &str) -> Option<TafWind> {
-    if !token.ends_with("KT") {
+    if !token.ends_with("KT") || !token.is_ascii() {
         return None;
     }
     let core = token.strip_suffix("KT")?;
@@ -485,13 +487,6 @@ fn parse_wind(token: &str) -> Option<TafWind> {
     })
 }
 
-fn is_visibility_token(token: &str) -> bool {
-    token == "CAVOK"
-        || token == "9999"
-        || token.ends_with("SM")
-        || token.starts_with('P') && token.ends_with("SM")
-}
-
 fn parse_wind_shear(token: &str) -> Option<TafWindShear> {
     let core = token.strip_prefix("WS")?;
     let (height, wind) = core.split_once('/')?;
@@ -500,7 +495,7 @@ fn parse_wind_shear(token: &str) -> Option<TafWindShear> {
     }
     let height_ft_agl = height.parse::<u32>().ok()?.saturating_mul(100);
     let wind = wind.strip_suffix("KT")?;
-    if wind.len() != 5 {
+    if wind.len() != 5 || !wind.is_ascii() {
         return None;
     }
     Some(TafWindShear {
