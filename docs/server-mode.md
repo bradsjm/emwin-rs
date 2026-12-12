@@ -170,6 +170,7 @@ Example:
 
 - Contact-point routes manage delivery targets.
 - Rule routes manage alert rules and support ad hoc and persisted rule simulation.
+- Rules, simulations and silences reject criteria that do not apply to the selected source. For example, use `office` for an incident, not the product field `vtec_office`. If you include `etn` in criteria or stream filters, specify at least one event number.
 - `GET /v1/alerting/rules/{id}/events` returns alert rule event audit rows.
 - `GET /v1/alerting/deliveries` returns delivery audit rows.
 - Silence routes manage alert suppression windows.

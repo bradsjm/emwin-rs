@@ -1,9 +1,35 @@
 //! Check subscription matching on live metadata before any SSE projection.
 //! The projected summary lacks the parsed fields used by spatial and VTEC filters.
+//! New silences must reject ignored fields that could suppress all sources.
+//! Subscription tests bypass the tagged alert criteria decoder.
 use super::{ArchiveFilterParams, CompletedFileEventPayload, EventFilter, EventsQuery};
 use emwin_db::build_completed_file_metadata;
 use emwin_service::CompletedFileMetadata;
 use emwin_service::SourceKind;
+
+#[test]
+fn silence_rejects_unsupported_and_empty_constraints() {
+    let silence = |criteria| {
+        super::AlertSilenceInputPayload {
+            criteria,
+            starts_at: chrono::DateTime::UNIX_EPOCH,
+            ends_at: chrono::DateTime::UNIX_EPOCH + chrono::Duration::hours(1),
+            reason: "maintenance".into(),
+        }
+        .into_domain()
+    };
+    for criteria in [
+        serde_json::json!({"source_kind":"incident_change","vtec_office":"KOAX"}),
+        serde_json::json!({"source_kind":"product_available","status":"active"}),
+        serde_json::json!({"source_kind":"incident_change","etn":" , "}),
+    ] {
+        assert!(silence(criteria).is_err());
+    }
+    assert!(
+        silence(serde_json::json!({"source_kind":"incident_change","office":"KOAX","etn":"1,2"}))
+            .is_ok()
+    );
+}
 
 fn empty_events_query() -> EventsQuery {
     EventsQuery {

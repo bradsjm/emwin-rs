@@ -126,7 +126,18 @@ pub(crate) struct AlertRuleInputPayload {
 /// Check new rules, simulations and silences without changing stored criteria.
 fn parse_criteria(value: serde_json::Value) -> serde_json::Result<AlertMatchCriteria> {
     // Deserialize the tagged source before validating its typed constraints.
-    let criteria = serde_json::from_value(value)?;
+    let criteria = AlertMatchCriteria::deserialize(&value)?;
+    // Use the selected variant's wire fields, including optional ones, as the allowed keys.
+    let allowed = serde_json::to_value(&criteria)?;
+    if let Some(fields) = value.as_object()
+        && let Some(key) = fields
+            .keys()
+            .find(|key| allowed.get(key.as_str()).is_none())
+    {
+        return Err(serde::de::Error::custom(format!(
+            "Unsupported filter for this source: {key}"
+        )));
+    }
     match &criteria {
         AlertMatchCriteria::ProductAvailable(input) => {
             super::filters::product_filter(input).map_err(serde::de::Error::custom)?;

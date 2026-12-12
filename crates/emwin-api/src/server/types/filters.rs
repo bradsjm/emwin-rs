@@ -151,14 +151,18 @@ fn incident_change_action_name(action: IncidentChangeAction) -> &'static str {
 pub(super) fn event_numbers<T: Ord + std::str::FromStr>(
     raw: Option<&str>,
 ) -> Result<Option<BTreeSet<T>>, String> {
-    // Ignore empty separators as in the archive CSV filters.
+    // Only omission means that the subscription or alert has no ETN constraint.
+    let Some(raw) = raw else { return Ok(None) };
+    // Ignore empty separators between numbers, but require at least one number.
     let values = raw
-        .into_iter()
-        .flat_map(|value| value.split(','))
+        .split(',')
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::parse)
         .collect::<Result<BTreeSet<_>, _>>()
         .map_err(|_| "etn must contain comma-separated integers".to_string())?;
-    Ok((!values.is_empty()).then_some(values))
+    if values.is_empty() {
+        return Err("Specify at least one event number or omit etn.".into());
+    }
+    Ok(Some(values))
 }
