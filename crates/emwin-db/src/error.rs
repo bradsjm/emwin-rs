@@ -44,7 +44,26 @@ pub enum PersistError {
     InvalidRequest(String),
 }
 
+/// Identifies a lost COMMIT acknowledgement while preserving the transport cause.
+#[derive(Debug, Error)]
+#[error("PostgreSQL commit unconfirmed; retaining files without retry: {0}")]
+struct UnconfirmedCommit(#[source] sqlx::Error);
+
 impl PersistError {
+    /// Keep transport failures visible to the pool, but never replay an uncertain commit.
+    pub(crate) fn from_commit(error: sqlx::Error) -> Self {
+        // A server rejection already carries its own non-retryable database error.
+        let failure = Self::Sqlx(error);
+        if failure.should_reset_postgres_pool()
+            && let Self::Sqlx(source) = failure
+        {
+            return Self::Sqlx(sqlx::Error::Io(std::io::Error::other(UnconfirmedCommit(
+                source,
+            ))));
+        }
+        failure
+    }
+
     /// Builds an object-store failure with retry classification.
     pub fn object_store(
         operation: &'static str,
@@ -74,14 +93,12 @@ impl PersistError {
                     | ErrorKind::UnexpectedEof
                     | ErrorKind::StorageFull
             ),
-            Self::Sqlx(err) => matches!(
-                err,
-                sqlx::Error::Io(_)
-                    | sqlx::Error::Tls(_)
-                    | sqlx::Error::PoolTimedOut
-                    | sqlx::Error::PoolClosed
-                    | sqlx::Error::WorkerCrashed
-            ),
+            Self::Sqlx(sqlx::Error::Io(err))
+                if err.get_ref().is_some_and(|e| e.is::<UnconfirmedCommit>()) =>
+            {
+                false
+            }
+            Self::Sqlx(_) => self.should_reset_postgres_pool(),
             Self::ObjectStore { retryable, .. } => *retryable,
             Self::Join(_)
             | Self::Json(_)
@@ -126,6 +143,22 @@ impl PersistError {
 #[cfg(test)]
 mod tests {
     use super::PersistError;
+
+    // Losing a COMMIT reply must reconnect without replaying or deleting durable data.
+    // The same transport failure during a transaction is still safe to retry.
+    #[test]
+    fn lost_commit_response_resets_the_connection_without_retry() {
+        for kind in [
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::ConnectionReset,
+        ] {
+            let transport = || sqlx::Error::Io(kind.into());
+            assert!(PersistError::from(transport()).is_retryable());
+            let commit = PersistError::from_commit(transport());
+            assert!(commit.should_reset_postgres_pool());
+            assert!(!commit.is_retryable());
+        }
+    }
 
     #[test]
     fn object_store_retryability_can_be_retryable() {

@@ -1,6 +1,6 @@
 use super::PostgresMetadataSink;
 use super::{prepare, write};
-use crate::error::PersistResult;
+use crate::error::{PersistError, PersistResult};
 use crate::metadata::CompletedFileMetadata;
 use crate::runtime::{MetadataSink, PersistedRequest};
 use crate::writer::BoxFuture;
@@ -24,7 +24,8 @@ impl MetadataSink<CompletedFileMetadata> for PostgresMetadataSink {
                 write::insert_product_source_event(&mut tx, product_id, &request.metadata).await?;
                 // Reuse the recorded snapshots so no read can fail after commit.
                 let changes = write::insert_persisted_incident_events(&mut tx, &pending).await?;
-                tx.commit().await?;
+                // After COMMIT is sent, a lost response no longer implies rollback.
+                tx.commit().await.map_err(PersistError::from_commit)?;
                 Ok(changes)
             }
             .await;
