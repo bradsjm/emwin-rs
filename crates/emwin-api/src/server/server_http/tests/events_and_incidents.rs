@@ -485,6 +485,19 @@ async fn archive_product_and_issue_routes_return_success_when_test_database_is_c
 
     let filename = "HTTP-ARCHIVE-KOAX-1.TXT";
     let cleanup = || async {
+        // A source outlives a product unless the fixture deletes it explicitly.
+        sqlx::query(
+            "DELETE FROM alerting.source_events AS event USING products AS product
+             WHERE product.filename = $1 AND (
+                (event.source_kind = 'product_available' AND event.source_id = product.id::text)
+                OR (event.source_kind = 'incident_change'
+                    AND event.payload_json #>> '{incident,latest_product_id}' = product.id::text)
+             )",
+        )
+        .bind(filename)
+        .execute(&sink.pool())
+        .await
+        .expect("remove fixture source events");
         sqlx::query(
             "DELETE FROM incidents USING products WHERE products.filename = $1
                      AND products.id IN (incidents.first_product_id, incidents.latest_product_id)",
