@@ -188,7 +188,9 @@ impl PostgresMetadataSink {
         }
     }
 
+    /// Validate the cooldown before storing the rule and its targets.
     pub async fn create_alert_rule(&self, input: AlertRuleInput) -> PersistResult<AlertRule> {
+        checked_cooldown(input.trigger_policy.cooldown_secs)?;
         let pool = self.ensure_pool().await?;
         let source_kind = match &input.criteria {
             AlertMatchCriteria::ProductAvailable(_) => AlertSourceKind::ProductAvailable,
@@ -217,11 +219,13 @@ impl PostgresMetadataSink {
         })
     }
 
+    /// Reject invalid cooldowns before changing any part of the saved rule.
     pub async fn update_alert_rule(
         &self,
         id: i64,
         input: AlertRuleInput,
     ) -> PersistResult<Option<AlertRule>> {
+        checked_cooldown(input.trigger_policy.cooldown_secs)?;
         let pool = self.ensure_pool().await?;
         let source_kind = match &input.criteria {
             AlertMatchCriteria::ProductAvailable(_) => AlertSourceKind::ProductAvailable,
@@ -411,6 +415,7 @@ impl PostgresMetadataSink {
         Ok(done.rows_affected() > 0)
     }
 
+    /// Serialize positive cooldowns and enqueue targets atomically with a new firing.
     pub async fn insert_alert_event_with_attempts(
         &self,
         rule: &AlertRule,
@@ -422,10 +427,42 @@ impl PostgresMetadataSink {
     ) -> PersistResult<Option<AlertEvent>> {
         let pool = self.ensure_pool().await?;
         let mut tx = pool.begin().await?;
+        if rule.trigger_policy.cooldown_secs > 0 {
+            // Legacy rows may predate validation on rule writes.
+            let cooldown = checked_cooldown(rule.trigger_policy.cooldown_secs)?;
+            // A separate statement gives the subsequent check a fresh READ COMMITTED
+            // snapshot after any worker holding this rule has committed.
+            sqlx::query("SELECT id FROM alerting.rules WHERE id = $1 FOR NO KEY UPDATE")
+                .bind(rule.id)
+                .fetch_one(&mut *tx)
+                .await?;
+            // Resolve the durable source identity, not the event-specific delivery key.
+            let recent: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                    SELECT 1 FROM alerting.events e
+                    JOIN alerting.source_events prior ON prior.id = e.source_event_id
+                    JOIN alerting.source_events candidate ON candidate.id = $2
+                    WHERE e.rule_id = $1
+                      AND prior.source_kind = candidate.source_kind
+                      AND prior.source_id = candidate.source_id
+                      AND e.created_at >= statement_timestamp() - $3::interval
+                 )",
+            )
+            .bind(rule.id)
+            .bind(source_event_id)
+            .bind(cooldown)
+            .fetch_one(&mut *tx)
+            .await?;
+            if recent {
+                tx.rollback().await?;
+                return Ok(None);
+            }
+        }
+        // Date the firing after any lock wait, not at transaction start.
         let inserted = sqlx::query(
             "INSERT INTO alerting.events (
-                rule_id, source_event_id, delivery_key, severity, title, body, payload_json
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+                rule_id, source_event_id, delivery_key, severity, title, body, payload_json, created_at
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, statement_timestamp())
              ON CONFLICT (delivery_key) DO NOTHING
              RETURNING id, rule_id, source_event_id, delivery_key, severity, title, body, payload_json, created_at",
         )
@@ -503,13 +540,14 @@ impl PostgresMetadataSink {
         .map_err(Into::into)
     }
 
+    /// Use the database clock for both lease acquisition and reclamation.
     pub async fn claim_due_delivery_attempts(
         &self,
         limit: i64,
         claim_lease: chrono::Duration,
     ) -> PersistResult<Vec<AlertDeliveryAttempt>> {
         let pool = self.ensure_pool().await?;
-        let lease_cutoff = chrono::Utc::now() - claim_lease;
+        // Skip rows that are still being claimed by another worker.
         let rows = sqlx::query(
             "WITH claimed AS (
                 SELECT id
@@ -520,7 +558,7 @@ impl PostgresMetadataSink {
                   )
                   OR (
                     status = 'in_progress'
-                    AND claimed_at <= $2
+                    AND claimed_at <= now() - $2::interval
                   )
                 ORDER BY id
                 LIMIT $1
@@ -535,10 +573,34 @@ impl PostgresMetadataSink {
              RETURNING delivery_attempts.id, delivery_attempts.alert_event_id, delivery_attempts.contact_point_id, delivery_attempts.delivery_key, delivery_attempts.attempt_no, delivery_attempts.status, delivery_attempts.claimed_at, delivery_attempts.next_retry_at, delivery_attempts.response_code, delivery_attempts.response_excerpt, delivery_attempts.delivered_at, delivery_attempts.created_at, delivery_attempts.updated_at",
         )
         .bind(limit)
-        .bind(lease_cutoff)
+        .bind(claim_lease)
         .fetch_all(&pool)
         .await?;
         rows.into_iter().map(map_alert_delivery_attempt).collect()
+    }
+
+    /// Confirm that this worker still owns an unexpired claim before it sends.
+    pub async fn delivery_claim_is_current(
+        &self,
+        id: i64,
+        claimed_at: chrono::DateTime<chrono::Utc>,
+        claim_lease: chrono::Duration,
+    ) -> PersistResult<bool> {
+        // Use the same database clock and expiry boundary as reclamation.
+        let pool = self.ensure_pool().await?;
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM alerting.delivery_attempts
+                WHERE id = $1 AND status = 'in_progress'
+                  AND claimed_at = $2 AND claimed_at > now() - $3::interval
+             )",
+        )
+        .bind(id)
+        .bind(claimed_at)
+        .bind(claim_lease)
+        .fetch_one(&pool)
+        .await
+        .map_err(Into::into)
     }
 
     pub async fn mark_delivery_attempt_delivered(
@@ -766,6 +828,23 @@ impl PostgresMetadataSink {
         .await?;
         Ok(done.rows_affected() > 0)
     }
+}
+
+/// Require a duration and cutoff that both Chrono and PostgreSQL can represent.
+fn checked_cooldown(seconds: u64) -> PersistResult<chrono::Duration> {
+    // PostgreSQL timestamps start at Julian day zero, 2,440,588 days before Unix time.
+    const POSTGRES_MIN_SECONDS: i64 = -2_440_588 * 86_400;
+    i64::try_from(seconds)
+        .ok()
+        .and_then(chrono::Duration::try_seconds)
+        .filter(|duration| {
+            chrono::Utc::now()
+                .checked_sub_signed(*duration)
+                .is_some_and(|date| date.timestamp() >= POSTGRES_MIN_SECONDS)
+        })
+        .ok_or_else(|| {
+            PersistError::InvalidRequest("cooldown_secs exceeds the supported date range".into())
+        })
 }
 
 async fn replace_rule_targets(

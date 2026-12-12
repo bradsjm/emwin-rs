@@ -166,8 +166,8 @@ Recommended production topology:
 
 The alert worker may be horizontally scaled if queue-claiming is implemented correctly.
 Source events and delivery attempts use lease-based claims, so crashed workers do not permanently strand rows.
-Delivery attempts move through `in_progress` while a worker owns them and become claimable again only after the delivery lease expires.
-Outbound webhook and Apprise calls use a default HTTP timeout; webhook contact points may override it with `timeout_secs`.
+Each worker claims one delivery at a time, up to `delivery_batch_size` per poll. An `in_progress` attempt becomes claimable again when its lease expires. Configure the same delivery lease on all workers.
+The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease bounds the entire dispatch, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
 
 If MCP is added, it should not run inside the alert worker.
 It belongs on the control plane, not the delivery plane.
@@ -187,13 +187,13 @@ The alert worker consumes these rows.
 
 ### 2. Rule Evaluation
 
-The worker selects unprocessed source events whose claim lease is available, loads enabled rules for the matching source kind, and evaluates them against the normalized event payload.
+The worker loads enabled rules for each claimed source kind. If none apply, it completes the source without reading product data or silences. If evaluation fails, the source stays pending for recovery after its lease expires. The worker continues with other sources and due deliveries.
 
 ### 3. Silence and Dedupe
 
 If the event matches a silence, no delivery work is created.
 
-If the event matches a rule but falls within the rule's dedupe or cooldown window, the match is recorded as suppressed and no delivery work is created.
+`cooldown_secs` applies to the same rule and source identity. Zero disables cooldown. Rule writes reject values that put the start of the window outside the supported timestamp range. For a positive cooldown, the insertion transaction locks the rule and checks for a recent firing before it creates delivery work.
 
 ### 4. Logical Alert Event Creation
 
@@ -223,7 +223,7 @@ The worker claims pending delivery attempts and sends them through:
 
 Transient failures are retried with bounded exponential backoff and jitter.
 
-Final outcomes are persisted for audit and troubleshooting.
+The worker stores the HTTP status and up to 256 response characters for audit. It reads at most 1,024 bytes into the excerpt buffer and replaces NUL characters with `�`. Logs exclude the response content.
 
 ## Delivery Semantics
 

@@ -1,3 +1,7 @@
+//! These round trips protect the PostgreSQL schema, persistence, leases and cooldowns.
+//! Distinct delivery keys can bypass a racy cooldown check. Claim-token tests alone
+//! cannot detect duplicate firings or rule writes that accept invalid time ranges.
+
 mod common;
 
 use chrono::{DateTime, Utc};
@@ -236,6 +240,15 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
     };
     cleanup_alerting_rows(&sink, "source-lease").await;
 
+    // SKIP LOCKED leaves preexisting rows for the tests that own them, even when
+    // they outnumber a full batch. Only this test's fixtures are eligible here.
+    let mut guard = sink.pool().begin().await.expect("isolation transaction");
+    sqlx::query(
+        "SELECT id FROM alerting.source_events WHERE processed_at IS NULL FOR UPDATE SKIP LOCKED",
+    )
+    .execute(&mut *guard)
+    .await
+    .expect("isolate pending rows");
     let stale_id = insert_alert_source_event(
         &sink,
         "source-lease-stale",
@@ -366,6 +379,157 @@ async fn delivery_claims_use_in_progress_leases_and_claim_tokens() {
     assert!(row.get::<Option<DateTime<Utc>>, _>("claimed_at").is_none());
 
     cleanup_alerting_rows(&sink, "delivery-lease").await;
+}
+
+fn incident_rule(name: &str, cooldown_secs: u64) -> emwin_service::AlertRuleInput {
+    emwin_service::AlertRuleInput {
+        name: name.into(),
+        enabled: true,
+        criteria: AlertMatchCriteria::IncidentChange(Box::default()),
+        trigger_policy: AlertTriggerPolicy {
+            cooldown_secs,
+            severity: None,
+        },
+        template: AlertTemplate {
+            title: "warning".into(),
+            body: "update".into(),
+        },
+        targets: vec![],
+    }
+}
+
+#[tokio::test]
+async fn alert_cooldown_rejects_unrepresentable_writes_and_legacy_firings() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let name = "cooldown-bounds";
+    let rule = sink
+        .create_alert_rule(incident_rule(name, 0))
+        .await
+        .expect("zero cooldown");
+    let mut stored = sink
+        .update_alert_rule(rule.id, incident_rule(name, 90))
+        .await
+        .expect("normal cooldown")
+        .expect("updated rule");
+    let id = insert_alert_source_event(&sink, name, Some(Utc::now())).await;
+    let mut outcomes = Vec::new();
+    for secs in [1_000_000_000_000, 10_000_000_000_000, u64::MAX] {
+        let input = incident_rule(name, secs);
+        let create = sink.create_alert_rule(input.clone()).await;
+        if let Ok(extra) = &create {
+            sink.delete_alert_rule(extra.id)
+                .await
+                .expect("remove extra rule");
+        }
+        let update = sink.update_alert_rule(rule.id, input).await;
+        stored.trigger_policy.cooldown_secs = secs;
+        let fire = sink
+            .insert_alert_event_with_attempts(
+                &stored,
+                id,
+                name,
+                "title",
+                "body",
+                serde_json::json!({}),
+            )
+            .await;
+        outcomes.push((create, update, fire));
+    }
+    let current = sink
+        .get_alert_rule(rule.id)
+        .await
+        .expect("read rule")
+        .expect("saved rule");
+    sink.delete_alert_rule(rule.id).await.expect("remove rule");
+    cleanup_alerting_rows(&sink, name).await;
+    for (create, update, fire) in outcomes {
+        assert!(matches!(
+            create,
+            Err(emwin_db::PersistError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            update,
+            Err(emwin_db::PersistError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            fire,
+            Err(emwin_db::PersistError::InvalidRequest(_))
+        ));
+    }
+    assert_eq!(current.trigger_policy.cooldown_secs, 90);
+}
+
+#[tokio::test]
+async fn simultaneous_incident_updates_obey_per_source_cooldown() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let name = "cooldown-race";
+    let rule = sink
+        .create_alert_rule(incident_rule(name, 60))
+        .await
+        .expect("incident rule");
+    let first = insert_alert_source_event(&sink, name, Some(Utc::now())).await;
+    let second = insert_alert_source_event(&sink, name, Some(Utc::now())).await;
+    let other = insert_alert_source_event(&sink, "cooldown-race-other", Some(Utc::now())).await;
+    let fire = |id, key| {
+        sink.insert_alert_event_with_attempts(
+            &rule,
+            id,
+            key,
+            "title",
+            "body",
+            serde_json::json!({}),
+        )
+    };
+    let (a, b) = tokio::join!(
+        fire(first, "cooldown-race-a"),
+        fire(second, "cooldown-race-b")
+    );
+    let unrelated = fire(other, "cooldown-race-c").await;
+    let events = sink
+        .list_alert_rule_events(rule.id)
+        .await
+        .expect("read firings");
+    let zero = sink
+        .update_alert_rule(rule.id, incident_rule(name, 0))
+        .await
+        .expect("disable cooldown")
+        .expect("updated rule");
+    let next = insert_alert_source_event(&sink, name, Some(Utc::now())).await;
+    let unsuppressed = sink
+        .insert_alert_event_with_attempts(
+            &zero,
+            next,
+            "cooldown-race-d",
+            "title",
+            "body",
+            serde_json::json!({}),
+        )
+        .await;
+    sink.delete_alert_rule(rule.id).await.expect("remove rule");
+    cleanup_alerting_rows(&sink, name).await;
+    assert_ne!(
+        a.expect("first firing").is_some(),
+        b.expect("second firing").is_some()
+    );
+    assert_eq!(
+        unrelated
+            .expect("different source")
+            .expect("new firing")
+            .source_event_id,
+        other
+    );
+    assert_eq!(events.len(), 2);
+    assert_eq!(
+        unsuppressed
+            .expect("no cooldown")
+            .expect("new firing")
+            .source_event_id,
+        next
+    );
 }
 
 async fn cleanup_alerting_rows(sink: &emwin_db::PostgresMetadataSink, prefix: &str) {

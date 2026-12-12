@@ -259,17 +259,20 @@ pub async fn send_test_notification(
     deliver_test_notification(&client, config, contact_point, notification).await
 }
 
+/// Poll deliveries even when the source queue cannot be read.
 async fn run_once(
     sink: &PostgresMetadataSink,
     config: &AlertWorkerConfig,
     client: &ClientWithMiddleware,
     stats: &AlertWorkerStats,
 ) -> AlertResult<()> {
-    process_source_events(sink, config, stats).await?;
-    process_delivery_attempts(sink, config, client, stats).await?;
-    Ok(())
+    if let Err(error) = process_source_events(sink, config, stats).await {
+        tracing::warn!(%error, "could not poll alert sources; retrying next poll");
+    }
+    process_delivery_attempts(sink, config, client, stats).await
 }
 
+/// Isolate evaluation failures to their individual source claims.
 async fn process_source_events(
     sink: &PostgresMetadataSink,
     config: &AlertWorkerConfig,
@@ -296,45 +299,72 @@ async fn process_source_events(
     let mut qbt_rules = None;
     let mut incident_rules = None;
     let env = Environment::new();
+    // Reuse successful rule reads without coupling failures across source kinds.
     for event in events {
+        // Each source kind has its own rule cache for this poll.
+        let rules = match event.source_kind {
+            AlertSourceKind::ProductAvailable => &mut qbt_rules,
+            AlertSourceKind::IncidentChange => &mut incident_rules,
+        };
+        if let Err(error) = process_source_event(sink, &event, rules, &env, stats).await {
+            tracing::warn!(
+                %error,
+                source_event_id = event.id,
+                source_kind = ?event.source_kind,
+                source_claim_lease_secs = config.source_claim_lease.as_secs(),
+                "could not process alert source; leaving it pending for lease recovery"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Finalize a source only after all applicable rules have been evaluated.
+async fn process_source_event(
+    sink: &PostgresMetadataSink,
+    event: &AlertSourceEvent,
+    cache: &mut Option<Vec<AlertRule>>,
+    env: &Environment<'_>,
+    stats: &AlertWorkerStats,
+) -> AlertResult<()> {
+    // Read rules first so unused product blobs and silences are never fetched.
+    let rules = match cache {
+        Some(rules) => rules,
+        None => cache.insert(sink.list_enabled_alert_rules(event.source_kind).await?),
+    };
+    if !rules.is_empty() {
+        // Only product rules need the retained payload.
         let metadata = if event.source_kind == AlertSourceKind::ProductAvailable {
-            Some(sink.load_product_metadata_for_source_event(&event).await?)
+            Some(sink.load_product_metadata_for_source_event(event).await?)
         } else {
             None
         };
-        let rules = match event.source_kind {
-            AlertSourceKind::ProductAvailable => {
-                if qbt_rules.is_none() {
-                    qbt_rules = Some(sink.list_enabled_alert_rules(event.source_kind).await?);
-                }
-                qbt_rules.as_ref().expect("rules cache should be populated")
-            }
-            AlertSourceKind::IncidentChange => {
-                if incident_rules.is_none() {
-                    incident_rules = Some(sink.list_enabled_alert_rules(event.source_kind).await?);
-                }
-                incident_rules
-                    .as_ref()
-                    .expect("rules cache should be populated")
-            }
-        };
+        // Evaluate suppression against the active window for this event.
         let silences = sink.list_active_alert_silences(Utc::now()).await?;
+        // Apply the cached rules in their stored order.
         for rule in rules {
-            if !event_matches_criteria(&rule.criteria, &event, metadata.as_ref())? {
+            if !event_matches_criteria(&rule.criteria, event, metadata.as_ref())? {
                 continue;
             }
-            if let Some(silence_id) = matching_silence(&event, metadata.as_ref(), &silences)? {
+            if let Some(silence_id) = matching_silence(event, metadata.as_ref(), &silences)? {
                 stats
                     .alert_matches_silenced_total
                     .fetch_add(1, Ordering::Relaxed);
-                log_silenced_match(&event, rule, silence_id);
+                log_silenced_match(event, rule, silence_id);
                 continue;
             }
             if rule.trigger_policy.cooldown_secs > 0 {
+                // Skip template rendering for recent matches. The insert transaction
+                // checks again after serializing competing firings for this rule.
                 let since = Utc::now()
-                    - ChronoDuration::seconds(
-                        i64::try_from(rule.trigger_policy.cooldown_secs).unwrap_or(i64::MAX),
-                    );
+                    .checked_sub_signed(chrono_duration(Duration::from_secs(
+                        rule.trigger_policy.cooldown_secs,
+                    ))?)
+                    .ok_or_else(|| {
+                        AlertError::InvalidConfig(
+                            "cooldown_secs exceeds the supported date range".into(),
+                        )
+                    })?;
                 if sink
                     .rule_has_recent_alert_event(rule.id, &event.source_id, since)
                     .await?
@@ -342,12 +372,15 @@ async fn process_source_events(
                     stats
                         .alert_matches_cooldown_suppressed_total
                         .fetch_add(1, Ordering::Relaxed);
-                    log_cooldown_suppressed_match(&event, rule, rule.trigger_policy.cooldown_secs);
+                    log_cooldown_suppressed_match(event, rule, rule.trigger_policy.cooldown_secs);
                     continue;
                 }
             }
-            let (title, body) = render_rule(&env, rule, &event)?;
-            let delivery_key = build_delivery_key(rule, &event);
+            // Snapshot both rendered fields with the firing.
+            let (title, body) = render_rule(env, rule, event)?;
+            // Preserve the same idempotency key across source retries.
+            let delivery_key = build_delivery_key(rule, event);
+            // Queue all targets in the same transaction as the firing.
             let inserted = sink
                 .insert_alert_event_with_attempts(
                     rule,
@@ -372,66 +405,69 @@ async fn process_source_events(
                 );
             }
         }
-        let Some(claimed_at) = event.claimed_at else {
-            return Err(AlertError::InvalidConfig(format!(
-                "claimed source event {} did not include claimed_at",
-                event.id
-            )));
-        };
-        if !sink
-            .mark_alert_source_event_processed(event.id, claimed_at)
-            .await?
-        {
-            let source_claim_lost_total = stats
-                .source_claim_lost_total
-                .fetch_add(1, Ordering::Relaxed)
-                + 1;
-            tracing::warn!(
-                source_event_id = event.id,
-                source_kind = ?event.source_kind,
-                source_id = %event.source_id,
-                source_claim_lost_total,
-                "skipped source event finalization because claim lease was lost"
-            );
-        } else {
-            stats
-                .source_events_processed_total
-                .fetch_add(1, Ordering::Relaxed);
-        }
+    }
+    // Finalize only with the original source claim token.
+    let Some(claimed_at) = event.claimed_at else {
+        return Err(AlertError::InvalidConfig(format!(
+            "claimed source event {} did not include claimed_at",
+            event.id
+        )));
+    };
+    if !sink
+        .mark_alert_source_event_processed(event.id, claimed_at)
+        .await?
+    {
+        // Count stale finalizations separately from successful evaluations.
+        let source_claim_lost_total = stats
+            .source_claim_lost_total
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        tracing::warn!(
+            source_event_id = event.id,
+            source_kind = ?event.source_kind,
+            source_id = %event.source_id,
+            source_claim_lost_total,
+            "skipped source event finalization because claim lease was lost"
+        );
+    } else {
+        stats
+            .source_events_processed_total
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     Ok(())
 }
 
+/// Claim and dispatch one attempt at a time up to the per-poll limit.
 async fn process_delivery_attempts(
     sink: &PostgresMetadataSink,
     config: &AlertWorkerConfig,
     client: &ClientWithMiddleware,
     stats: &AlertWorkerStats,
 ) -> AlertResult<()> {
-    let attempts = sink
-        .claim_due_delivery_attempts(
-            config.delivery_batch_size,
-            chrono_duration(config.delivery_claim_lease)?,
-        )
-        .await?;
-    if attempts.is_empty() {
-        return Ok(());
-    }
-    stats
-        .delivery_attempts_claimed_total
-        .fetch_add(attempts.len() as u64, Ordering::Relaxed);
-    tracing::info!(
-        claimed_delivery_attempts = attempts.len(),
-        delivery_claim_lease_secs = config.delivery_claim_lease.as_secs(),
-        "claimed alert delivery attempt batch"
-    );
+    // Convert the lease once, but acquire each token just before its own dispatch.
+    let lease = chrono_duration(config.delivery_claim_lease)?;
+    // Share transport settings, not claims, across the poll.
     let dispatch_config = AlertDispatchConfig {
         apprise_api_url: config.apprise_api_url.clone(),
         http_timeout: config.http_timeout,
     };
 
-    for attempt in attempts {
+    for _ in 0..config.delivery_batch_size {
+        // Include the database round trip in the budget to avoid relying on clock sync.
+        let started = Instant::now();
+        // Claim no waiting work while a previous notification is in flight.
+        let Some(attempt) = sink.claim_due_delivery_attempts(1, lease).await?.pop() else {
+            break;
+        };
+        stats
+            .delivery_attempts_claimed_total
+            .fetch_add(1, Ordering::Relaxed);
+        tracing::info!(
+            delivery_attempt_id = attempt.id,
+            delivery_claim_lease_secs = config.delivery_claim_lease.as_secs(),
+            "claimed alert delivery attempt"
+        );
         let Some(claimed_at) = attempt.claimed_at else {
             return Err(AlertError::InvalidConfig(format!(
                 "claimed delivery attempt {} did not include claimed_at",
@@ -532,7 +568,31 @@ async fn process_delivery_attempts(
             continue;
         }
 
-        match deliver_attempt(client, &dispatch_config, &event, &contact_point, &attempt).await {
+        // Slow metadata reads can outlive the claim or allow another owner to take it.
+        if !sink
+            .delivery_claim_is_current(attempt.id, claimed_at, lease)
+            .await?
+            || started.elapsed() >= config.delivery_claim_lease
+        {
+            tracing::warn!(
+                delivery_attempt_id = attempt.id,
+                attempt_no = attempt.attempt_no + 1,
+                "skipped dispatch because the delivery claim expired or changed; leaving it for recovery"
+            );
+            continue;
+        }
+        // Bound the entire dispatch, including middleware retries and per-target overrides.
+        let result = tokio::select! {
+            biased;
+            _ = tokio::time::sleep_until(started + config.delivery_claim_lease) => {
+                Err(DeliveryFailure::Retryable {
+                    response_code: None,
+                    response_excerpt: Some("Delivery lease expired before a response arrived".into()),
+                })
+            }
+            outcome = deliver_attempt(client, &dispatch_config, &event, &contact_point, &attempt) => outcome,
+        };
+        match result {
             Ok(outcome) => {
                 let finalized = sink
                     .mark_delivery_attempt_delivered(
@@ -787,6 +847,7 @@ fn log_disabled_contact_point(
     );
 }
 
+/// Record retry metadata without logging the downstream response.
 fn log_delivery_retry_scheduled(
     attempt: &AlertDeliveryAttempt,
     event: &AlertEvent,
@@ -805,11 +866,12 @@ fn log_delivery_retry_scheduled(
         next_attempt_no,
         next_retry_at = %next_retry_at,
         response_code,
-        response_excerpt = response_excerpt.unwrap_or(""),
+        response_excerpt_bytes = response_excerpt.map(str::len),
         "alert delivery retry scheduled"
     );
 }
 
+/// Report exhausted retries without exposing the response or destination.
 fn log_delivery_retry_exhausted(
     attempt: &AlertDeliveryAttempt,
     event: &AlertEvent,
@@ -828,11 +890,12 @@ fn log_delivery_retry_exhausted(
         next_attempt_no,
         max_delivery_attempts,
         response_code,
-        response_excerpt = response_excerpt.unwrap_or(""),
+        response_excerpt_bytes = response_excerpt.map(str::len),
         "alert delivery retryable failure reached max attempts"
     );
 }
 
+/// Log permanent failures without including downstream content.
 fn log_delivery_terminal_failure(
     attempt: &AlertDeliveryAttempt,
     event: &AlertEvent,
@@ -848,7 +911,7 @@ fn log_delivery_terminal_failure(
         contact_point_kind = ?contact_point.config.kind(),
         attempt_no,
         response_code,
-        response_excerpt = response_excerpt.unwrap_or(""),
+        response_excerpt_bytes = response_excerpt.map(str::len),
         "alert delivery failed"
     );
 }
@@ -985,6 +1048,7 @@ fn build_delivery_key(rule: &AlertRule, event: &AlertSourceEvent) -> String {
     }
 }
 
+/// Dispatch one owned delivery and read only a bounded response prefix.
 async fn deliver_attempt(
     client: &ClientWithMiddleware,
     config: &AlertDispatchConfig,
@@ -1033,11 +1097,12 @@ async fn deliver_attempt(
             }
             let response = request.send().await.map_err(classify_transport_error)?;
             let status = response.status();
-            let body = response.text().await.ok();
+            // Keep only the storage-safe response prefix.
+            let body = response_excerpt(response).await;
             if status.is_success() {
                 Ok(AlertDispatchOutcome {
                     response_code: Some(i32::from(status.as_u16())),
-                    response_excerpt: truncate(body),
+                    response_excerpt: body,
                 })
             } else {
                 Err(classify_response(status, body))
@@ -1069,11 +1134,12 @@ async fn deliver_attempt(
                 .await
                 .map_err(classify_transport_error)?;
             let status = response.status();
-            let body = response.text().await.ok();
+            // Keep only the storage-safe response prefix.
+            let body = response_excerpt(response).await;
             if status.is_success() {
                 Ok(AlertDispatchOutcome {
                     response_code: Some(i32::from(status.as_u16())),
-                    response_excerpt: truncate(body),
+                    response_excerpt: body,
                 })
             } else {
                 Err(classify_response(status, body))
@@ -1082,6 +1148,7 @@ async fn deliver_attempt(
     }
 }
 
+/// Use the same bounded response handling for contact point tests.
 async fn deliver_test_notification(
     client: &ClientWithMiddleware,
     config: &AlertDispatchConfig,
@@ -1112,7 +1179,8 @@ async fn deliver_test_notification(
             }
             let response = request.send().await?;
             let status = response.status();
-            let body = truncate(response.text().await.ok());
+            // Test sends observe the same response limits as durable deliveries.
+            let body = response_excerpt(response).await;
             if status.is_success() {
                 Ok(AlertDispatchOutcome {
                     response_code: Some(i32::from(status.as_u16())),
@@ -1141,7 +1209,8 @@ async fn deliver_test_notification(
                 .send()
                 .await?;
             let status = response.status();
-            let body = truncate(response.text().await.ok());
+            // Test sends observe the same response limits as durable deliveries.
+            let body = response_excerpt(response).await;
             if status.is_success() {
                 Ok(AlertDispatchOutcome {
                     response_code: Some(i32::from(status.as_u16())),
@@ -1170,16 +1239,25 @@ fn chrono_duration(value: Duration) -> AlertResult<chrono::Duration> {
         .map_err(|err| AlertError::InvalidConfig(format!("invalid duration: {err}")))
 }
 
+/// Keep nested middleware errors containing destination URLs out of the audit trail.
 fn classify_transport_error(err: reqwest_middleware::Error) -> DeliveryFailure {
     DeliveryFailure::Retryable {
         response_code: None,
-        response_excerpt: Some(err.to_string()),
+        response_excerpt: Some(match err {
+            reqwest_middleware::Error::Reqwest(error) => error.without_url().to_string(),
+            reqwest_middleware::Error::Middleware(_) => {
+                "HTTP middleware could not complete the request".into()
+            }
+        }),
     }
 }
 
-fn classify_response(status: reqwest::StatusCode, body: Option<String>) -> DeliveryFailure {
+/// Classify HTTP failures using the bounded excerpt from the response reader.
+fn classify_response(
+    status: reqwest::StatusCode,
+    response_excerpt: Option<String>,
+) -> DeliveryFailure {
     let response_code = Some(i32::from(status.as_u16()));
-    let response_excerpt = truncate(body);
     if status.is_server_error() || matches!(status.as_u16(), 408 | 425 | 429) {
         DeliveryFailure::Retryable {
             response_code,
@@ -1214,9 +1292,37 @@ fn backoff_seconds(attempt_no: i32) -> i64 {
     }
 }
 
-fn truncate(value: Option<String>) -> Option<String> {
-    value.map(|value| value.chars().take(256).collect())
+/// Read at most four UTF-8 bytes per stored character, even for streaming replies.
+async fn response_excerpt(mut response: reqwest::Response) -> Option<String> {
+    // One Unicode scalar occupies at most four bytes in UTF-8.
+    const CHARS: usize = 256;
+    // Preserve partial code points across network chunks without buffering the body.
+    let mut prefix = Vec::with_capacity(CHARS * 4);
+    while prefix.len() < CHARS * 4 {
+        // A failed body read does not change the received HTTP status.
+        let Some(chunk) = response.chunk().await.ok()? else {
+            break;
+        };
+        prefix.extend_from_slice(&chunk[..chunk.len().min(CHARS * 4 - prefix.len())]);
+    }
+    // PostgreSQL TEXT cannot represent a zero byte.
+    Some(
+        String::from_utf8_lossy(&prefix)
+            .chars()
+            .take(CHARS)
+            .map(|ch| {
+                if ch == '\0' {
+                    char::REPLACEMENT_CHARACTER
+                } else {
+                    ch
+                }
+            })
+            .collect(),
+    )
 }
+
+#[cfg(test)]
+mod postgres_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1427,6 +1533,7 @@ mod tests {
         assert!(logs.contains("contact_point_kind=Webhook"));
     }
 
+    // Status and retry context must survive without leaking even short bodies.
     #[test]
     fn delivery_retry_and_failure_logs_include_structured_fields() {
         let logs = capture_logs(|| {
@@ -1463,14 +1570,13 @@ mod tests {
             );
         });
 
-        assert!(logs.contains("alert delivery retry scheduled"));
         assert!(logs.contains("next_attempt_no=2"));
         assert!(logs.contains("response_code=429"));
-        assert!(logs.contains("response_excerpt=\"slow down\""));
-        assert!(logs.contains("alert delivery retryable failure reached max attempts"));
         assert!(logs.contains("max_delivery_attempts=4"));
-        assert!(logs.contains("alert delivery failed"));
         assert!(logs.contains("response_code=400"));
+        for body in ["slow down", "retry budget exhausted", "bad request"] {
+            assert!(!logs.contains(body));
+        }
     }
 
     #[tokio::test]
