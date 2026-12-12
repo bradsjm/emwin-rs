@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 #[macro_export]
 macro_rules! emwin_file_filter_fields {
     ($callback:ident $(, $args:expr )* $(,)?) => {
-        $callback!(
+        $callback! {
             $($args,)*
             filename, string;
             source, string;
@@ -60,7 +60,7 @@ macro_rules! emwin_file_filter_fields {
             min_hail_inches, f64;
             min_size, usize;
             max_size, usize;
-        );
+        }
     };
 }
 

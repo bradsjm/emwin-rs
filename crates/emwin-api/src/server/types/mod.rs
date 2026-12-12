@@ -21,16 +21,14 @@ pub(crate) use alerting::{
     AlertSimulationResultPayload, AlertSimulationSamplePayload, AlertTestResponse,
 };
 pub(crate) use filters::{EventFilter, IncidentEventFilter};
-#[cfg(test)]
-pub(crate) use payloads::TelemetryPayload;
 pub(crate) use payloads::{
     ArchiveIssuePayload, ArchiveIssueResponse, ArchiveIssuesResponse, ArchiveProductDetailPayload,
     ArchiveProductResponse, ArchiveProductSummaryPayload, ArchiveStatus, ArchivedFeaturePayload,
-    CellAggregateResponse, CompletedFileEventPayload, CompletedFilePayload, EventKind,
-    FacetAggregateResponse, FeatureCollectionResponse, FeaturesResponse, FilesResponse,
-    GeoJsonFeature, HealthResponse, IncidentDetailPayload, IncidentEventPayload,
-    IncidentProductsResponse, IncidentResponse, IncidentSummaryPayload, IncidentsResponse,
-    MetricsPayload, ProductsResponse, TimeseriesAggregateResponse,
+    CellAggregateResponse, CompletedFileEventPayload, CompletedFilePayload, FacetAggregateResponse,
+    FeatureCollectionResponse, FeaturesResponse, FilesResponse, GeoJsonFeature, HealthResponse,
+    IncidentDetailPayload, IncidentEventPayload, IncidentProductsResponse, IncidentResponse,
+    IncidentSummaryPayload, IncidentsResponse, MetricsPayload, ProductsResponse,
+    TimeseriesAggregateResponse,
 };
 pub(crate) use query::{
     ArchiveFilterParams, ArchiveIssuesQuery, CellAggregateHttpQuery, EventsQuery,

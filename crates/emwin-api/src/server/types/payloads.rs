@@ -47,8 +47,6 @@ impl CompletedFilePayload {
 /// Lightweight file payload advertised in the SSE event stream.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct CompletedFileEventPayload {
-    #[serde(skip)]
-    pub(crate) metadata: CompletedFileMetadata,
     pub(crate) filename: String,
     pub(crate) size: usize,
     pub(crate) timestamp_utc: u64,
@@ -58,15 +56,18 @@ pub(crate) struct CompletedFileEventPayload {
 }
 
 impl CompletedFileEventPayload {
+    /// Name used by both the filter and the SSE frame.
+    pub(crate) const EVENT_NAME: &str = "product_available";
+
+    /// Project only products that passed the subscription filter.
     pub(crate) fn from_metadata(metadata: CompletedFileMetadata) -> Self {
         Self {
-            filename: metadata.filename.clone(),
             size: metadata.size,
             timestamp_utc: metadata.timestamp_utc,
             product: serde_json::to_value(metadata.product_summary())
                 .expect("product summary should serialize"),
             download_url: file_download_url(&metadata.filename),
-            metadata,
+            filename: metadata.filename,
         }
     }
 }
@@ -80,45 +81,6 @@ pub(crate) struct ArchiveStatus {
     pub(crate) errors_total: u64,
     pub(crate) pool_timeouts_total: u64,
     pub(crate) last_error: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub(crate) enum EventKind {
-    Connected { endpoint: String },
-    Disconnected,
-    ReceiverFrame(emwin_service::ReceiverFrame),
-    FileComplete(Box<CompletedFileEventPayload>),
-    Telemetry(TelemetryPayload),
-    Error { message: String },
-}
-
-impl EventKind {
-    pub(crate) fn event_name(&self) -> &str {
-        match self {
-            Self::Connected { .. } => "connected",
-            Self::Disconnected => "disconnected",
-            Self::ReceiverFrame(frame) => frame.event_name.as_str(),
-            Self::FileComplete(_) => "product_available",
-            Self::Telemetry(_) => "telemetry",
-            Self::Error { .. } => "error",
-        }
-    }
-
-    pub(crate) fn to_json(&self) -> serde_json::Value {
-        match self {
-            Self::Connected { endpoint } => serde_json::json!({ "endpoint": endpoint }),
-            Self::Disconnected => serde_json::json!({}),
-            Self::ReceiverFrame(frame) => frame.payload.clone(),
-            Self::FileComplete(file) => {
-                serde_json::to_value(file).unwrap_or_else(|_| serde_json::json!({}))
-            }
-            Self::Telemetry(snapshot) => {
-                serde_json::to_value(snapshot).unwrap_or_else(|_| serde_json::json!({}))
-            }
-            Self::Error { message } => serde_json::json!({ "message": message }),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize)]

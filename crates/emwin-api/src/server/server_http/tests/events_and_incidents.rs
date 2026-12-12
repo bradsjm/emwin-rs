@@ -1,3 +1,5 @@
+//! Streams must reject invalid filters and deliver new events across server restarts.
+//! Testing serialized payloads alone cannot detect a stale reconnect ID suppressing delivery.
 use super::{
     archive_issue_payload, empty_events_query, incident_event_payload, test_state,
     test_state_with_archive,
@@ -7,10 +9,12 @@ use crate::server::server_http::archive::archive_issue_handler;
 use crate::server::server_http::streams::{events_handler, incident_events_handler};
 use crate::server::types::IncidentEventsQuery;
 use axum::body::to_bytes;
+use axum::extract::connect_info::MockConnectInfo;
 use axum::extract::{ConnectInfo, Query, State};
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::http::{Request, StatusCode};
 use emwin_db::MetadataSink;
 use emwin_service::SourceKind;
+use futures::StreamExt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tempfile::tempdir;
@@ -24,7 +28,6 @@ async fn events_handler_rejects_when_client_limit_reached() {
     let result = events_handler(
         State(state),
         ConnectInfo("127.0.0.1:4000".parse().expect("valid socket addr")),
-        HeaderMap::new(),
         Query(empty_events_query()),
     )
     .await;
@@ -39,7 +42,6 @@ async fn events_handler_invalid_query_does_not_leak_client_slot() {
     let result = events_handler(
         State(Arc::clone(&state)),
         ConnectInfo("127.0.0.1:4000".parse().expect("valid socket addr")),
-        HeaderMap::new(),
         Query(crate::server::types::EventsQuery {
             min_size: Some(10),
             max_size: Some(1),
@@ -53,13 +55,43 @@ async fn events_handler_invalid_query_does_not_leak_client_slot() {
 }
 
 #[tokio::test]
+async fn malformed_stream_filters_never_open_a_subscription() {
+    let state = test_state_with_archive(1);
+    let app = build_router(Arc::clone(&state), None)
+        .expect("router")
+        .layer(MockConnectInfo(
+            "127.0.0.1:4000"
+                .parse::<std::net::SocketAddr>()
+                .expect("peer"),
+        ));
+    for uri in [
+        "/v1/streams/products?has_vtec=maybe",
+        "/v1/streams/products?etn=12,abc",
+        "/v1/streams/incidents?etn=oops",
+        "/v1/streams/products?min_wind_mph=NaN",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .body(axum::body::Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        assert_eq!(state.connected_clients.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[tokio::test]
 async fn events_handler_releases_client_slot_when_stream_dropped() {
     let state = test_state(1);
 
     let stream = events_handler(
         State(Arc::clone(&state)),
         ConnectInfo("127.0.0.1:4000".parse().expect("valid socket addr")),
-        HeaderMap::new(),
         Query(empty_events_query()),
     )
     .await
@@ -95,7 +127,6 @@ async fn incident_events_endpoint_returns_service_unavailable_without_archive_da
     let result = incident_events_handler(
         State(state),
         ConnectInfo("127.0.0.1:4000".parse().expect("valid socket addr")),
-        HeaderMap::new(),
         Query(IncidentEventsQuery {
             action: None,
             office: None,
@@ -112,28 +143,46 @@ async fn incident_events_endpoint_returns_service_unavailable_without_archive_da
 
 #[tokio::test]
 async fn incident_events_handler_streams_incident_change_payloads() {
-    let state = test_state_with_archive(10);
-    let result = incident_events_handler(
-        State(Arc::clone(&state)),
-        ConnectInfo("127.0.0.1:4000".parse().expect("valid socket addr")),
-        HeaderMap::new(),
-        Query(IncidentEventsQuery {
-            action: Some("created".to_string()),
-            office: Some("KOAX".to_string()),
-            phenomena: None,
-            significance: None,
-            status: Some("active".to_string()),
-            etn: None,
-        }),
-    )
-    .await;
-
-    assert!(
-        result.is_ok(),
-        "handler should accept configured incident SSE"
-    );
-    let payload = incident_event_payload();
-    let json = serde_json::to_value(&payload).expect("payload should serialize");
+    let mut state = test_state_with_archive(10);
+    let (_shutdown, rx) = tokio::sync::watch::channel(false);
+    Arc::get_mut(&mut state).expect("unique state").shutdown_rx = rx;
+    let response = build_router(Arc::clone(&state), None)
+        .expect("router")
+        .layer(MockConnectInfo(
+            "127.0.0.1:4000"
+                .parse::<std::net::SocketAddr>()
+                .expect("peer"),
+        ))
+        .oneshot(
+            Request::builder()
+                .uri("/v1/streams/incidents?action=created&office=KOAX&etn=2001&status=active")
+                .header("last-event-id", "42")
+                .body(axum::body::Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    assert_eq!(response.status(), StatusCode::OK);
+    state
+        .incident_event_tx
+        .send(crate::server::types::IncidentBroadcastEvent {
+            id: 1,
+            payload: incident_event_payload(),
+        })
+        .expect("stream subscribed");
+    let mut body = response.into_body().into_data_stream();
+    let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
+        .await
+        .expect("new event should not wait for old IDs")
+        .expect("event")
+        .expect("body");
+    let text = std::str::from_utf8(&frame).expect("UTF-8 event");
+    assert!(text.lines().any(|line| line == "id: 1"));
+    let data = text
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .expect("event data");
+    let json: serde_json::Value = serde_json::from_str(data).expect("incident JSON");
     assert_eq!(json["action"], "created");
     assert_eq!(json["trigger"], "persist");
     assert_eq!(json["incident"]["office"], "KOAX");
@@ -280,12 +329,15 @@ async fn archive_routes_parse_flat_numeric_filters_before_validation() {
 }
 
 #[tokio::test]
-async fn archive_routes_reject_invalid_boolean_filters() {
+async fn archive_routes_reject_invalid_filter_values() {
     let state = test_state_with_archive(10);
     let app = build_router(state, None).expect("router should build");
 
     for path in [
         "/v1/products?has_issues=maybe",
+        "/v1/products?min_size=9223372036854775808",
+        "/v1/features?max_size=18446744073709551615",
+        "/v1/features?min_hail_inches=NaN",
         "/v1/features?has_vtec=perhaps",
         "/v1/aggregates/facets?dimension=office&has_hvtec=sometimes",
     ] {
@@ -432,11 +484,22 @@ async fn archive_product_and_issue_routes_return_success_when_test_database_is_c
         .expect("postgres sink should connect");
 
     let filename = "HTTP-ARCHIVE-KOAX-1.TXT";
-    sqlx::query("DELETE FROM products WHERE filename = $1")
+    let cleanup = || async {
+        sqlx::query(
+            "DELETE FROM incidents USING products WHERE products.filename = $1
+                     AND products.id IN (incidents.first_product_id, incidents.latest_product_id)",
+        )
         .bind(filename)
         .execute(&sink.pool())
         .await
-        .expect("product cleanup should succeed");
+        .expect("remove fixture incident");
+        sqlx::query("DELETE FROM products WHERE filename = $1")
+            .bind(filename)
+            .execute(&sink.pool())
+            .await
+            .expect("remove fixture product");
+    };
+    cleanup().await;
 
     let temp = tempdir().expect("tempdir should exist");
     let payload_path = temp.path().join("http-test.txt");
@@ -530,7 +593,8 @@ TIME...MOT...LOC 1200Z 300DEG 25KT 4143 9613 4140 9608
     let app = build_router(state, None).expect("router should build");
 
     let paths = vec![
-        "/v1/products?office=KOAX&artifact_kind=nws_text_product".to_string(),
+        "/v1/products?office=OAX&family=nws_text_product&filename=HTTP-ARCHIVE-KOAX-1.TXT"
+            .to_string(),
         format!("/v1/products/{product_id}"),
         format!("/v1/products/{product_id}/raw"),
         format!("/v1/issues?product_id={product_id}"),
@@ -559,7 +623,9 @@ TIME...MOT...LOC 1200Z 300DEG 25KT 4143 9613 4140 9608
         }
 
         let json: serde_json::Value = serde_json::from_slice(&body).expect("json should parse");
-        if path == "/v1/products?office=KOAX&artifact_kind=nws_text_product" {
+        if path
+            == "/v1/products?office=OAX&family=nws_text_product&filename=HTTP-ARCHIVE-KOAX-1.TXT"
+        {
             assert_eq!(json["items"][0]["product_id"], product_id, "path={path}");
             assert_eq!(
                 json["items"][0]["detail_url"],
@@ -590,11 +656,7 @@ TIME...MOT...LOC 1200Z 300DEG 25KT 4143 9613 4140 9608
         }
     }
 
-    sqlx::query("DELETE FROM products WHERE filename = $1")
-        .bind(filename)
-        .execute(&sink.pool())
-        .await
-        .expect("product cleanup should succeed");
+    cleanup().await;
 }
 
 #[tokio::test]

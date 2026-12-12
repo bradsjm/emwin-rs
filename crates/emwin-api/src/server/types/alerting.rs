@@ -123,12 +123,28 @@ pub(crate) struct AlertRuleInputPayload {
     pub(crate) targets: Vec<AlertRuleTargetPayload>,
 }
 
+/// Check new rules, simulations and silences without changing stored criteria.
+fn parse_criteria(value: serde_json::Value) -> serde_json::Result<AlertMatchCriteria> {
+    // Deserialize the tagged source before validating its typed constraints.
+    let criteria = serde_json::from_value(value)?;
+    match &criteria {
+        AlertMatchCriteria::ProductAvailable(input) => {
+            super::filters::product_filter(input).map_err(serde::de::Error::custom)?;
+        }
+        AlertMatchCriteria::IncidentChange(input) => {
+            super::filters::event_numbers::<i64>(input.etn.as_deref())
+                .map_err(serde::de::Error::custom)?;
+        }
+    }
+    Ok(criteria)
+}
+
 impl AlertRuleInputPayload {
     pub(crate) fn into_domain(self) -> serde_json::Result<AlertRuleInput> {
         Ok(AlertRuleInput {
             name: self.name,
             enabled: self.enabled,
-            criteria: serde_json::from_value::<AlertMatchCriteria>(self.criteria)?,
+            criteria: parse_criteria(self.criteria)?,
             trigger_policy: serde_json::from_value::<AlertTriggerPolicy>(self.trigger_policy)?,
             template: serde_json::from_value::<AlertTemplate>(self.template)?,
             targets: self.targets.into_iter().map(Into::into).collect(),
@@ -172,7 +188,7 @@ pub(crate) struct AlertSilenceInputPayload {
 impl AlertSilenceInputPayload {
     pub(crate) fn into_domain(self) -> serde_json::Result<AlertSilenceInput> {
         Ok(AlertSilenceInput {
-            criteria: serde_json::from_value::<AlertMatchCriteria>(self.criteria)?,
+            criteria: parse_criteria(self.criteria)?,
             starts_at: self.starts_at,
             ends_at: self.ends_at,
             reason: self.reason,
@@ -260,7 +276,7 @@ pub(crate) struct AlertRuleSimulationRequestPayload {
 impl AlertRuleSimulationRequestPayload {
     pub(crate) fn into_domain(self) -> serde_json::Result<AlertSimulationRequest> {
         Ok(AlertSimulationRequest {
-            criteria: serde_json::from_value::<AlertMatchCriteria>(self.criteria)?,
+            criteria: parse_criteria(self.criteria)?,
             start: self.start,
             end: self.end,
             sample_limit: self.sample_limit,

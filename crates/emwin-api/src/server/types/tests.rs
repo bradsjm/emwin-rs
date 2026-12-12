@@ -1,9 +1,8 @@
-use super::{
-    ArchiveFilterParams, CompletedFileEventPayload, EventFilter, EventKind, EventsQuery,
-    TelemetryPayload,
-};
-use crate::server::server_http::streams::event_matches_filter;
+//! Check subscription matching on live metadata before any SSE projection.
+//! The projected summary lacks the parsed fields used by spatial and VTEC filters.
+use super::{ArchiveFilterParams, CompletedFileEventPayload, EventFilter, EventsQuery};
 use emwin_db::build_completed_file_metadata;
+use emwin_service::CompletedFileMetadata;
 use emwin_service::SourceKind;
 
 fn empty_events_query() -> EventsQuery {
@@ -61,7 +60,7 @@ fn empty_events_query() -> EventsQuery {
     }
 }
 
-fn file_complete_event(filename: &str) -> EventKind {
+fn file_complete_event(filename: &str) -> CompletedFileMetadata {
     let data = if filename.eq_ignore_ascii_case("TAFPDKGA.TXT") {
         b"000 \nFTUS42 KFFC 022320\nTAFPDK\nBody\n".as_slice()
     } else if filename.eq_ignore_ascii_case("TAFWBCFJ.TXT") {
@@ -177,9 +176,7 @@ AKC090-051300-
         b"ignored".as_slice()
     };
 
-    let metadata = build_completed_file_metadata(filename, 1, SourceKind::Qbt, data);
-
-    EventKind::FileComplete(Box::new(CompletedFileEventPayload::from_metadata(metadata)))
+    build_completed_file_metadata(filename, 1, SourceKind::Qbt, data)
 }
 
 fn event_filter(query: EventsQuery) -> EventFilter {
@@ -188,17 +185,17 @@ fn event_filter(query: EventsQuery) -> EventFilter {
 
 #[test]
 fn events_filter_only_allows_matching_filenames() {
-    let txt = file_complete_event("report.txt");
+    // A star in a filename must not consume the wildcard itself.
+    let txt = file_complete_event("*report.TXT");
     let zip = file_complete_event("report.zip");
-    let telemetry = EventKind::Telemetry(TelemetryPayload::Unavailable);
     let filter = EventFilter::from_query(EventsQuery {
         filename: Some("*.txt".to_string()),
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &txt));
-    assert!(!event_matches_filter(&filter, &zip));
-    assert!(!event_matches_filter(&filter, &telemetry));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&txt)));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&zip)));
+    assert!(!filter.matches("telemetry", None));
 }
 
 #[test]
@@ -215,7 +212,7 @@ fn events_filter_matches_structured_metadata_fields() {
     });
     let event = file_complete_event("TAFPDKGA.TXT");
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -228,7 +225,7 @@ fn events_filter_matches_office_city_for_wmo_only_fallbacks() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -241,7 +238,7 @@ fn events_filter_matches_wmo_header_fallback_fields() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -253,7 +250,7 @@ fn events_filter_matches_geographic_codes() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -264,7 +261,7 @@ fn events_filter_requires_matching_geographic_class() {
         ..empty_events_query()
     });
 
-    assert!(!event_matches_filter(&filter, &event));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -279,7 +276,7 @@ fn events_filter_matches_vtec_codes() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -290,7 +287,7 @@ fn events_filter_rejects_non_matching_vtec_codes() {
         ..empty_events_query()
     });
 
-    assert!(!event_matches_filter(&filter, &event));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -303,7 +300,7 @@ fn events_filter_matches_issue_fields() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -345,7 +342,7 @@ fn events_filter_matches_body_presence_for_hvtec_product() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -360,7 +357,7 @@ fn events_filter_matches_body_presence_for_wind_hail_product() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -374,7 +371,7 @@ fn events_filter_matches_hvtec_fields() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -387,7 +384,7 @@ fn events_filter_matches_wind_hail_fields() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -398,18 +395,17 @@ fn events_filter_requires_matching_header_metadata() {
     });
     let event = file_complete_event("TAFPDKGA.TXT");
 
-    assert!(!event_matches_filter(&filter, &event));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
 fn events_filter_matches_non_file_events_only_by_event_name() {
-    let telemetry = EventKind::Telemetry(TelemetryPayload::Unavailable);
     let filter = EventFilter::from_query(EventsQuery {
         event: Some("telemetry,connected".to_string()),
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &telemetry));
+    assert!(filter.matches("telemetry", None));
 }
 
 #[test]
@@ -421,7 +417,7 @@ fn events_filter_matches_polygon_containment_without_point_distance() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -433,7 +429,7 @@ fn events_filter_matches_time_mot_loc_points_within_default_radius() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -446,7 +442,7 @@ fn events_filter_matches_ugc_representative_points_within_radius() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -459,7 +455,7 @@ fn events_filter_matches_hvtec_gauge_points_within_radius() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
@@ -471,12 +467,11 @@ fn events_filter_rejects_products_without_spatial_data() {
         ..empty_events_query()
     });
 
-    assert!(!event_matches_filter(&filter, &event));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
 fn events_filter_does_not_match_non_file_events_with_location_constraints() {
-    let telemetry = EventKind::Telemetry(TelemetryPayload::Unavailable);
     let filter = event_filter(EventsQuery {
         event: Some("telemetry".to_string()),
         lat: Some(41.42),
@@ -484,7 +479,7 @@ fn events_filter_does_not_match_non_file_events_with_location_constraints() {
         ..empty_events_query()
     });
 
-    assert!(!event_matches_filter(&filter, &telemetry));
+    assert!(!filter.matches("telemetry", None));
 }
 
 #[test]
@@ -499,8 +494,8 @@ fn events_filter_matches_bbox_against_polygon_and_points() {
         ..empty_events_query()
     });
 
-    assert!(event_matches_filter(&filter, &polygon_event));
-    assert!(event_matches_filter(&filter, &path_event));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&polygon_event)));
+    assert!(filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&path_event)));
 }
 
 #[test]
@@ -514,12 +509,15 @@ fn events_filter_rejects_products_outside_bbox() {
         ..empty_events_query()
     });
 
-    assert!(!event_matches_filter(&filter, &event));
+    assert!(!filter.matches(CompletedFileEventPayload::EVENT_NAME, Some(&event)));
 }
 
 #[test]
 fn file_complete_event_includes_download_url() {
-    let value = file_complete_event("nested/my file.txt").to_json();
+    let value = serde_json::to_value(CompletedFileEventPayload::from_metadata(
+        file_complete_event("nested/my file.txt"),
+    ))
+    .expect("serialized product event");
 
     assert_eq!(value["download_url"], "/v1/files/nested%2Fmy%20file.txt");
     assert_eq!(value["timestamp_utc"], 1);

@@ -1,3 +1,5 @@
+//! Browser clients must be able to preflight authenticated JSON requests and streams.
+//! Direct bearer-token checks miss browser rejections of disallowed request headers.
 use super::test_state_with_auth;
 use crate::server::build_router;
 use axum::body::Body;
@@ -97,7 +99,7 @@ async fn auth_enabled_accepts_case_insensitive_bearer_scheme_and_ascii_whitespac
 }
 
 #[tokio::test]
-async fn cors_preflight_allows_authorization_header() {
+async fn cors_preflight_allows_authenticated_json_and_stream_headers() {
     let state = test_state_with_auth(10, "secret-token");
     let app = build_router(state, Some("*".to_string())).expect("router should build");
 
@@ -108,7 +110,10 @@ async fn cors_preflight_allows_authorization_header() {
                 .method(Method::OPTIONS)
                 .header(ORIGIN, "https://example.com")
                 .header(ACCESS_CONTROL_REQUEST_METHOD, "GET")
-                .header(ACCESS_CONTROL_REQUEST_HEADERS, "authorization")
+                .header(
+                    ACCESS_CONTROL_REQUEST_HEADERS,
+                    "authorization,content-type,last-event-id",
+                )
                 .body(Body::empty())
                 .expect("request should build"),
         )
@@ -121,5 +126,12 @@ async fn cors_preflight_allows_authorization_header() {
         .get(ACCESS_CONTROL_ALLOW_HEADERS)
         .and_then(|value| value.to_str().ok())
         .expect("cors should advertise allowed headers");
-    assert!(allow_headers.to_ascii_lowercase().contains("authorization"));
+    for name in ["authorization", "content-type", "last-event-id"] {
+        assert!(
+            allow_headers
+                .split(',')
+                .any(|v| v.trim().eq_ignore_ascii_case(name)),
+            "{name}"
+        );
+    }
 }

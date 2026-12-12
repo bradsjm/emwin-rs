@@ -184,25 +184,25 @@ impl FileEventFilter {
     }
 }
 
+/// Match ASCII case-insensitive globs without allocating lowercase copies.
 fn wildcard_match(pattern: &str, text: &str) -> bool {
-    let p = pattern.to_ascii_lowercase();
-    let t = text.to_ascii_lowercase();
-
-    let p_bytes = p.as_bytes();
-    let t_bytes = t.as_bytes();
+    // A star is always a wildcard, even opposite a literal star in the filename.
+    let p_bytes = pattern.as_bytes();
+    // Match every other byte literally apart from ASCII case.
+    let t_bytes = text.as_bytes();
     let mut pi = 0usize;
     let mut ti = 0usize;
     let mut star_idx = None;
     let mut match_idx = 0usize;
 
     while ti < t_bytes.len() {
-        if pi < p_bytes.len() && p_bytes[pi] == t_bytes[ti] {
-            pi += 1;
-            ti += 1;
-        } else if pi < p_bytes.len() && p_bytes[pi] == b'*' {
+        if pi < p_bytes.len() && p_bytes[pi] == b'*' {
             star_idx = Some(pi);
             match_idx = ti;
             pi += 1;
+        } else if pi < p_bytes.len() && p_bytes[pi].eq_ignore_ascii_case(&t_bytes[ti]) {
+            pi += 1;
+            ti += 1;
         } else if let Some(star_pos) = star_idx {
             pi = star_pos + 1;
             match_idx += 1;

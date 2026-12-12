@@ -1,7 +1,7 @@
-use super::payloads::{EventKind, IncidentEventPayload};
+use super::payloads::IncidentEventPayload;
 use super::query::{EventsQuery, IncidentEventsQuery};
 use emwin_service::IncidentChangeAction;
-use emwin_service::{FileEventFilter, FileFilterInput};
+use emwin_service::{CompletedFileMetadata, FileEventFilter, FileFilterInput, parse_archive_bool};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -16,39 +16,49 @@ impl EventFilter {
         Self::try_from_query(query).expect("query should compile")
     }
 
-    pub(crate) fn try_from_query(query: EventsQuery) -> Result<Self, EventFilterQueryError> {
+    /// Compile the subscription before accepting a connection.
+    pub(crate) fn try_from_query(query: EventsQuery) -> Result<Self, String> {
         let event_names = csv_values(query.event.as_deref(), normalize_lower);
-        let file_input = FileFilterInput::from(query);
-        let file =
-            FileEventFilter::try_from_input(&file_input).map_err(|err| EventFilterQueryError {
-                message: err.message,
-            })?;
-
+        // Apply the same input checks to subscriptions and new alert criteria.
+        let file = product_filter(&FileFilterInput::from(query))?;
         Ok(Self { event_names, file })
     }
 
-    pub(crate) fn matches(&self, event: &EventKind) -> bool {
-        if let Some(event_names) = &self.event_names {
-            let event_name = normalize_lower(event.event_name());
-            if !event_names.contains(&event_name) {
-                return false;
-            }
-        }
-
-        if !self.file.has_constraints() {
-            return true;
-        }
-
-        match event {
-            EventKind::FileComplete(file) => self.file.matches_metadata(&file.metadata),
-            _ => false,
-        }
+    /// Match borrowed metadata before building a product summary.
+    pub(crate) fn matches(&self, name: &str, metadata: Option<&CompletedFileMetadata>) -> bool {
+        self.event_names
+            .as_ref()
+            .is_none_or(|names| names.contains(name))
+            && (!self.file.has_constraints()
+                || metadata.is_some_and(|file| self.file.matches_metadata(file)))
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct EventFilterQueryError {
-    pub(crate) message: String,
+/// Reject malformed HTTP criteria instead of silently dropping a constraint.
+pub(super) fn product_filter(input: &FileFilterInput) -> Result<FileEventFilter, String> {
+    // Check all presence filters, including their numeric boolean spellings.
+    for (name, raw) in [
+        ("has_issues", &input.has_issues),
+        ("has_vtec", &input.has_vtec),
+        ("has_ugc", &input.has_ugc),
+        ("has_hvtec", &input.has_hvtec),
+        ("has_latlon", &input.has_latlon),
+        ("has_time_mot_loc", &input.has_time_mot_loc),
+        ("has_wind_hail", &input.has_wind_hail),
+    ] {
+        parse_archive_bool(name, raw.as_deref()).map_err(|err| err.to_string())?;
+    }
+    // NaN defeats comparisons in the live matcher.
+    for (name, threshold) in [
+        ("min_wind_mph", input.min_wind_mph),
+        ("min_hail_inches", input.min_hail_inches),
+    ] {
+        if threshold.is_some_and(|value| !value.is_finite()) {
+            return Err(format!("{name} must be a finite number"));
+        }
+    }
+    event_numbers::<u32>(input.etn.as_deref())?;
+    FileEventFilter::try_from_input(input).map_err(|err| err.message)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -62,15 +72,16 @@ pub(crate) struct IncidentEventFilter {
 }
 
 impl IncidentEventFilter {
-    pub(crate) fn from_query(query: IncidentEventsQuery) -> Self {
-        Self {
+    /// Reject invalid incident numbers instead of opening an unfiltered stream.
+    pub(crate) fn try_from_query(query: IncidentEventsQuery) -> Result<Self, String> {
+        Ok(Self {
             actions: csv_values(query.action.as_deref(), normalize_lower),
             offices: csv_values(query.office.as_deref(), normalize_upper),
             phenomena: csv_values(query.phenomena.as_deref(), normalize_upper),
             significance: csv_values(query.significance.as_deref(), normalize_upper),
             statuses: csv_values(query.status.as_deref(), normalize_lower),
-            etns: csv_i64_values(query.etn.as_deref()),
-        }
+            etns: event_numbers(query.etn.as_deref())?,
+        })
     }
 
     pub(crate) fn matches(&self, event: &IncidentEventPayload) -> bool {
@@ -136,13 +147,18 @@ fn incident_change_action_name(action: IncidentChangeAction) -> &'static str {
     }
 }
 
-fn csv_i64_values(raw: Option<&str>) -> Option<BTreeSet<i64>> {
+/// Parse event tracking numbers using the product or incident number type.
+pub(super) fn event_numbers<T: Ord + std::str::FromStr>(
+    raw: Option<&str>,
+) -> Result<Option<BTreeSet<T>>, String> {
+    // Ignore empty separators as in the archive CSV filters.
     let values = raw
         .into_iter()
         .flat_map(|value| value.split(','))
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .filter_map(|value| value.parse::<i64>().ok())
-        .collect::<BTreeSet<_>>();
-    (!values.is_empty()).then_some(values)
+        .map(str::parse)
+        .collect::<Result<BTreeSet<_>, _>>()
+        .map_err(|_| "etn must contain comma-separated integers".to_string())?;
+    Ok((!values.is_empty()).then_some(values))
 }

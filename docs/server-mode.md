@@ -94,6 +94,8 @@ Contract rules:
 - `/v1/issues` lists archived issue rows.
 - `/v1/issues/{issue_id}` fetches one archived issue row.
 - Archive resource endpoints accept flat query parameters such as `office=MKX`, `lat=41.42`, and `source_timestamp_after=1775586000`.
+- `filename` treats only `*` as a wildcard. Use `office=OAX` for products and `office=KOAX` for incidents.
+- `distance_miles` must be finite and greater than zero. Wind and hail thresholds can match different observations in the same product.
 - Nested query forms such as `filters.office=...` and `filters[office]=...` are rejected with `400`.
 - Archive boolean filters accept `true`, `false`, `1`, or `0`; other non-empty values return `400`.
 - Archive size ranges where `min_size > max_size` return `400`.
@@ -111,8 +113,8 @@ Behavior:
 - `id` is a monotonically increasing event id from the live runtime event stream.
 - `event` is `product_available` for completed products.
 - `data` is a JSON object containing completed file metadata, parsed product summary, and `download_url`.
-- Clients should fetch an initial snapshot from resource endpoints before attaching the stream.
-- `Last-Event-ID` is best-effort for short reconnect gaps only.
+- Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
+- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after a reconnect or lag warning.
 - If the server emits a lag warning or the client detects a gap, the client must resync from resource endpoints.
 
 Selected query parameters:
@@ -147,8 +149,8 @@ Behavior:
 - `event` is always `incident_change`.
 - `data` is a JSON object with `action`, `trigger`, and `incident`.
 - Incident actions are `created` and `updated`.
-- Clients should fetch an initial snapshot from `/v1/incidents`, then attach the stream.
-- `Last-Event-ID` is best-effort for short reconnect gaps only.
+- Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
+- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after a reconnect or lag warning.
 - Lag warnings require a full resync from incident resource endpoints.
 
 Supported query parameters:
