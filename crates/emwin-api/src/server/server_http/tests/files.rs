@@ -1,3 +1,5 @@
+// Check the response a client receives. Inspecting retained parser metadata would
+// miss a summary or missing fields in the serialized detail projection.
 use super::build_state;
 use crate::server::build_router;
 use crate::server::server_http::operational::files_handler;
@@ -66,35 +68,21 @@ Body
     );
 
     let Json(response) = files_handler(State(state)).await;
-    let file = &response.files[0];
-    assert_eq!(file.metadata.filename, "TAFPDKGA.TXT");
-    assert_eq!(file.download_url, "/v1/files/TAFPDKGA.TXT");
-    assert_eq!(file.metadata.product.pil.as_deref(), Some("TAF"));
+    let file = serde_json::to_value(&response.files[0]).expect("file response should serialize");
+    assert_eq!(file["filename"], "TAFPDKGA.TXT");
+    assert_eq!(file["download_url"], "/v1/files/TAFPDKGA.TXT");
+    let product = &file["product"];
+    assert_eq!(product["schema_version"], 2);
+    assert_eq!(product["pil"], "TAF");
     assert!(
-        file.metadata
-            .product
-            .title
-            .map(|value| !value.is_empty())
-            .unwrap_or(false)
+        product["title"]
+            .as_str()
+            .is_some_and(|title| !title.is_empty())
     );
-    assert_eq!(
-        file.metadata
-            .product
-            .header
-            .as_ref()
-            .map(|value| value.ttaaii.as_str()),
-        Some("FTUS42")
-    );
-    assert_eq!(file.metadata.product.pil.as_deref(), Some("TAF"));
-    assert!(file.metadata.product.issues.is_empty());
-    let metadata_json = serde_json::to_value(&file.metadata).expect("metadata should serialize");
-    assert_eq!(metadata_json["product"]["schema_version"], 2);
-    assert_eq!(metadata_json["product"]["header"]["kind"], "afos");
-    assert!(metadata_json["product"].get("parsed").is_none());
-    assert!(metadata_json["product"].get("wmo_header").is_none());
-    assert!(
-        metadata_json["product"]["office"]
-            .get("office_name")
-            .is_none()
-    );
+    assert_eq!(product["header"]["kind"], "afos");
+    assert_eq!(product["header"]["ttaaii"], "FTUS42");
+    assert!(product.get("issues").is_none());
+    assert!(product.get("parsed").is_none());
+    assert!(product.get("wmo_header").is_none());
+    assert!(product["office"].get("office_name").is_none());
 }

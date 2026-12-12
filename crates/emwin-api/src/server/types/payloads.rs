@@ -18,9 +18,6 @@ use utoipa::ToSchema;
 /// Downloadable file payload advertised by the HTTP API.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct CompletedFilePayload {
-    #[serde(skip)]
-    #[allow(dead_code)]
-    pub(crate) metadata: CompletedFileMetadata,
     pub(crate) filename: String,
     pub(crate) size: usize,
     pub(crate) timestamp_utc: u64,
@@ -30,16 +27,15 @@ pub(crate) struct CompletedFilePayload {
 }
 
 impl CompletedFilePayload {
+    /// Keep the projected detail, not a second copy of the source for every retained file.
     pub(crate) fn from_metadata(metadata: CompletedFileMetadata) -> Self {
-        let download_url = file_download_url(&metadata.filename);
         Self {
-            filename: metadata.filename.clone(),
             size: metadata.size,
             timestamp_utc: metadata.timestamp_utc,
             product: serde_json::to_value(metadata.product_detail())
                 .expect("product detail should serialize"),
-            metadata,
-            download_url,
+            download_url: file_download_url(&metadata.filename),
+            filename: metadata.filename,
         }
     }
 }
