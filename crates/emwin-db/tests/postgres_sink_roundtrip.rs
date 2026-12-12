@@ -3,7 +3,8 @@
 //! cannot detect stale transaction snapshots under REPEATABLE READ or rule writes
 //! that accept invalid time ranges. A stale owner or a failed attempt insert
 //! must not leave a firing or completed decision behind; checking finalization
-//! alone cannot detect those earlier writes.
+//! alone cannot detect those earlier writes. Interruptions can also leave active rules
+//! and unique delivery keys behind that affect subsequent worker tests.
 
 mod common;
 
@@ -341,7 +342,6 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
         .list_alert_rule_events(rule.id)
         .await
         .expect("firings after failure");
-    sink.delete_alert_rule(rule.id).await.expect("remove rule");
     assert!(!stale_completion);
     assert!(stale_firing.is_none());
     assert!(
@@ -439,7 +439,8 @@ async fn delivery_claims_use_in_progress_leases_and_claim_tokens() {
 fn incident_rule(name: &str, cooldown_secs: u64) -> emwin_service::AlertRuleInput {
     emwin_service::AlertRuleInput {
         name: name.into(),
-        enabled: true,
+        // Exercise explicit firings without subscribing a test rule to live worker fixtures.
+        enabled: false,
         criteria: AlertMatchCriteria::IncidentChange(Box::default()),
         trigger_policy: AlertTriggerPolicy {
             cooldown_secs,
@@ -459,6 +460,7 @@ async fn alert_cooldown_rejects_unrepresentable_writes_and_legacy_firings() {
         return;
     };
     let name = "cooldown-bounds";
+    cleanup_alerting_rows(&sink, name).await;
     let rule = sink
         .create_alert_rule(incident_rule(name, 0))
         .await
@@ -497,7 +499,6 @@ async fn alert_cooldown_rejects_unrepresentable_writes_and_legacy_firings() {
         .await
         .expect("read rule")
         .expect("saved rule");
-    sink.delete_alert_rule(rule.id).await.expect("remove rule");
     cleanup_alerting_rows(&sink, name).await;
     for (create, update, fire) in outcomes {
         assert!(matches!(
@@ -534,6 +535,7 @@ async fn simultaneous_incident_updates_obey_per_source_cooldown() {
     }
     drop(sessions);
     let name = "cooldown-race";
+    cleanup_alerting_rows(&sink, name).await;
     let rule = sink
         .create_alert_rule(incident_rule(name, 60))
         .await
@@ -576,7 +578,6 @@ async fn simultaneous_incident_updates_obey_per_source_cooldown() {
             serde_json::json!({}),
         )
         .await;
-    sink.delete_alert_rule(rule.id).await.expect("remove rule");
     cleanup_alerting_rows(&sink, name).await;
     assert_ne!(
         a.expect("first firing").is_some(),
@@ -600,6 +601,17 @@ async fn simultaneous_incident_updates_obey_per_source_cooldown() {
 }
 
 async fn cleanup_alerting_rows(sink: &emwin_db::PostgresMetadataSink, prefix: &str) {
+    // Use the exact fixture name, including the delivery rule from earlier test runs.
+    let rule = if prefix == "delivery-lease" {
+        "delivery-lease-rule"
+    } else {
+        prefix
+    };
+    sqlx::query("DELETE FROM alerting.rules WHERE name = $1")
+        .bind(rule)
+        .execute(&sink.pool())
+        .await
+        .expect("remove fixture rule");
     sqlx::query("DELETE FROM alerting.contact_points WHERE name LIKE $1")
         .bind(format!("{prefix}%"))
         .execute(&sink.pool())
@@ -650,7 +662,7 @@ async fn insert_alert_delivery_attempt(sink: &emwin_db::PostgresMetadataSink, pr
     let rule = sink
         .create_alert_rule(emwin_service::AlertRuleInput {
             name: format!("{prefix}-rule"),
-            enabled: true,
+            enabled: false,
             criteria: AlertMatchCriteria::ProductAvailable(Box::<FileFilterInput>::default()),
             trigger_policy: AlertTriggerPolicy {
                 cooldown_secs: 0,
