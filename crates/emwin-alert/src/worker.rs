@@ -350,8 +350,8 @@ async fn process_source_event(
         } else {
             None
         };
-        // Evaluate suppression against the active window for this event.
-        let silences = sink.list_active_alert_silences(Utc::now()).await?;
+        // Check the window at evaluation time on the same clock as cooldowns.
+        let silences = sink.list_current_alert_silences().await?;
         // A bad rule must not starve later rules matching this same source.
         let mut failed = false;
         // Batch the rules that do not need a firing transaction.
@@ -704,33 +704,35 @@ async fn process_delivery_attempts(
                         "delivery failure",
                     );
                 } else {
-                    let next_retry_at =
-                        Utc::now() + ChronoDuration::seconds(backoff_seconds(next_attempt_no));
-                    stats
-                        .delivery_retry_scheduled_total
-                        .fetch_add(1, Ordering::Relaxed);
-                    log_delivery_retry_scheduled(
-                        &attempt,
-                        &event,
-                        &contact_point,
-                        next_attempt_no,
-                        next_retry_at,
-                        response_code,
-                        response_excerpt.as_deref(),
-                    );
-                    let finalized = sink
-                        .mark_delivery_attempt_retry(
+                    // Use the queue clock so clock skew cannot consume the retry delay.
+                    let retry_at = sink
+                        .schedule_delivery_retry(
                             attempt.id,
                             claimed_at,
                             next_attempt_no,
-                            next_retry_at,
+                            ChronoDuration::seconds(backoff_seconds(next_attempt_no)),
                             response_code,
                             response_excerpt.as_deref(),
                         )
                         .await?;
+                    // Report only retries that this worker successfully scheduled.
+                    if let Some(next_retry_at) = retry_at {
+                        stats
+                            .delivery_retry_scheduled_total
+                            .fetch_add(1, Ordering::Relaxed);
+                        log_delivery_retry_scheduled(
+                            &attempt,
+                            &event,
+                            &contact_point,
+                            next_attempt_no,
+                            next_retry_at,
+                            response_code,
+                            response_excerpt.as_deref(),
+                        );
+                    }
                     log_delivery_finalization_claim_loss(
                         stats,
-                        finalized,
+                        retry_at.is_some(),
                         attempt.id,
                         event.id,
                         contact_point.id,

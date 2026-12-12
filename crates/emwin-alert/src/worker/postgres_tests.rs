@@ -8,6 +8,8 @@
 //! A truncated response is not a stalled response: the latter can lose a known
 //! HTTP status at the lease deadline. A filter can fail before a silence check;
 //! only a poll after the silence ends can expose a replay of the skipped rule.
+//! Backoff unit tests cannot detect a worker clock that schedules a retry before
+//! its database delay expires. That can exhaust both attempts in one poll.
 
 use super::{
     AlertWorkerConfig, AlertWorkerStats, build_client, process_delivery_attempts,
@@ -127,6 +129,10 @@ async fn cleanup(sink: &PostgresMetadataSink) {
         "DELETE FROM alerting.rules WHERE name LIKE 'worker-test-%'",
         "DELETE FROM alerting.contact_points WHERE name LIKE 'worker-test-%'",
         "DELETE FROM alerting.source_events WHERE source_id LIKE 'worker-test-%'",
+        "DELETE FROM alerting.silences WHERE reason = 'worker-test-silence'",
+        "WITH removed AS (
+            DELETE FROM products WHERE filename = 'WORKER-TEST-SILENCE.BIN' AND source_timestamp_utc = 1704070800 RETURNING id
+         ) DELETE FROM alerting.source_events WHERE source_kind = 'product_available' AND source_id IN (SELECT id::text FROM removed)",
     ] {
         sqlx::query(sql)
             .execute(&sink.pool())
@@ -311,6 +317,43 @@ async fn slow_send_does_not_reserve_or_resend_the_next_workers_delivery() {
 }
 
 #[tokio::test]
+async fn retry_delay_begins_at_database_finalization() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(425))
+        .mount(&server)
+        .await;
+    let id = enqueue(&sink, "KDMX", server.uri()).await;
+    let config = AlertWorkerConfig {
+        delivery_batch_size: 2,
+        max_delivery_attempts: 2,
+        ..Default::default()
+    };
+    let client = build_client(config.http_timeout).expect("client");
+    process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
+        .await
+        .expect("retryable response");
+    let deliveries = sink.list_alert_deliveries().await.expect("results");
+    cleanup(&sink).await;
+    let row = deliveries
+        .iter()
+        .find(|a| a.alert_event_id == id)
+        .expect("retry");
+    assert_eq!(
+        (row.status, row.attempt_no),
+        (AlertDeliveryStatus::RetryPending, 1)
+    );
+    assert_eq!(
+        row.next_retry_at.expect("retry time") - row.updated_at,
+        chrono::Duration::seconds(5)
+    );
+}
+
+#[tokio::test]
 async fn repaired_filter_does_not_replay_an_expired_silence() {
     let _queue = QUEUE.lock().await;
     let Some((sink, _guard)) = connect().await else {
@@ -346,7 +389,11 @@ async fn repaired_filter_does_not_replay_an_expired_silence() {
         .create_alert_rule(healthy.clone())
         .await
         .expect("matching filter");
-    let now = chrono::Utc::now();
+    // A worker with a fast or slow local clock must still honor the database window.
+    let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
+        .fetch_one(&sink.pool())
+        .await
+        .expect("database time");
     let silence = sink
         .create_alert_silence(AlertSilenceInput {
             criteria: healthy.criteria.clone(),
@@ -393,12 +440,6 @@ async fn repaired_filter_does_not_replay_an_expired_silence() {
         .list_alert_rule_events(valid.id)
         .await
         .expect("silenced");
-    sink.delete_alert_silence(silence.id)
-        .await
-        .expect("delete silence");
-    sqlx::query("WITH removed AS (DELETE FROM products WHERE filename = $1 AND source_timestamp_utc = 1704070800 RETURNING id)
-                 DELETE FROM alerting.source_events WHERE source_kind = 'product_available' AND source_id IN (SELECT id::text FROM removed)")
-        .bind(filename).execute(&sink.pool()).await.expect("delete product fixture");
     cleanup(&sink).await;
     assert!(progress.contains(&valid.id));
     assert!(!progress.contains(&invalid.id));

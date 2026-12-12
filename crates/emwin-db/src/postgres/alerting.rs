@@ -18,12 +18,16 @@ pub struct AlertRuleDecision {
     pub cooldown_suppressed: bool,
 }
 
+/// Apply a result only while this worker owns the claim.
 struct DeliveryAttemptUpdate<'a> {
     id: i64,
     claimed_at: chrono::DateTime<chrono::Utc>,
     attempt_no: i32,
     status: AlertDeliveryStatus,
+    // Absolute deadline for callers that already have one.
     next_retry_at: Option<chrono::DateTime<chrono::Utc>>,
+    // Delay from database finalization for worker retries.
+    retry_after: Option<chrono::Duration>,
     response_code: Option<i32>,
     response_excerpt: Option<&'a str>,
 }
@@ -291,18 +295,32 @@ impl PostgresMetadataSink {
         rows.into_iter().map(map_alert_silence).collect()
     }
 
+    /// Evaluate silences at the caller's specified UTC timestamp.
     pub async fn list_active_alert_silences(
         &self,
         now: chrono::DateTime<chrono::Utc>,
+    ) -> PersistResult<Vec<AlertSilence>> {
+        self.active_silences_at(Some(now)).await
+    }
+
+    /// Read silences active at evaluation time, independent of the worker's clock.
+    pub async fn list_current_alert_silences(&self) -> PersistResult<Vec<AlertSilence>> {
+        self.active_silences_at(None).await
+    }
+
+    /// Include both endpoints of the silence window.
+    async fn active_silences_at(
+        &self,
+        at: Option<chrono::DateTime<chrono::Utc>>,
     ) -> PersistResult<Vec<AlertSilence>> {
         let pool = self.ensure_pool().await?;
         let rows = sqlx::query(
             "SELECT id, criteria_json, starts_at, ends_at, reason, created_at
              FROM alerting.silences
-             WHERE starts_at <= $1 AND ends_at >= $1
+             WHERE COALESCE($1::timestamptz, now()) BETWEEN starts_at AND ends_at
              ORDER BY id",
         )
-        .bind(now)
+        .bind(at)
         .fetch_all(&pool)
         .await?;
         rows.into_iter().map(map_alert_silence).collect()
@@ -704,6 +722,7 @@ impl PostgresMetadataSink {
         .map_err(Into::into)
     }
 
+    /// Record a successful delivery while the claim is current.
     pub async fn mark_delivery_attempt_delivered(
         &self,
         id: i64,
@@ -718,12 +737,15 @@ impl PostgresMetadataSink {
             attempt_no,
             status: AlertDeliveryStatus::Delivered,
             next_retry_at: None,
+            retry_after: None,
             response_code,
             response_excerpt,
         })
         .await
+        .map(|time| time.is_some())
     }
 
+    /// Record a retry at an explicit UTC deadline.
     pub async fn mark_delivery_attempt_retry(
         &self,
         id: i64,
@@ -739,12 +761,38 @@ impl PostgresMetadataSink {
             attempt_no,
             status: AlertDeliveryStatus::RetryPending,
             next_retry_at: Some(next_retry_at),
+            retry_after: None,
+            response_code,
+            response_excerpt,
+        })
+        .await
+        .map(|time| time.is_some())
+    }
+
+    /// Schedule a retry on the database clock and return its deadline, or None for a lost claim.
+    pub async fn schedule_delivery_retry(
+        &self,
+        id: i64,
+        claimed_at: chrono::DateTime<chrono::Utc>,
+        attempt_no: i32,
+        delay: chrono::Duration,
+        response_code: Option<i32>,
+        response_excerpt: Option<&str>,
+    ) -> PersistResult<Option<chrono::DateTime<chrono::Utc>>> {
+        self.update_delivery_attempt(DeliveryAttemptUpdate {
+            id,
+            claimed_at,
+            attempt_no,
+            status: AlertDeliveryStatus::RetryPending,
+            next_retry_at: None,
+            retry_after: Some(delay),
             response_code,
             response_excerpt,
         })
         .await
     }
 
+    /// Record a terminal failure while the claim is current.
     pub async fn mark_delivery_attempt_failed(
         &self,
         id: i64,
@@ -759,10 +807,12 @@ impl PostgresMetadataSink {
             attempt_no,
             status: AlertDeliveryStatus::Failed,
             next_retry_at: None,
+            retry_after: None,
             response_code,
             response_excerpt,
         })
         .await
+        .map(|time| time.is_some())
     }
 
     pub async fn simulate_alerts(
@@ -901,22 +951,24 @@ impl PostgresMetadataSink {
         })
     }
 
+    /// Return the retry deadline or terminal update time, and no row for a stale claim.
     async fn update_delivery_attempt(
         &self,
         update: DeliveryAttemptUpdate<'_>,
-    ) -> PersistResult<bool> {
+    ) -> PersistResult<Option<chrono::DateTime<chrono::Utc>>> {
         let pool = self.ensure_pool().await?;
-        let done = sqlx::query(
+        Ok(sqlx::query_scalar(
             "UPDATE alerting.delivery_attempts
              SET attempt_no = $2,
                  status = $3,
-                 next_retry_at = $4,
+                 next_retry_at = COALESCE($4::timestamptz, now() + $8::interval),
                  response_code = $5,
                  response_excerpt = $6,
                  claimed_at = CASE WHEN $3 = 'delivered' THEN claimed_at ELSE NULL END,
                  delivered_at = CASE WHEN $3 = 'delivered' THEN now() ELSE delivered_at END,
                  updated_at = now()
-             WHERE id = $1 AND claimed_at = $7 AND status = 'in_progress'",
+             WHERE id = $1 AND claimed_at = $7 AND status = 'in_progress'
+             RETURNING COALESCE(next_retry_at, updated_at)",
         )
         .bind(update.id)
         .bind(update.attempt_no)
@@ -925,9 +977,9 @@ impl PostgresMetadataSink {
         .bind(update.response_code)
         .bind(update.response_excerpt)
         .bind(update.claimed_at)
-        .execute(&pool)
-        .await?;
-        Ok(done.rows_affected() > 0)
+        .bind(update.retry_after)
+        .fetch_optional(&pool)
+        .await?)
     }
 }
 

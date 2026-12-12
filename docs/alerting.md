@@ -164,10 +164,12 @@ Recommended production topology:
 - `caronc/apprise`
 - Postgres
 
-Before upgrading, drain the old workers and apply migration `0006_alert_rule_progress.sql`. Then start the new workers. Existing pending sources start with no recorded progress. The migration cannot reconstruct earlier suppressions. Keep the column if you roll back. Dropping it discards decisions on pending sources.
+Drain and stop the old workers before upgrading. The first new database connection runs the SQLx migrations automatically. Do not apply the SQL files manually. Migration `0006` records rule progress on pending sources. It cannot recover earlier suppressions. Migration `0007` indexes both queues. Writes to each queue wait while PostgreSQL builds its index. Start the new workers after migration.
+
+Older binaries reject migrations they do not include. To roll back other changes, deploy a build that retains both migrations and the worker code that reads and records rule progress. Removing the column loses pending decisions and can repeat alerts.
 
 Multiple workers can share the queues. Each queue orders eligible rows by the last claim time or, for unclaimed rows, the retry or creation time. A failed row moves behind work that was waiting when the worker claimed it.
-PostgreSQL sets and expires the leases for source events and delivery attempts. Use the same source lease on all workers so they agree on when to reclaim a row.
+Workers use the PostgreSQL clock to check silences, schedule retries and expire leases for source events and delivery attempts. Use the same source lease on all workers so they agree on when to reclaim a row.
 Each worker claims one delivery at a time, up to `delivery_batch_size` per poll. An `in_progress` attempt becomes claimable again when its lease expires. Configure the same delivery lease on all workers.
 The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease limits the wait for response headers, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
 
