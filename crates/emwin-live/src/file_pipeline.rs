@@ -48,10 +48,12 @@ pub(crate) fn write_completed_file(
 
 /// Returns the sibling `.JSON` sidecar path for a completed file.
 pub(crate) fn metadata_sidecar_path(output_dir: &Path, filename: &str) -> PathBuf {
+    // Preserve the payload name when replacing its extension would collide.
     let target = output_dir.join(filename);
     match target.extension() {
-        Some(_) => target.with_extension("JSON"),
-        None => {
+        Some(ext) if !ext.eq_ignore_ascii_case("JSON") => target.with_extension("JSON"),
+        _ => {
+            // Append a second suffix for a JSON payload or the first suffix for a bare name.
             let mut path = target.into_os_string();
             path.push(".JSON");
             PathBuf::from(path)
@@ -304,6 +306,11 @@ mod tests {
 
     #[test]
     fn metadata_sidecar_paths_use_json_suffix() {
+        // JSON products must not overwrite themselves, even on a case-insensitive volume.
+        for name in ["report.JSON", "report.json", "report.JsOn"] {
+            let path = metadata_sidecar_path(Path::new(""), name);
+            assert_eq!(path, PathBuf::from(format!("{name}.JSON")));
+        }
         for filename in ["nested/AFDBOX.TXT", "nested/AFDBOX"] {
             let path = metadata_sidecar_path(Path::new("/tmp/out"), filename);
             assert_eq!(path, PathBuf::from("/tmp/out/nested/AFDBOX.JSON"));
