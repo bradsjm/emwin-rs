@@ -1,5 +1,4 @@
 use super::super::candidate::{MalformedFamilyCandidate, UnsupportedWmoCandidate};
-use super::super::normalize::detected_container;
 use super::base::{EnrichmentBase, assemble_optional_body, build_enrichment, office_for_headers};
 use crate::data::NonTextProductMeta;
 use crate::data::{container_from_filename, wmo_office_entry};
@@ -124,12 +123,12 @@ pub(super) fn assemble_from_text_parse_failure(
 }
 
 /// Builds the catch-all unknown product result.
-pub(super) fn assemble_unknown(filename: &str, raw_bytes: &[u8]) -> ProductEnrichment {
+pub(super) fn assemble_unknown(container: &'static str) -> ProductEnrichment {
     build_enrichment(EnrichmentBase {
         source: ProductEnrichmentSource::Unknown,
         family: None,
         title: None,
-        container: detected_container(filename, raw_bytes),
+        container,
         pil: None,
         wmo_prefix: None,
         office: None,

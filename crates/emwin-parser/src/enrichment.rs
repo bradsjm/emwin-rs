@@ -81,11 +81,10 @@ pub struct ProductEnrichment {
 /// as normalization, envelope construction, classification, and assembly.
 pub fn enrich_product(filename: &str, bytes: &[u8]) -> ProductEnrichment {
     let normalized = NormalizedInput::from_input(filename, bytes);
-    let raw_bytes = normalized.bytes.clone();
     let envelope = ParsedEnvelope::build(normalized);
     let outcome = classify(&envelope);
 
-    assemble_product_enrichment(outcome, filename, &raw_bytes)
+    assemble_product_enrichment(outcome, filename, envelope.normalized.container)
 }
 
 #[cfg(test)]

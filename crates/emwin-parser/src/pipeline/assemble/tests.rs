@@ -1,3 +1,6 @@
+//! Assembly must retain each candidate's metadata, artifacts, and issues.
+//! End-to-end checks cannot isolate assembly mistakes from classification failures.
+
 use std::collections::BTreeMap;
 
 use chrono::{TimeZone, Utc};
@@ -55,7 +58,7 @@ fn assembles_text_generic_product_shape() {
         reference_time: Some(Utc::now()),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "TAFPDKGA.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "TAFPDKGA.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -89,7 +92,7 @@ fn assembles_fd_candidate_shape() {
         bulletin,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "FD1US1.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "FD1US1.TXT", "raw");
 
     assert_eq!(enrichment.family, Some("fd_bulletin"));
     assert!(
@@ -115,7 +118,7 @@ fn assembles_pirep_candidate_shape() {
         bulletin,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "PIRBOU.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "PIRBOU.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -147,7 +150,7 @@ fn assembles_sigmet_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "SIGABC.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "SIGABC.TXT", "raw");
 
     assert_eq!(enrichment.family, Some("sigmet_bulletin"));
     assert!(
@@ -193,7 +196,7 @@ fn assembles_lsr_candidate_shape() {
         issues,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "LSRBMX.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "LSRBMX.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -252,7 +255,7 @@ fn assembles_cwa_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "CWAZLC.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "CWAZLC.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -297,7 +300,7 @@ fn assembles_malformed_wmo_cwa_with_synthetic_pil_and_prefix() {
         )],
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "CWAZLC.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "CWAZLC.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -337,7 +340,7 @@ fn assembles_wwp_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "WWP1.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "WWP1.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -394,7 +397,7 @@ fn assembles_saw_candidate_with_body_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "SAW2.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "SAW2.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -431,7 +434,7 @@ fn assembles_sel_candidate_with_body_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "SEL2.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "SEL2.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -485,7 +488,7 @@ fn assembles_cf6_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "CF6GSN.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "CF6GSN.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -546,7 +549,7 @@ fn assembles_dsm_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "DSMCQC.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "DSMCQC.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -602,7 +605,7 @@ fn assembles_hml_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "HMLMTR.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "HMLMTR.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -651,7 +654,7 @@ fn assembles_mos_candidate_shape() {
         issues: Vec::new(),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "METNC1.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "METNC1.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -691,7 +694,7 @@ fn assembles_metar_candidate_shape() {
         issues,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "SAGL31.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "SAGL31.TXT", "raw");
 
     assert_eq!(
         enrichment
@@ -717,7 +720,7 @@ fn assembles_taf_candidate_shape() {
         bulletin,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "TAFWBCFJ.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "TAFWBCFJ.TXT", "raw");
 
     assert_eq!(enrichment.family, Some("taf_bulletin"));
     assert!(
@@ -740,7 +743,7 @@ fn assembles_dcp_candidate_shape() {
     .expect("dcp bulletin should parse");
     let candidate = ClassificationCandidate::Dcp(DcpCandidate { header, bulletin });
 
-    let enrichment = assemble_product_enrichment(candidate, "MISDCPSV.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "MISDCPSV.TXT", "raw");
 
     assert_eq!(enrichment.family, Some("dcp_telemetry_bulletin"));
     assert!(
@@ -763,7 +766,7 @@ fn assembles_unsupported_wmo_candidate_shape() {
         line: Some("LAAA AIRMET 1 VALID 090100/090500 LATI-".to_string()),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "WAAB31.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "WAAB31.TXT", "raw");
 
     assert_eq!(
         enrichment.source,
@@ -785,7 +788,7 @@ fn assembles_explicit_unsupported_wmo_family_shape() {
         line: Some("TORNADO WARNING FOR SOUTHERN ONTARIO.".to_string()),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "TORW11CN.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "TORW11CN.TXT", "raw");
 
     assert_eq!(enrichment.family, Some("canadian_tornado_warning_bulletin"));
     assert_eq!(enrichment.title, Some("Canadian tornado warning bulletin"));
@@ -802,7 +805,7 @@ fn assembles_text_parse_failure_issue_shape() {
             line: "INVALID HEADER".to_string(),
         }),
         "TAFPDKGA.TXT",
-        b"ignored",
+        "raw",
     );
 
     assert_eq!(
@@ -815,7 +818,7 @@ fn assembles_text_parse_failure_issue_shape() {
 #[test]
 fn assembles_unknown_non_text_shape() {
     let enrichment =
-        assemble_product_enrichment(ClassificationCandidate::Unknown, "mystery.bin", b"ignored");
+        assemble_product_enrichment(ClassificationCandidate::Unknown, "mystery.bin", "raw");
 
     assert_eq!(enrichment.source, crate::ProductEnrichmentSource::Unknown);
     assert_eq!(enrichment.container, "raw");
@@ -840,7 +843,7 @@ fn text_generic_candidate_assembles_body_from_plan() {
         reference_time: Some(Utc::now()),
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "TAFPDKGA.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "TAFPDKGA.TXT", "raw");
 
     assert!(enrichment.body.is_some());
     assert!(
@@ -866,7 +869,7 @@ fn specialized_candidates_without_body_request_remain_bodyless() {
         bulletin,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "PIRBOU.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "PIRBOU.TXT", "raw");
 
     assert!(enrichment.body.is_none());
     assert!(enrichment.issues.is_empty());
@@ -888,7 +891,7 @@ fn body_request_issues_are_appended_to_text_generic_output() {
         reference_time: None,
     });
 
-    let enrichment = assemble_product_enrichment(candidate, "ZZZBOX.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "ZZZBOX.TXT", "raw");
 
     assert_eq!(enrichment.issues.len(), 1);
     assert_eq!(enrichment.issues[0].code, "missing_reference_time");
@@ -918,7 +921,7 @@ fn specialized_candidate_with_body_request_assembles_both_artifact_and_body() {
             issues: Vec::new(),
         });
 
-    let enrichment = assemble_product_enrichment(candidate, "SIGABC.TXT", b"ignored");
+    let enrichment = assemble_product_enrichment(candidate, "SIGABC.TXT", "raw");
 
     assert!(
         enrichment

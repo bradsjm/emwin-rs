@@ -16,15 +16,14 @@ use bstr::ByteSlice;
 ///
 /// For text products the buffer strips `\0` and `\r` exactly once, and
 /// `text_range` points at the normalized text region within `bytes`. Non-text
-/// payloads and opaque ZIP-framed text products keep their raw bytes and leave
-/// `text_range` unset.
+/// payloads and ZIP-framed text retain only metadata, not payload bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NormalizedInput {
     /// Original filename supplied by the caller.
     pub(crate) filename: String,
     /// Detected container kind derived from filename and magic bytes.
     pub(crate) container: &'static str,
-    /// Single owned backing buffer preserved for later assembly decisions.
+    /// Normalized text buffer, empty for opaque payloads.
     pub(crate) bytes: Vec<u8>,
     /// Range covering the normalized text view within `bytes`.
     pub(crate) text_range: Option<Range<usize>>,
@@ -40,12 +39,13 @@ impl NormalizedInput {
     pub(crate) fn from_input(filename: &str, bytes: &[u8]) -> Self {
         let is_text_product = is_text_product(filename);
         let container = detected_container(filename, bytes);
+        // Only parseable text needs a backing buffer.
         let (bytes, text_range) = if is_text_product && container != "zip" {
             let normalized = normalize_text_bytes(bytes);
             let len = normalized.len();
             (normalized, Some(0..len))
         } else {
-            (bytes.to_vec(), None)
+            (Vec::new(), None)
         };
 
         Self {
@@ -84,7 +84,7 @@ pub(crate) fn is_text_product(filename: &str) -> bool {
 ///
 /// ZIP magic bytes take precedence over the filename extension so ZIP-framed
 /// text files remain opaque to the parser.
-pub(crate) fn detected_container(filename: &str, bytes: &[u8]) -> &'static str {
+fn detected_container(filename: &str, bytes: &[u8]) -> &'static str {
     if is_zip_payload(bytes) {
         "zip"
     } else {

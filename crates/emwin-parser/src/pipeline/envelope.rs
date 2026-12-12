@@ -71,8 +71,8 @@ impl ParsedEnvelope {
             let Some(text_bytes) = normalized.text_bytes() else {
                 return Self::unknown(normalized, None);
             };
-            let preferred_bytes = normalized.text_str().map_or(text_bytes, str::as_bytes);
-            let conditioned = match condition_text_bytes(preferred_bytes) {
+            // Conditioning handles malformed UTF-8 without a preliminary validation pass.
+            let conditioned = match condition_text_bytes(text_bytes) {
                 Ok(conditioned) => conditioned,
                 Err(error) => return Self::unknown(normalized, Some(error)),
             };

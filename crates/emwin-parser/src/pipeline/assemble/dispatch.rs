@@ -5,12 +5,11 @@ use super::{fallback, specialized};
 
 /// Assembles the public enrichment result from a parsed classification candidate.
 ///
-/// The filename and raw bytes remain inputs so the unknown-product path can
-/// preserve the existing container detection semantics.
+/// Unknown products inherit the container detected during normalization.
 pub(crate) fn assemble_product_enrichment(
     candidate: ClassificationCandidate,
     filename: &str,
-    raw_bytes: &[u8],
+    container: &'static str,
 ) -> ProductEnrichment {
     match candidate {
         ClassificationCandidate::TextGeneric(candidate) => {
@@ -83,6 +82,6 @@ pub(crate) fn assemble_product_enrichment(
         ClassificationCandidate::TextParseFailure(error) => {
             fallback::assemble_from_text_parse_failure(filename, error)
         }
-        ClassificationCandidate::Unknown => fallback::assemble_unknown(filename, raw_bytes),
+        ClassificationCandidate::Unknown => fallback::assemble_unknown(container),
     }
 }
