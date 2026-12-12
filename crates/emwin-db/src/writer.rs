@@ -80,8 +80,8 @@ pub trait BlobWriter: Send + Sync + 'static {
     /// Persists a blob entry and returns the resulting storage reference.
     fn write<'a>(&'a self, entry: &'a BlobEntry) -> BoxFuture<'a, PersistResult<StoredBlob>>;
 
-    /// Returns the reference and whether this request created the blob for retry cleanup.
-    /// Writers that reuse existing objects must override the default ownership assumption.
+    /// Return the reference and whether retry cleanup can safely delete it.
+    /// Override the default for reused keys or when deletes can outlive the request.
     fn write_for_runtime<'a>(
         &'a self,
         entry: &'a BlobEntry,
@@ -196,7 +196,8 @@ impl BlobWriter for ObjectStoreBlobWriter {
         })
     }
 
-    /// Claim cleanup ownership only after an atomic create succeeds.
+    /// Keep archive objects after retry exhaustion.
+    /// A blocking or remote delete could finish after shutdown and remove reused bytes.
     fn write_for_runtime<'a>(
         &'a self,
         entry: &'a BlobEntry,
@@ -214,7 +215,7 @@ impl BlobWriter for ObjectStoreBlobWriter {
                 .put_opts(&path, payload.clone(), PutMode::Create.into())
                 .await
             {
-                Ok(_) => return Ok((stored, true)),
+                Ok(_) => return Ok((stored, false)),
                 Err(object_store::Error::AlreadyExists { .. }) => false,
                 Err(
                     object_store::Error::NotImplemented { .. }

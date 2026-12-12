@@ -54,7 +54,7 @@ Live command: `server`
 Persistence behavior when `--output-dir` is set:
 
 - each persisted product writes the payload file and a sibling `.JSON` metadata sidecar under a canonical archival path such as `qbt/2026/03/16/BOX/nws_text_product/20260316T021530Z-4f2c9d91-AFDBOX.TXT`
-- Use one writer per archive root. The server reuses identical objects and rejects conflicting contents. Stores without conditional creation need read access to check existing paths before writing. If PostgreSQL does not confirm a commit, the worker keeps the files and does not replay the transaction. Check the archive before resubmitting; an unconfirmed write may leave files without a database row.
+- Use one writer per archive root. The server reuses identical objects and rejects conflicting contents. Stores without conditional creation need read access to check existing paths before writing. If retries run out, the worker keeps the files because a delayed delete could remove a later upload. If PostgreSQL does not confirm a commit, the worker also skips automatic replay. Check the archive before resubmitting: files may exist without a database row.
 - persistence runs in a background task so live ingest does not wait on filesystem or object-store I/O
 - when `--persist-database-url` is set, the background task also upserts normalized product metadata and spatial child rows into Postgres/PostGIS
 - when `--persist-database-url` is set, startup runs one incident cleanup pass and the server retries cleanup every 5 minutes to mark `active` incidents `expired` after their `end_utc` passes

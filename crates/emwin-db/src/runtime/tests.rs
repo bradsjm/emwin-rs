@@ -1,6 +1,7 @@
 //! Protect queue ordering, retry limits and ownership of persisted blobs.
 //! Retry cleanup can delete an earlier ingest's payload and sidecar. Recording
 //! writers alone cannot detect overwrites or lost ownership through Box.
+//! A cancelled delete could finish after a subsequent worker reuses a fresh object.
 
 use super::queue::{QueueState, SharedQueue};
 use super::{
@@ -882,13 +883,11 @@ async fn boxed_writer_preserves_archived_blobs_on_retry_exhaustion_and_conflict(
         std::fs::read(temp.path().join("product.JSON")).expect("read sidecar"),
         b"{}"
     );
-    // A fallback write cannot prove ownership, so the runtime must keep those bytes.
-    let fresh = temp.path().join("fresh");
-    if std::fs::hard_link(temp.path().join("product"), temp.path().join("probe")).is_ok() {
-        assert!(!fresh.try_exists().expect("check owned blob cleanup"));
-    } else {
-        assert_eq!(std::fs::read(fresh).expect("read unowned blob"), b"fresh");
-    }
+    // Even a newly created archive object can be reused before a cancelled delete finishes.
+    assert_eq!(
+        std::fs::read(temp.path().join("fresh")).expect("read fresh object"),
+        b"fresh"
+    );
     assert_eq!(stats.retry_exhausted_total, 1);
     assert_eq!(stats.failed_total, 1);
 }
