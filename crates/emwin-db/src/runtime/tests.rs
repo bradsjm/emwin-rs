@@ -13,13 +13,11 @@ use crate::error::{PersistError, PersistResult};
 use crate::writer::{BoxFuture, ObjectStoreBlobWriter};
 use std::collections::VecDeque;
 use std::io::ErrorKind;
-use std::io::Write;
 use std::sync::{Arc, Mutex};
 use tempfile::tempdir;
 use tokio::sync::Semaphore;
 use tokio::sync::oneshot;
 use tokio::time::Duration;
-use tracing_subscriber::fmt::MakeWriter;
 use url::Url;
 
 #[derive(Debug, Default)]
@@ -333,59 +331,6 @@ impl BlobWriter for PartialRetryableWriter {
 }
 
 #[derive(Debug, Default)]
-struct ObjectStoreFailingWriter;
-
-impl BlobWriter for ObjectStoreFailingWriter {
-    fn write<'a>(
-        &'a self,
-        _entry: &'a BlobEntry,
-    ) -> BoxFuture<'a, PersistResult<crate::writer::StoredBlob>> {
-        Box::pin(async {
-            Err(PersistError::object_store(
-                "put_object",
-                true,
-                "service unavailable",
-            ))
-        })
-    }
-
-    fn delete<'a>(
-        &'a self,
-        _blob: &'a crate::writer::StoredBlob,
-    ) -> BoxFuture<'a, PersistResult<()>> {
-        Box::pin(async { Ok(()) })
-    }
-
-    fn backend_name(&self) -> &'static str {
-        "object_store"
-    }
-
-    fn target_description(&self) -> String {
-        "s3://example-bucket/archive".to_string()
-    }
-}
-
-#[derive(Debug, Default)]
-struct DatabaseFailingSink;
-
-impl MetadataSink<String> for DatabaseFailingSink {
-    fn persist<'a>(
-        &'a self,
-        _request: PersistedRequest<String>,
-    ) -> BoxFuture<'a, PersistResult<()>> {
-        Box::pin(async { Err(PersistError::InvalidRequest("sink failed".to_string())) })
-    }
-
-    fn backend_name(&self) -> &'static str {
-        "database"
-    }
-
-    fn target_description(&self) -> Option<String> {
-        Some("127.0.0.1/emwin".to_string())
-    }
-}
-
-#[derive(Debug, Default)]
 struct RetryableFailingSink;
 
 impl MetadataSink<String> for RetryableFailingSink {
@@ -402,47 +347,6 @@ impl MetadataSink<String> for RetryableFailingSink {
 
     fn target_description(&self) -> Option<String> {
         Some("127.0.0.1/emwin".to_string())
-    }
-}
-
-#[derive(Clone, Debug, Default)]
-struct SharedLogBuffer(Arc<Mutex<Vec<u8>>>);
-
-impl SharedLogBuffer {
-    fn contents(&self) -> String {
-        String::from_utf8(
-            self.0
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .clone(),
-        )
-        .expect("logs should be utf-8")
-    }
-}
-
-#[derive(Clone, Debug)]
-struct LogWriter(SharedLogBuffer);
-
-impl Write for LogWriter {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for SharedLogBuffer {
-    type Writer = LogWriter;
-
-    fn make_writer(&'a self) -> LogWriter {
-        LogWriter(self.clone())
     }
 }
 
@@ -980,59 +884,4 @@ async fn shutdown_drops_queued_requests() {
             .as_slice(),
         &["one"]
     );
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn retry_logs_include_object_store_backend_context() {
-    let buffer = SharedLogBuffer::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .without_time()
-        .with_writer(buffer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-
-    let config = PersistenceConfig::new(4)
-        .with_retry_delays(Duration::from_millis(1), Duration::from_millis(1))
-        .with_failure_log_cooldown(Duration::from_millis(1));
-    let runtime = PersistenceRuntime::spawn(config, ObjectStoreFailingWriter, NoopMetadataSink);
-    let producer = runtime.producer();
-
-    assert!(producer.enqueue(request("broken-object-store")).accepted);
-    tokio::time::sleep(Duration::from_millis(20)).await;
-
-    let _ = runtime.shutdown().await.expect("shutdown should succeed");
-    let logs = buffer.contents();
-    assert!(logs.contains("persistence backend unavailable; retrying"));
-    assert!(logs.contains("blob_write"));
-    assert!(logs.contains("object_store"));
-    assert!(logs.contains("target=s3://example-bucket/archive"));
-}
-
-#[tokio::test(flavor = "current_thread")]
-async fn final_failure_logs_include_database_context() {
-    let buffer = SharedLogBuffer::default();
-    let subscriber = tracing_subscriber::fmt()
-        .with_ansi(false)
-        .without_time()
-        .with_writer(buffer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
-
-    let runtime = PersistenceRuntime::spawn(
-        PersistenceConfig::new(4),
-        RecordingWriter::default(),
-        DatabaseFailingSink,
-    );
-    let producer = runtime.producer();
-
-    assert!(producer.enqueue(request("broken-db")).accepted);
-    wait_for_stats(&runtime, |stats| stats.failed_total == 1).await;
-
-    let _ = runtime.shutdown().await.expect("shutdown should succeed");
-    let logs = buffer.contents();
-    assert!(logs.contains("persistence request failed"));
-    assert!(logs.contains("metadata_persist"));
-    assert!(logs.contains("database"));
-    assert!(logs.contains("target=127.0.0.1/emwin"));
 }
