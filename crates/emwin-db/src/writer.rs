@@ -1,6 +1,6 @@
 use crate::error::{PersistError, PersistResult};
 use object_store::path::Path as ObjectStorePath;
-use object_store::{ObjectStore, ObjectStoreExt, parse_url_opts};
+use object_store::{ObjectStore, ObjectStoreExt, PutMode, PutPayload, parse_url_opts};
 use std::future::Future;
 use std::io::ErrorKind;
 use std::pin::Pin;
@@ -80,6 +80,15 @@ pub trait BlobWriter: Send + Sync + 'static {
     /// Persists a blob entry and returns the resulting storage reference.
     fn write<'a>(&'a self, entry: &'a BlobEntry) -> BoxFuture<'a, PersistResult<StoredBlob>>;
 
+    /// Returns the reference and whether this request created the blob for retry cleanup.
+    /// Writers that reuse existing objects must override the default ownership assumption.
+    fn write_for_runtime<'a>(
+        &'a self,
+        entry: &'a BlobEntry,
+    ) -> BoxFuture<'a, PersistResult<(StoredBlob, bool)>> {
+        Box::pin(async move { Ok((self.write(entry).await?, true)) })
+    }
+
     /// Deletes a previously persisted blob when storage-level cleanup is required.
     fn delete<'a>(&'a self, blob: &'a StoredBlob) -> BoxFuture<'a, PersistResult<()>>;
 
@@ -100,6 +109,14 @@ where
 {
     fn write<'a>(&'a self, entry: &'a BlobEntry) -> BoxFuture<'a, PersistResult<StoredBlob>> {
         (**self).write(entry)
+    }
+
+    /// Preserve the wrapped writer's cleanup decision.
+    fn write_for_runtime<'a>(
+        &'a self,
+        entry: &'a BlobEntry,
+    ) -> BoxFuture<'a, PersistResult<(StoredBlob, bool)>> {
+        (**self).write_for_runtime(entry)
     }
 
     fn delete<'a>(&'a self, blob: &'a StoredBlob) -> BoxFuture<'a, PersistResult<()>> {
@@ -148,33 +165,84 @@ impl ObjectStoreBlobWriter {
     fn describe_target(&self) -> String {
         self.root_location.clone()
     }
+
+    /// Resolve direct and runtime writes to the same key and metadata reference.
+    fn blob_target(&self, entry: &BlobEntry) -> PersistResult<(ObjectStorePath, StoredBlob)> {
+        // Apply the configured prefix only to the backend key.
+        let key = build_object_key(self.prefix.as_deref(), &entry.relative_path);
+        Ok((
+            parse_object_store_path(&key)?,
+            StoredBlob {
+                role: entry.role,
+                location: format_object_store_location(&self.root_location, &entry.relative_path),
+                size_bytes: entry.bytes.len(),
+                content_type: entry.content_type.clone(),
+            },
+        ))
+    }
 }
 
 impl BlobWriter for ObjectStoreBlobWriter {
+    /// Direct writes retain overwrite semantics.
     fn write<'a>(&'a self, entry: &'a BlobEntry) -> BoxFuture<'a, PersistResult<StoredBlob>> {
-        let store = Arc::clone(&self.store);
-        let prefix = self.prefix.clone();
-        let root_location = self.root_location.clone();
-        let content_type = entry.content_type.clone();
-        let size_bytes = entry.bytes.len();
-        let role = entry.role;
-        let bytes = entry.bytes.clone();
-        let relative_path = entry.relative_path.clone();
-
         Box::pin(async move {
-            let key = build_object_key(prefix.as_deref(), &relative_path);
-            let path = parse_object_store_path(&key)?;
-            store
-                .put(&path, bytes.into())
+            // Resolve the reference before sending any bytes.
+            let (path, stored) = self.blob_target(entry)?;
+            self.store
+                .put(&path, entry.bytes.clone().into())
                 .await
                 .map_err(|err| object_store_error_from_object_store("put_object", err, None))?;
+            Ok(stored)
+        })
+    }
 
-            Ok(StoredBlob {
-                role,
-                location: format_object_store_location(&root_location, &relative_path),
-                size_bytes,
-                content_type,
-            })
+    /// Claim cleanup ownership only after an atomic create succeeds.
+    fn write_for_runtime<'a>(
+        &'a self,
+        entry: &'a BlobEntry,
+    ) -> BoxFuture<'a, PersistResult<(StoredBlob, bool)>> {
+        Box::pin(async move {
+            // Compare against the exact key used for the conditional write.
+            let (path, stored) = self.blob_target(entry)?;
+            // Share payload storage with a possible unconditional fallback.
+            let payload = PutPayload::from(entry.bytes.clone());
+            // Both write modes must use the same retry policy.
+            let put_error = |err| object_store_error_from_object_store("put_object", err, None);
+            // Only stores without conditional writes may fall back to an ordinary put.
+            let fallback = match self
+                .store
+                .put_opts(&path, payload.clone(), PutMode::Create.into())
+                .await
+            {
+                Ok(_) => return Ok((stored, true)),
+                Err(object_store::Error::AlreadyExists { .. }) => false,
+                Err(
+                    object_store::Error::NotImplemented { .. }
+                    | object_store::Error::NotSupported { .. },
+                ) => true,
+                Err(err) => return Err(put_error(err)),
+            };
+
+            // Preserve the retry classification of failures during the comparison.
+            let read_error = |err| object_store_error_from_object_store("get_object", err, None);
+            match self.store.get(&path).await {
+                Ok(existing) => {
+                    if existing.meta.size != entry.bytes.len() as u64
+                        || existing.bytes().await.map_err(read_error)? != entry.bytes
+                    {
+                        return Err(PersistError::InvalidRequest(format!(
+                            "different bytes already stored at `{}`",
+                            entry.relative_path
+                        )));
+                    }
+                }
+                Err(object_store::Error::NotFound { .. }) if fallback => {
+                    // A read followed by a put cannot prove exclusive creation.
+                    self.store.put(&path, payload).await.map_err(put_error)?;
+                }
+                Err(err) => return Err(read_error(err)),
+            }
+            Ok((stored, false))
         })
     }
 

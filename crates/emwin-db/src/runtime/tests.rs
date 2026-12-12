@@ -1,3 +1,7 @@
+//! Protect queue ordering, retry limits and ownership of persisted blobs.
+//! Retry cleanup can delete an earlier ingest's payload and sidecar. Recording
+//! writers alone cannot detect overwrites or lost ownership through Box.
+
 use super::queue::{QueueState, SharedQueue};
 use super::{
     BlobEntry, BlobWriter, EnqueueResult, MetadataSink, NoopMetadataSink, PersistRequest,
@@ -811,12 +815,91 @@ async fn retryable_sink_exhaustion_drops_stale_request_and_cleans_blobs() {
 }
 
 #[tokio::test]
+async fn boxed_writer_preserves_archived_blobs_on_retry_exhaustion_and_conflict() {
+    struct Sink(tokio::sync::mpsc::UnboundedSender<PersistedRequest<String>>);
+
+    impl MetadataSink<String> for Sink {
+        fn persist<'a>(
+            &'a self,
+            request: PersistedRequest<String>,
+        ) -> BoxFuture<'a, PersistResult<()>> {
+            Box::pin(async move {
+                let retry = request.request_key == "repeat";
+                self.0.send(request).expect("record metadata attempt");
+                if retry {
+                    return Err(PersistError::Sqlx(sqlx::Error::PoolTimedOut));
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let temp = tempdir().expect("create archive");
+    let root = Url::from_directory_path(temp.path()).expect("build directory URL");
+    let writer: Box<dyn BlobWriter> =
+        Box::new(ObjectStoreBlobWriter::new(root).expect("build writer"));
+    let config = PersistenceConfig::new(4)
+        .with_retry_delays(Duration::ZERO, Duration::ZERO)
+        .with_retry_max_attempts(2);
+    let (tx, mut attempts) = tokio::sync::mpsc::unbounded_channel();
+    let runtime = PersistenceRuntime::spawn(config, writer, Sink(tx));
+    let producer = runtime.producer();
+    let mut original = request("product");
+    original.blobs.push(BlobEntry::new(
+        BlobRole::MetadataSidecar,
+        "product.JSON",
+        b"{}".to_vec(),
+        Some("application/json"),
+    ));
+    let mut repeat = original.clone();
+    repeat.request_key = "repeat".to_string();
+    repeat.blobs.extend(request("fresh").blobs);
+    let mut conflict = original.clone();
+    conflict.request_key = "conflict".to_string();
+    conflict.blobs[1].bytes = b"[]".to_vec();
+    for job in [original, conflict, repeat, request("done")] {
+        assert!(producer.enqueue(job).accepted);
+    }
+
+    // The last request reaches the sink only after both earlier failures finish.
+    for key in ["product", "repeat", "repeat", "done"] {
+        let attempt = tokio::time::timeout(Duration::from_secs(1), attempts.recv())
+            .await
+            .expect("worker reached the sink")
+            .expect("receive attempt");
+        assert_eq!(attempt.request_key, key);
+        if key == "repeat" {
+            assert_eq!(attempt.blobs.len(), 3);
+            assert!(attempt.blobs[2].location.ends_with("/fresh"));
+        }
+    }
+    let stats = runtime.shutdown().await.expect("stop worker");
+    assert_eq!(
+        std::fs::read(temp.path().join("product")).expect("read payload"),
+        b"product"
+    );
+    assert_eq!(
+        std::fs::read(temp.path().join("product.JSON")).expect("read sidecar"),
+        b"{}"
+    );
+    assert!(
+        !temp
+            .path()
+            .join("fresh")
+            .try_exists()
+            .expect("check cleanup")
+    );
+    assert_eq!(stats.retry_exhausted_total, 1);
+    assert_eq!(stats.failed_total, 1);
+}
+
+#[tokio::test]
 async fn retryable_blob_exhaustion_cleans_partial_writes() {
     let writer = PartialRetryableWriter::default();
     let deletes = Arc::clone(&writer.deletes);
     let config = PersistenceConfig::new(4)
         .with_retry_delays(Duration::from_millis(1), Duration::from_millis(1))
-        .with_retry_max_attempts(1)
+        .with_retry_max_attempts(2)
         .with_failure_log_cooldown(Duration::from_millis(1));
     let runtime = PersistenceRuntime::spawn(config, writer, NoopMetadataSink);
     let producer = runtime.producer();

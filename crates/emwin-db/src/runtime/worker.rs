@@ -10,18 +10,16 @@ use crate::writer::StoredBlob;
 use std::sync::Arc;
 use tracing::{info, warn};
 
+/// Distinguish retry exhaustion from permanent failures and shutdown.
 enum PersistOutcome {
     Persisted(String),
+    /// Report a failure without removing written blobs.
+    Failed(String, FailureContext, PersistError),
     StaleDropped {
         request_key: String,
         context: FailureContext,
         error: PersistError,
     },
-}
-
-struct BlobWriteFailure {
-    stored_blobs: Vec<StoredBlob>,
-    error: PersistError,
 }
 
 pub(super) async fn run_worker<M, W, S>(
@@ -63,16 +61,16 @@ where
         )
         .await
         {
-            Ok(PersistOutcome::Persisted(request_key)) => {
+            PersistOutcome::Persisted(request_key) => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
                 guard.stats.persisted_total = guard.stats.persisted_total.saturating_add(1);
                 info!(request_key = %request_key, "save complete");
             }
-            Ok(PersistOutcome::StaleDropped {
+            PersistOutcome::StaleDropped {
                 request_key,
                 context,
                 error,
-            }) => {
+            } => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
                 guard.stats.retry_exhausted_total =
                     guard.stats.retry_exhausted_total.saturating_add(1);
@@ -87,7 +85,7 @@ where
                     "stale persistence request dropped after retry budget exhausted"
                 );
             }
-            Err((request_key, context, err)) => {
+            PersistOutcome::Failed(request_key, context, err) => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
                 guard.stats.failed_total = guard.stats.failed_total.saturating_add(1);
                 warn!(
@@ -127,24 +125,27 @@ fn is_closed<M>(producer: &PersistenceProducer<M>) -> bool {
     guard.closed && guard.pending.is_empty()
 }
 
+/// Record ownership immediately so a later write failure cannot lose it.
 async fn write_blobs<W>(
     writer: &W,
     blobs: &[BlobEntry],
-) -> Result<Vec<StoredBlob>, BlobWriteFailure>
+    cleanup_candidates: &mut Vec<StoredBlob>,
+) -> PersistResult<Vec<StoredBlob>>
 where
     W: BlobWriter,
 {
     let mut stored_blobs = Vec::with_capacity(blobs.len());
     for blob in blobs {
-        match writer.write(blob).await {
-            Ok(stored) => stored_blobs.push(stored),
-            Err(error) => {
-                return Err(BlobWriteFailure {
-                    stored_blobs,
-                    error,
-                });
-            }
+        // Metadata needs all references, but cleanup needs each new location only once.
+        let (stored, created) = writer.write_for_runtime(blob).await?;
+        if created
+            && !cleanup_candidates
+                .iter()
+                .any(|prior| prior.location == stored.location)
+        {
+            cleanup_candidates.push(stored.clone());
         }
+        stored_blobs.push(stored);
     }
 
     Ok(stored_blobs)
@@ -168,6 +169,7 @@ where
     .await
 }
 
+/// Retry the two stages independently and clean up only on retry exhaustion.
 async fn persist_request_with_retry<M, W, S>(
     producer: &PersistenceProducer<M>,
     writer: &W,
@@ -175,38 +177,40 @@ async fn persist_request_with_retry<M, W, S>(
     request: PersistRequest<M>,
     config: &PersistenceConfig,
     backend_health: &mut BackendHealth,
-) -> Result<PersistOutcome, (String, FailureContext, PersistError)>
+) -> PersistOutcome
 where
     M: Clone + Send + 'static,
     W: BlobWriter,
     S: MetadataSink<M>,
 {
-    let request_key = request.request_key.clone();
+    // Move the key into the final outcome after retries finish.
+    let request_key = request.request_key;
     let mut attempt: u32 = 0;
     let blob_context = FailureContext {
         stage: "blob_write",
         backend: writer.backend_name(),
         target: writer.target_description(),
     };
-    let mut blob_cleanup_candidates = Vec::new();
+    // A later attempt may reuse objects created by an earlier partial attempt.
+    let mut cleanup_candidates = Vec::new();
+    // Reuse the complete list of references across metadata retries.
     let stored_blobs = loop {
-        match write_blobs(writer, &request.blobs).await {
+        match write_blobs(writer, &request.blobs, &mut cleanup_candidates).await {
             Ok(stored_blobs) => break stored_blobs,
-            Err(failure) if failure.error.is_retryable() && !should_abort_retry(producer) => {
-                blob_cleanup_candidates.extend(failure.stored_blobs);
+            Err(error) if error.is_retryable() && !should_abort_retry(producer) => {
                 if retry_budget_exhausted(config, attempt) {
-                    cleanup_stored_blobs(writer, &request_key, &blob_cleanup_candidates).await;
-                    return Ok(PersistOutcome::StaleDropped {
+                    cleanup_stored_blobs(writer, &request_key, &cleanup_candidates).await;
+                    return PersistOutcome::StaleDropped {
                         request_key,
-                        context: blob_context.clone(),
-                        error: failure.error,
-                    });
+                        context: blob_context,
+                        error,
+                    };
                 }
                 let delay = retry_delay(config, attempt);
                 backend_health.note_retryable_failure(
                     &request_key,
                     &blob_context,
-                    &failure.error,
+                    &error,
                     delay,
                     attempt + 1,
                     config.failure_log_cooldown,
@@ -214,7 +218,7 @@ where
                 tokio::time::sleep(delay).await;
                 attempt = attempt.saturating_add(1);
             }
-            Err(failure) => return Err((request_key, blob_context.clone(), failure.error)),
+            Err(error) => return PersistOutcome::Failed(request_key, blob_context, error),
         }
     };
 
@@ -237,16 +241,16 @@ where
         {
             Ok(()) => {
                 backend_health.note_recovered(&request_key);
-                return Ok(PersistOutcome::Persisted(request_key));
+                return PersistOutcome::Persisted(request_key);
             }
             Err(err) if err.is_retryable() && !should_abort_retry(producer) => {
                 if retry_budget_exhausted(config, attempt) {
-                    cleanup_stored_blobs(writer, &request_key, &stored_blobs).await;
-                    return Ok(PersistOutcome::StaleDropped {
+                    cleanup_stored_blobs(writer, &request_key, &cleanup_candidates).await;
+                    return PersistOutcome::StaleDropped {
                         request_key,
-                        context: metadata_context.clone(),
+                        context: metadata_context,
                         error: err,
-                    });
+                    };
                 }
                 let delay = retry_delay(config, attempt);
                 backend_health.note_retryable_failure(
@@ -260,7 +264,7 @@ where
                 tokio::time::sleep(delay).await;
                 attempt = attempt.saturating_add(1);
             }
-            Err(err) => return Err((request_key, metadata_context.clone(), err)),
+            Err(err) => return PersistOutcome::Failed(request_key, metadata_context, err),
         }
     }
 }
