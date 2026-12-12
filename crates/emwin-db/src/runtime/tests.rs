@@ -882,13 +882,13 @@ async fn boxed_writer_preserves_archived_blobs_on_retry_exhaustion_and_conflict(
         std::fs::read(temp.path().join("product.JSON")).expect("read sidecar"),
         b"{}"
     );
-    assert!(
-        !temp
-            .path()
-            .join("fresh")
-            .try_exists()
-            .expect("check cleanup")
-    );
+    // A fallback write cannot prove ownership, so the runtime must keep those bytes.
+    let fresh = temp.path().join("fresh");
+    if std::fs::hard_link(temp.path().join("product"), temp.path().join("probe")).is_ok() {
+        assert!(!fresh.try_exists().expect("check owned blob cleanup"));
+    } else {
+        assert_eq!(std::fs::read(fresh).expect("read unowned blob"), b"fresh");
+    }
     assert_eq!(stats.retry_exhausted_total, 1);
     assert_eq!(stats.failed_total, 1);
 }
