@@ -220,6 +220,20 @@ impl BlobWriter for ObjectStoreBlobWriter {
                     object_store::Error::NotImplemented { .. }
                     | object_store::Error::NotSupported { .. },
                 ) => true,
+                // Local conditional creation uses a hard link. Some filesystems only support rename.
+                Err(object_store::Error::Generic {
+                    store: "LocalFileSystem",
+                    ref source,
+                }) if source
+                    .source()
+                    .and_then(|err| err.downcast_ref::<std::io::Error>())
+                    .is_some_and(|err| {
+                        // FAT can report EPERM on Unix or ERROR_INVALID_FUNCTION on Windows.
+                        err.kind() == ErrorKind::Unsupported || err.raw_os_error() == Some(1)
+                    }) =>
+                {
+                    true
+                }
                 Err(err) => return Err(put_error(err)),
             };
 
