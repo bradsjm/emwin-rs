@@ -341,69 +341,19 @@ async fn process_source_event(
         };
         // Evaluate suppression against the active window for this event.
         let silences = sink.list_active_alert_silences(Utc::now()).await?;
-        // Apply the cached rules in their stored order.
+        // A bad rule must not starve later rules matching this same source.
+        let mut failed = false;
         for rule in rules {
-            if !event_matches_criteria(&rule.criteria, event, metadata.as_ref())? {
-                continue;
+            if let Err(error) =
+                evaluate_rule(sink, event, rule, metadata.as_ref(), &silences, env, stats).await
+            {
+                failed = true;
+                tracing::warn!(%error, source_event_id = event.id, rule_id = rule.id,
+                    "could not evaluate rule; leaving source pending for lease recovery");
             }
-            if let Some(silence_id) = matching_silence(event, metadata.as_ref(), &silences)? {
-                stats
-                    .alert_matches_silenced_total
-                    .fetch_add(1, Ordering::Relaxed);
-                log_silenced_match(event, rule, silence_id);
-                continue;
-            }
-            if rule.trigger_policy.cooldown_secs > 0 {
-                // Skip template rendering for recent matches. The insert transaction
-                // checks again after serializing competing firings for this rule.
-                let since = Utc::now()
-                    .checked_sub_signed(chrono_duration(Duration::from_secs(
-                        rule.trigger_policy.cooldown_secs,
-                    ))?)
-                    .ok_or_else(|| {
-                        AlertError::InvalidConfig(
-                            "cooldown_secs exceeds the supported date range".into(),
-                        )
-                    })?;
-                if sink
-                    .rule_has_recent_alert_event(rule.id, &event.source_id, since)
-                    .await?
-                {
-                    stats
-                        .alert_matches_cooldown_suppressed_total
-                        .fetch_add(1, Ordering::Relaxed);
-                    log_cooldown_suppressed_match(event, rule, rule.trigger_policy.cooldown_secs);
-                    continue;
-                }
-            }
-            // Snapshot both rendered fields with the firing.
-            let (title, body) = render_rule(env, rule, event)?;
-            // Preserve the same idempotency key across source retries.
-            let delivery_key = build_delivery_key(rule, event);
-            // Queue all targets in the same transaction as the firing.
-            let inserted = sink
-                .insert_alert_event_with_attempts(
-                    rule,
-                    event.id,
-                    &delivery_key,
-                    &title,
-                    &body,
-                    event.payload.clone(),
-                )
-                .await?;
-            if let Some(alert_event) = inserted {
-                stats
-                    .alert_events_created_total
-                    .fetch_add(1, Ordering::Relaxed);
-                tracing::info!(
-                    source_event_id = event.id,
-                    source_kind = ?event.source_kind,
-                    rule_id = rule.id,
-                    alert_event_id = alert_event.id,
-                    delivery_key = %delivery_key,
-                    "created alert event"
-                );
-            }
+        }
+        if failed {
+            return Ok(());
         }
     }
     // Finalize only with the original source claim token.
@@ -435,6 +385,77 @@ async fn process_source_event(
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    Ok(())
+}
+
+/// Evaluate one rule independently. Delivery keys prevent duplicate firings on replay.
+async fn evaluate_rule(
+    sink: &PostgresMetadataSink,
+    event: &AlertSourceEvent,
+    rule: &AlertRule,
+    metadata: Option<&CompletedFileMetadata>,
+    silences: &[emwin_service::AlertSilence],
+    env: &Environment<'_>,
+    stats: &AlertWorkerStats,
+) -> AlertResult<()> {
+    if !event_matches_criteria(&rule.criteria, event, metadata)? {
+        return Ok(());
+    }
+    if let Some(silence_id) = matching_silence(event, metadata, silences)? {
+        stats
+            .alert_matches_silenced_total
+            .fetch_add(1, Ordering::Relaxed);
+        log_silenced_match(event, rule, silence_id);
+        return Ok(());
+    }
+    if rule.trigger_policy.cooldown_secs > 0 {
+        // Skip template rendering for recent matches. The transaction checks again under lock.
+        let since = Utc::now()
+            .checked_sub_signed(chrono_duration(Duration::from_secs(
+                rule.trigger_policy.cooldown_secs,
+            ))?)
+            .ok_or_else(|| {
+                AlertError::InvalidConfig("cooldown_secs exceeds the supported date range".into())
+            })?;
+        if sink
+            .rule_has_recent_alert_event(rule.id, &event.source_id, since)
+            .await?
+        {
+            stats
+                .alert_matches_cooldown_suppressed_total
+                .fetch_add(1, Ordering::Relaxed);
+            log_cooldown_suppressed_match(event, rule, rule.trigger_policy.cooldown_secs);
+            return Ok(());
+        }
+    }
+    // Snapshot both rendered fields with the firing.
+    let (title, body) = render_rule(env, rule, event)?;
+    // Preserve the same idempotency key across source retries.
+    let delivery_key = build_delivery_key(rule, event);
+    // Queue all targets in the same transaction as the firing.
+    let inserted = sink
+        .insert_alert_event_with_attempts(
+            rule,
+            event.id,
+            &delivery_key,
+            &title,
+            &body,
+            event.payload.clone(),
+        )
+        .await?;
+    if let Some(alert_event) = inserted {
+        stats
+            .alert_events_created_total
+            .fetch_add(1, Ordering::Relaxed);
+        tracing::info!(
+            source_event_id = event.id,
+            source_kind = ?event.source_kind,
+            rule_id = rule.id,
+            alert_event_id = alert_event.id,
+            delivery_key = %delivery_key,
+            "created alert event"
+        );
+    }
     Ok(())
 }
 

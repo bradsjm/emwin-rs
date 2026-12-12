@@ -2,6 +2,7 @@
 //! A stale batch can send twice, a broken source can block the queue, and a bad
 //! response excerpt can prevent finalization. Database-only tests check tokens
 //! but cannot observe HTTP requests, worker progress or response handling.
+//! A valid rule must fire even when an earlier rule fails on the same event.
 
 use super::{
     AlertWorkerConfig, AlertWorkerStats, build_client, process_delivery_attempts, run_once,
@@ -220,7 +221,7 @@ async fn broken_template_leaves_only_its_source_pending_and_due_work_progresses(
         .await
         .expect("store malformed template");
     let valid = sink
-        .create_alert_rule(rule("KDMX"))
+        .create_alert_rule(rule("KDMX,KOAX"))
         .await
         .expect("valid rule");
     let bad = source(&sink, "KOAX", false).await;
@@ -245,8 +246,9 @@ async fn broken_template_leaves_only_its_source_pending_and_due_work_progresses(
     cleanup(&sink).await;
     result.expect("poll isolates source errors");
     assert_eq!(processed, [(bad, false), (good, true)]);
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].source_event_id, good);
+    let mut sources: Vec<_> = events.iter().map(|event| event.source_event_id).collect();
+    sources.sort_unstable();
+    assert_eq!(sources, [bad, good]);
     let row = deliveries
         .iter()
         .find(|a| a.alert_event_id == due)

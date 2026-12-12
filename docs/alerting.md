@@ -187,7 +187,7 @@ The alert worker consumes these rows.
 
 ### 2. Rule Evaluation
 
-The worker loads enabled rules for each claimed source kind. If none apply, it completes the source without reading product data or silences. If evaluation fails, the source stays pending for recovery after its lease expires. The worker continues with other sources and due deliveries.
+The worker loads enabled rules for each claimed source kind. If none apply, it completes the source without reading product data or silences. If evaluation fails, the source stays pending for recovery after its lease expires. The worker continues with other rules on that source, other sources and due deliveries. A retry uses the same delivery key for each successful rule.
 
 ### 3. Silence and Dedupe
 
