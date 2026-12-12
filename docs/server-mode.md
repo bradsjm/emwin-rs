@@ -114,8 +114,7 @@ Behavior:
 - `event` is `product_available` for completed products.
 - `data` is a JSON object containing completed file metadata, parsed product summary, and `download_url`.
 - Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
-- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after a reconnect or lag warning.
-- If the server emits a lag warning or the client detects a gap, the client must resync from resource endpoints.
+- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after a reconnect, a lag warning, or a gap in delivery.
 
 Selected query parameters:
 
@@ -150,8 +149,7 @@ Behavior:
 - `data` is a JSON object with `action`, `trigger`, and `incident`.
 - Incident actions are `created` and `updated`.
 - Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
-- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after a reconnect or lag warning.
-- Lag warnings require a full resync from incident resource endpoints.
+- The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot from `/v1/incidents` after a reconnect or lag warning.
 
 Supported query parameters:
 
