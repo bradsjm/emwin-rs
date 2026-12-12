@@ -1,56 +1,13 @@
-//! Incident query entrypoints and incident-change loading helpers.
+//! Incident query entrypoints.
 
-use super::super::prepare::PendingIncidentChange;
 use super::mappers::{archived_product_summary_from_row, incident_summary_from_row};
 use super::{
-    IncidentChange, IncidentChangeTrigger, IncidentCursor, IncidentKey, IncidentListQuery,
-    IncidentProductsCursor, IncidentProductsQuery, IncidentSummary, PaginatedResponse,
-    PersistError, PersistResult, archived_product_summary_select_sql, decode_optional_cursor,
-    encode_cursor, incident_select_sql, normalize_page_limit,
+    IncidentCursor, IncidentKey, IncidentListQuery, IncidentProductsCursor, IncidentProductsQuery,
+    IncidentSummary, PaginatedResponse, PersistResult, archived_product_summary_select_sql,
+    decode_optional_cursor, encode_cursor, incident_select_sql, normalize_page_limit,
 };
 use emwin_service::ArchivedProductSummary;
 use sqlx::{PgPool, Postgres, QueryBuilder};
-
-pub(crate) async fn load_incident_changes(
-    pool: &PgPool,
-    changes: Vec<PendingIncidentChange>,
-    trigger: IncidentChangeTrigger,
-) -> PersistResult<Vec<IncidentChange>> {
-    let mut loaded = Vec::with_capacity(changes.len());
-    for change in changes {
-        let Some(incident) = fetch_incident_summary(pool, &change.key).await? else {
-            continue;
-        };
-        loaded.push(IncidentChange {
-            action: change.action,
-            trigger,
-            incident,
-        });
-    }
-    Ok(loaded)
-}
-
-async fn fetch_incident_summary(
-    pool: &PgPool,
-    key: &IncidentKey,
-) -> PersistResult<Option<IncidentSummary>> {
-    let mut builder = QueryBuilder::<Postgres>::new(incident_select_sql());
-    builder
-        .push(" WHERE office = ")
-        .push_bind(&key.office)
-        .push(" AND phenomena = ")
-        .push_bind(&key.phenomena)
-        .push(" AND significance = ")
-        .push_bind(&key.significance)
-        .push(" AND etn = ")
-        .push_bind(key.etn);
-    builder
-        .build()
-        .fetch_optional(pool)
-        .await
-        .map(|row| row.map(|row| incident_summary_from_row(&row)))
-        .map_err(PersistError::from)
-}
 
 pub(crate) async fn list_incidents_query(
     pool: &PgPool,

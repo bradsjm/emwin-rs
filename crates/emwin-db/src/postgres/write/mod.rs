@@ -36,10 +36,4 @@ pub(super) async fn insert_product_source_event(
     alerting::insert_product_source_event(tx, product_id, metadata).await
 }
 
-pub(super) async fn insert_incident_source_events(
-    tx: &mut Transaction<'_, Postgres>,
-    changes: &[super::prepare::PendingIncidentChange],
-    trigger: emwin_service::IncidentChangeTrigger,
-) -> PersistResult<()> {
-    alerting::insert_incident_source_events(tx, changes, trigger).await
-}
+pub(super) use alerting::{insert_incident_source_event, insert_persisted_incident_events};

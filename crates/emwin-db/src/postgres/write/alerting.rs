@@ -1,8 +1,11 @@
 use super::super::prepare::PendingIncidentChange;
-use super::super::{PersistError, PersistResult, Postgres, QueryBuilder, query};
+use super::super::{
+    IncidentChange, IncidentChangeTrigger, PersistError, PersistResult, Postgres, QueryBuilder,
+    query,
+};
 use crate::metadata::CompletedFileMetadata;
 use chrono::TimeZone;
-use emwin_service::{AlertSourceKind, IncidentChangeTrigger};
+use emwin_service::AlertSourceKind;
 use sqlx::Transaction;
 
 pub(super) async fn insert_product_source_event(
@@ -54,11 +57,13 @@ pub(super) async fn insert_product_source_event(
     Ok(())
 }
 
-pub(super) async fn insert_incident_source_events(
+/// Records each changed projection and returns the exact snapshots for publication.
+pub(in crate::postgres) async fn insert_persisted_incident_events(
     tx: &mut Transaction<'_, Postgres>,
     changes: &[PendingIncidentChange],
-    trigger: IncidentChangeTrigger,
-) -> PersistResult<()> {
+) -> PersistResult<Vec<IncidentChange>> {
+    // Preserve the order of the durable events for subscribers.
+    let mut recorded = Vec::with_capacity(changes.len());
     for change in changes {
         let mut builder = QueryBuilder::<Postgres>::new(query::incident_select_sql());
         builder
@@ -71,37 +76,49 @@ pub(super) async fn insert_incident_source_events(
             .push(" AND etn = ")
             .push_bind(change.key.etn);
         let row = builder.build().fetch_one(&mut **tx).await?;
-        let incident = query::incident_summary_from_row(&row);
-        let payload = serde_json::to_value(emwin_service::IncidentChange {
+        // Serialize and publish the same row version.
+        let snapshot = IncidentChange {
             action: change.action,
-            trigger,
-            incident: incident.clone(),
-        })
-        .map_err(|err| PersistError::InvalidRequest(err.to_string()))?;
-
-        sqlx::query(
-            "INSERT INTO alerting.source_events (
-                source_kind,
-                source_id,
-                payload_json,
-                source_timestamp
-            ) VALUES ($1, $2, $3, $4)",
-        )
-        .bind(serde_label(AlertSourceKind::IncidentChange)?)
-        .bind(format!(
-            "{}/{}/{}/{}:{}",
-            change.key.office,
-            change.key.phenomena,
-            change.key.significance,
-            change.key.etn,
-            serde_label(change.action)?,
-        ))
-        .bind(payload)
-        .bind(incident.last_updated_at)
-        .execute(&mut **tx)
-        .await?;
+            trigger: IncidentChangeTrigger::Persist,
+            incident: query::incident_summary_from_row(&row),
+        };
+        insert_incident_source_event(tx, &snapshot).await?;
+        recorded.push(snapshot);
     }
+    Ok(recorded)
+}
 
+/// Stores a single incident change in the projection's transaction.
+pub(in crate::postgres) async fn insert_incident_source_event(
+    tx: &mut Transaction<'_, Postgres>,
+    change: &IncidentChange,
+) -> PersistResult<()> {
+    // Use the snapshot for both the event identity and its timestamp.
+    let incident = &change.incident;
+    // Encode the complete change for historical rule evaluation.
+    let payload = serde_json::to_value(change)
+        .map_err(|err| PersistError::InvalidRequest(err.to_string()))?;
+    sqlx::query(
+        "INSERT INTO alerting.source_events (
+            source_kind,
+            source_id,
+            payload_json,
+            source_timestamp
+        ) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(serde_label(AlertSourceKind::IncidentChange)?)
+    .bind(format!(
+        "{}/{}/{}/{}:{}",
+        incident.office,
+        incident.phenomena,
+        incident.significance,
+        incident.etn,
+        serde_label(change.action)?,
+    ))
+    .bind(payload)
+    .bind(incident.last_updated_at)
+    .execute(&mut **tx)
+    .await?;
     Ok(())
 }
 

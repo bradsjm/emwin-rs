@@ -1,7 +1,6 @@
 #![allow(missing_docs)]
 
-use super::query;
-use super::{PostgresMetadataSink, connection};
+use super::{PostgresMetadataSink, connection, query, write};
 use crate::error::{PersistError, PersistResult};
 use crate::sync::lock_unpoisoned;
 use emwin_service::{
@@ -17,58 +16,67 @@ use std::sync::atomic::Ordering;
 use tracing::info;
 
 impl PostgresMetadataSink {
-    /// Expires active incidents whose `end_utc` has passed without a newer product update.
+    /// Expires active incidents and records their cleanup events in the same transaction.
     pub async fn expire_active_incidents(
         &self,
         now: chrono::DateTime<chrono::Utc>,
     ) -> PersistResult<IncidentCleanupResult> {
         let pool = self.ensure_pool().await?;
-        let result = sqlx::query(
-            "UPDATE incidents
-             SET current_status = 'expired',
-                 last_updated_at = now()
-             WHERE current_status = 'active'
-               AND end_utc IS NOT NULL
-               AND end_utc < $1
-             RETURNING
-                office,
-                phenomena,
-                significance,
-                etn,
-                current_status,
-                latest_vtec_action,
-                issued_at,
-                start_utc,
-                end_utc,
-                last_updated_at,
-                first_product_id,
-                latest_product_id,
-                latest_product_timestamp_utc",
-        )
-        .bind(now)
-        .fetch_all(&pool)
-        .await
-        .map(|rows| {
-            rows.into_iter()
-                .map(|row| query::incident_summary_from_row(&row))
-                .collect::<Vec<_>>()
-        });
+        // Publish only changes whose status and alert history both committed.
+        let result: PersistResult<Vec<IncidentChange>> = async {
+            // Roll back the projection if an event cannot be recorded.
+            let mut tx = pool.begin().await?;
+            // Use the returned rows without reloading the mutable projection.
+            let rows = sqlx::query(
+                "UPDATE incidents
+                 SET current_status = 'expired',
+                     last_updated_at = now()
+                 WHERE current_status = 'active'
+                   AND end_utc IS NOT NULL
+                   AND end_utc < $1
+                 RETURNING
+                    office,
+                    phenomena,
+                    significance,
+                    etn,
+                    current_status,
+                    latest_vtec_action,
+                    issued_at,
+                    start_utc,
+                    end_utc,
+                    last_updated_at,
+                    first_product_id,
+                    latest_product_id,
+                    latest_product_timestamp_utc",
+            )
+            .bind(now)
+            .fetch_all(&mut *tx)
+            .await?;
+            // Retain the exact snapshots sent to alert history.
+            let mut changes = Vec::with_capacity(rows.len());
+            for row in rows {
+                // Expiration updates an existing incident without a new product.
+                let change = IncidentChange {
+                    action: IncidentChangeAction::Updated,
+                    trigger: IncidentChangeTrigger::Cleanup,
+                    incident: query::incident_summary_from_row(&row),
+                };
+                write::insert_incident_source_event(&mut tx, &change).await?;
+                changes.push(change);
+            }
+            tx.commit().await?;
+            Ok(changes)
+        }
+        .await;
 
         match result {
-            Ok(incidents) => {
-                self.publish_incident_changes(incidents.iter().cloned().map(|incident| {
-                    IncidentChange {
-                        action: IncidentChangeAction::Updated,
-                        trigger: IncidentChangeTrigger::Cleanup,
-                        incident,
-                    }
-                }));
-                Ok(IncidentCleanupResult {
-                    expired_count: incidents.len() as u64,
-                })
+            Ok(changes) => {
+                // Count changes before moving them into the broadcast channel.
+                let expired_count = changes.len() as u64;
+                self.publish_incident_changes(changes);
+                Ok(IncidentCleanupResult { expired_count })
             }
             Err(err) => {
-                let err = PersistError::from(err);
                 self.handle_runtime_error(&err).await;
                 Err(err)
             }

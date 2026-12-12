@@ -1,12 +1,13 @@
 use super::PostgresMetadataSink;
-use super::{prepare, query, write};
+use super::{prepare, write};
 use crate::error::PersistResult;
 use crate::metadata::CompletedFileMetadata;
 use crate::runtime::{MetadataSink, PersistedRequest};
 use crate::writer::BoxFuture;
-use emwin_service::{IncidentChange, IncidentChangeTrigger};
+use emwin_service::IncidentChange;
 
 impl MetadataSink<CompletedFileMetadata> for PostgresMetadataSink {
+    /// Publishes the durable snapshots only after the transaction commits.
     fn persist<'a>(
         &'a self,
         request: PersistedRequest<CompletedFileMetadata>,
@@ -14,25 +15,17 @@ impl MetadataSink<CompletedFileMetadata> for PostgresMetadataSink {
         Box::pin(async move {
             let prepared = prepare::PreparedProduct::prepare(&request.metadata, &request.blobs)?;
             let pool = self.ensure_pool().await?;
+            // Keep every fallible write and read inside this transaction.
             let result: PersistResult<Vec<IncidentChange>> = async {
                 let mut tx = pool.begin().await?;
                 let product_id = write::upsert_product(&mut tx, &prepared).await?;
-                let incident_changes =
-                    write::replace_children(&mut tx, product_id, &prepared).await?;
+                // Keep only keys changed by this product.
+                let pending = write::replace_children(&mut tx, product_id, &prepared).await?;
                 write::insert_product_source_event(&mut tx, product_id, &request.metadata).await?;
-                write::insert_incident_source_events(
-                    &mut tx,
-                    &incident_changes,
-                    IncidentChangeTrigger::Persist,
-                )
-                .await?;
+                // Reuse the recorded snapshots so no read can fail after commit.
+                let changes = write::insert_persisted_incident_events(&mut tx, &pending).await?;
                 tx.commit().await?;
-                query::load_incident_changes(
-                    &pool,
-                    incident_changes,
-                    IncidentChangeTrigger::Persist,
-                )
-                .await
+                Ok(changes)
             }
             .await;
 

@@ -1,9 +1,93 @@
+//! Incident projections must emit the same snapshot to subscribers and durable alert history.
+//! Reloading after commit can lose a broadcast, and cleanup can omit or repeat a durable event.
+//! Projection and queue tests alone do not compare the two outputs across a commit.
+
 mod common;
 
-use chrono::{TimeZone, Utc};
+use chrono::{DateTime, TimeZone, Utc};
 use common::*;
-use emwin_service::{IncidentChangeAction, IncidentChangeTrigger};
+use emwin_db::{PostgresConfig, PostgresMetadataSink};
+use emwin_service::{IncidentChange, IncidentChangeAction, IncidentChangeTrigger};
+use tokio::sync::broadcast::error::TryRecvError;
 use tokio::time::{Duration, timeout};
+
+async fn assert_incident_events(
+    sink: &PostgresMetadataSink,
+    product_id: i64,
+    expected: &[(&str, &IncidentChange)],
+) {
+    let events = sqlx::query_as::<_, (String, serde_json::Value, DateTime<Utc>)>(
+        "SELECT source_id, payload_json, source_timestamp FROM alerting.source_events
+         WHERE source_kind = 'incident_change'
+           AND payload_json #>> '{incident,latest_product_id}' = $1
+         ORDER BY id",
+    )
+    .bind(product_id.to_string())
+    .fetch_all(&sink.pool())
+    .await
+    .expect("load incident events for this product");
+    assert_eq!(events.len(), expected.len());
+    for ((id, payload, timestamp), &(source_id, change)) in events.into_iter().zip(expected) {
+        assert_eq!(id, source_id);
+        assert_eq!(
+            payload,
+            serde_json::to_value(change).expect("serialize broadcast")
+        );
+        assert_eq!(timestamp, change.incident.last_updated_at);
+    }
+}
+
+#[tokio::test]
+async fn persistence_publishes_the_snapshots_recorded_before_commit() {
+    let Some(url) = test_database_url() else {
+        return;
+    };
+    let mut config = PostgresConfig::new(url);
+    config.max_connections = 1;
+    let sink = PostgresMetadataSink::connect(config)
+        .await
+        .expect("connect test sink");
+    // Simulate a projection disappearing at commit without racing a second writer.
+    sqlx::query("CREATE TEMP TABLE incidents (LIKE incidents INCLUDING ALL) ON COMMIT DELETE ROWS")
+        .execute(&sink.pool())
+        .await
+        .expect("isolate the projection on this connection");
+    let filename = "FFWOAX-COMMIT.TXT";
+    cleanup_rows(&sink, &[filename], &[]).await;
+    let mut rx = sink.subscribe_incident_changes();
+    let product_id = persist_metadata(
+        &sink,
+        build_vtec_metadata(
+            filename,
+            1_741_175_200,
+            "NEC001-051300-",
+            &[
+                vtec_line('O', "NEW", 3002, "250305T1200Z", "250305T1800Z"),
+                vtec_line('O', "NEW", 3003, "250305T1200Z", "250305T1900Z"),
+            ],
+        ),
+    )
+    .await;
+    let first = rx.try_recv().expect("first committed change");
+    let second = rx.try_recv().expect("second committed change");
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    for (change, etn) in [(&first, 3002), (&second, 3003)] {
+        assert_eq!(change.action, IncidentChangeAction::Created);
+        assert_eq!(change.trigger, IncidentChangeTrigger::Persist);
+        assert_eq!(change.incident.etn, etn);
+        assert_eq!(change.incident.latest_product_id, product_id);
+    }
+    assert_incident_events(
+        &sink,
+        product_id,
+        &[
+            ("KOAX/FF/W/3002:created", &first),
+            ("KOAX/FF/W/3003:created", &second),
+        ],
+    )
+    .await;
+    cleanup_rows(&sink, &[filename], &[]).await;
+}
 
 #[tokio::test]
 async fn incident_projection_tracks_lifecycle_and_lineage() {
@@ -567,7 +651,7 @@ async fn incident_cleanup_emits_update_notifications() {
     cleanup_rows(&sink, &[filename], &[key]).await;
 
     let mut rx = sink.subscribe_incident_changes();
-    persist_metadata(
+    let product_id = persist_metadata(
         &sink,
         build_vtec_metadata(
             filename,
@@ -583,7 +667,7 @@ async fn incident_cleanup_emits_update_notifications() {
         ),
     )
     .await;
-    let _ = recv_incident_change(&mut rx).await;
+    let created = rx.try_recv().expect("persisted change");
 
     let cleanup_now = Utc
         .with_ymd_and_hms(2025, 3, 5, 20, 0, 0)
@@ -593,11 +677,25 @@ async fn incident_cleanup_emits_update_notifications() {
         .await
         .expect("cleanup should succeed");
 
-    let change = recv_incident_change(&mut rx).await;
+    let change = rx.try_recv().expect("cleanup change");
     assert_eq!(change.action, IncidentChangeAction::Updated);
     assert_eq!(change.trigger, IncidentChangeTrigger::Cleanup);
     assert_eq!(change.incident.current_status, "expired");
     assert_eq!(change.incident.etn, key.etn);
+    assert_eq!(change.incident.latest_product_id, product_id);
+    let expected = [
+        ("KOAX/FF/W/2105:created", &created),
+        ("KOAX/FF/W/2105:updated", &change),
+    ];
+    assert_incident_events(&sink, product_id, &expected).await;
+
+    let repeated = sink
+        .expire_active_incidents(cleanup_now)
+        .await
+        .expect("repeat cleanup");
+    assert_eq!(repeated.expired_count, 0);
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    assert_incident_events(&sink, product_id, &expected).await;
 
     cleanup_rows(&sink, &[filename], &[key]).await;
 }
