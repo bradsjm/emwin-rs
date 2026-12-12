@@ -1,4 +1,5 @@
 //! WMO enrichment must preserve reports, their order, and each group's conditions.
+//! Valid reports alone cannot detect lost diagnostics when a damaged first station is skipped.
 //! Routing checks alone miss damaged winds, leading text that hides explicit reports, and
 //! remark pressures mistaken for visibility in an otherwise wind-only change group.
 
@@ -68,6 +69,25 @@ fn aviation_mixed_collective_preserves_first_report() {
             [("KMWN", kind), ("KDSM", MetarReportKind::Speci)]
         );
     }
+}
+
+#[test]
+fn aviation_collective_reports_invalid_first_station_and_keeps_next() {
+    let result = enrich_product(
+        "SAUS70.TXT",
+        b"SAUS70 KWBC 200400\nMETAR\nKMWN BADTIME=KDSM 200355Z 33007KT 10SM CLR=",
+    );
+    let reports = &result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_metar)
+        .expect("collective")
+        .reports;
+    assert_eq!(reports.len(), 1);
+    assert_eq!(reports[0].station, "KDSM");
+    assert_eq!(result.issues.len(), 1);
+    assert_eq!(result.issues[0].code, "invalid_metar_report");
+    assert_eq!(result.issues[0].line.as_deref(), Some("METAR KMWN BADTIME"));
 }
 
 #[test]

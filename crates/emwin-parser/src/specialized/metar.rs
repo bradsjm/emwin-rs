@@ -125,6 +125,14 @@ impl ParsedMetarRef {
 
 /// Parses a METAR bulletin from text content.
 pub(crate) fn parse_metar_bulletin(text: &str) -> Option<(MetarBulletin, Vec<ProductParseIssue>)> {
+    parse_metar_with_header(text, None)
+}
+
+/// Use the stripped text header only when the first segment has no report marker.
+pub(crate) fn parse_metar_with_header(
+    text: &str,
+    header: Option<&str>,
+) -> Option<(MetarBulletin, Vec<ProductParseIssue>)> {
     let content = normalize_metar_segment(text);
     let mut reports = Vec::new();
     let mut issues = Vec::new();
@@ -135,12 +143,8 @@ pub(crate) fn parse_metar_bulletin(text: &str) -> Option<(MetarBulletin, Vec<Pro
         if normalized.is_empty() {
             continue;
         }
-        if normalized == "METAR" {
-            collective_kind = Some(MetarReportKind::Metar);
-            continue;
-        }
-        if normalized == "SPECI" {
-            collective_kind = Some(MetarReportKind::Speci);
+        if let Some(kind) = metar_kind(&normalized) {
+            collective_kind = Some(kind);
             continue;
         }
 
@@ -150,9 +154,23 @@ pub(crate) fn parse_metar_bulletin(text: &str) -> Option<(MetarBulletin, Vec<Pro
                 reports.push(parsed.into_owned(normalized.clone()));
             }
             None => {
+                // Only a leading station can inherit the header for diagnostics.
+                let mut inherited_marker = None;
                 if collective_kind.is_none() {
+                    // Prefer explicit markers even after a sequence number.
                     let tokens = normalized.split_whitespace().collect::<Vec<_>>();
-                    collective_kind = find_metar_start(&tokens).map(|(kind, _, _)| kind);
+                    if let Some((kind, _, _)) = find_metar_start(&tokens) {
+                        collective_kind = Some(kind);
+                    } else {
+                        collective_kind = header.and_then(metar_kind);
+                        if collective_kind.is_some()
+                            && tokens
+                                .first()
+                                .is_some_and(|station| is_metar_station(station))
+                        {
+                            inherited_marker = header;
+                        }
+                    }
                 }
                 if is_nil_only_station_segment(&normalized) {
                     if normalized.starts_with("METAR ") {
@@ -173,12 +191,18 @@ pub(crate) fn parse_metar_bulletin(text: &str) -> Option<(MetarBulletin, Vec<Pro
                     reports.push(parsed.into_owned(normalized.clone()));
                     continue;
                 }
-                if normalized.contains("METAR") || normalized.contains("SPECI") {
+                if inherited_marker.is_some()
+                    || normalized.contains("METAR")
+                    || normalized.contains("SPECI")
+                {
                     issues.push(ProductParseIssue::new(
                         "metar_parse",
                         "invalid_metar_report",
                         "could not parse METAR/SPECI report from bulletin token",
-                        Some(normalized),
+                        Some(match inherited_marker {
+                            Some(marker) => format!("{marker} {normalized}"),
+                            None => normalized,
+                        }),
                     ));
                 }
             }
@@ -434,14 +458,21 @@ fn split_observation_suffix(token: &str) -> Option<(&str, &str)> {
     Some((observation, token.get(7..).unwrap_or_default()))
 }
 
+/// Identify a standalone report marker in the header or body.
+fn metar_kind(token: &str) -> Option<MetarReportKind> {
+    match token {
+        "METAR" => Some(MetarReportKind::Metar),
+        "SPECI" => Some(MetarReportKind::Speci),
+        _ => None,
+    }
+}
+
 fn find_metar_start<'a>(
     tokens: &'a [&'a str],
 ) -> Option<(MetarReportKind, usize, Option<&'a str>)> {
     for (index, token) in tokens.iter().copied().enumerate() {
-        match token {
-            "METAR" => return Some((MetarReportKind::Metar, index, None)),
-            "SPECI" => return Some((MetarReportKind::Speci, index, None)),
-            _ => {}
+        if let Some(kind) = metar_kind(token) {
+            return Some((kind, index, None));
         }
 
         if let Some(station) = token.strip_prefix("METAR")

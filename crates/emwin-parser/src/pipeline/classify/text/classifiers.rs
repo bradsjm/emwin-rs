@@ -17,7 +17,7 @@ use crate::specialized::fd::parse_fd_bulletin;
 use crate::specialized::hml::parse_hml_bulletin;
 use crate::specialized::lsr::parse_lsr_bulletin;
 use crate::specialized::mcd::parse_mcd_bulletin;
-use crate::specialized::metar::parse_metar_bulletin;
+use crate::specialized::metar::parse_metar_with_header;
 use crate::specialized::mos::parse_mos_bulletin;
 use crate::specialized::pirep::parse_pirep_bulletin;
 use crate::specialized::saw::parse_saw_bulletin;
@@ -83,24 +83,9 @@ pub(crate) fn classify_text_metar(
         looks_like_metar_text_product,
         &METAR_TEXT_SPEC,
         |context| {
-            // Only the first nonempty report determines whether to restore the header.
-            let first = context
-                .body_text
-                .trim_start_matches(|ch: char| ch.is_whitespace() || ch == '=');
-            // Keep explicitly marked bulletins borrowed, including joined markers like METARKMWN.
-            let restored;
-            // Seed the kind for bare stations without masking a marker after non-report text.
-            let bulletin_text = if matches!(context.header.afos.as_str(), "METAR" | "SPECI")
-                && !first.starts_with("METAR")
-                && !first.starts_with("SPECI")
-            {
-                restored = format!("{}={}", context.header.afos, first);
-                &restored
-            } else {
-                context.body_text
-            };
             parsed_with_issues(
-                parse_metar_bulletin(bulletin_text).ok_or(SupportedFamilyFailure::ParseFailure)?,
+                parse_metar_with_header(context.body_text, Some(&context.header.afos))
+                    .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
         |parts, bulletin, issues| {
