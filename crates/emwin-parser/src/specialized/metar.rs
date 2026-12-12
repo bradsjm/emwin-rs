@@ -163,8 +163,10 @@ pub(crate) fn parse_metar_with_header(
                         collective_kind = Some(kind);
                     } else {
                         collective_kind = header.and_then(metar_kind);
+                        // A correction can precede the station or follow it.
+                        let report = tokens.strip_prefix(&["COR"]).unwrap_or(&tokens);
                         if collective_kind.is_some()
-                            && tokens
+                            && report
                                 .first()
                                 .is_some_and(|station| is_metar_station(station))
                         {
@@ -192,8 +194,10 @@ pub(crate) fn parse_metar_with_header(
                     continue;
                 }
                 if inherited_marker.is_some()
-                    || normalized.contains("METAR")
-                    || normalized.contains("SPECI")
+                    || normalized
+                        .split_whitespace()
+                        .take_while(|token| *token != "RMK")
+                        .any(|token| token.contains("METAR") || token.contains("SPECI"))
                 {
                     issues.push(ProductParseIssue::new(
                         "metar_parse",
@@ -373,11 +377,11 @@ fn parse_metar_body(
     // Limit visibility lookbehind to the observation body.
     let conditions = &normalized_tokens[index..];
     for (position, token) in conditions.iter().enumerate() {
-        if token == "COR" {
-            continue;
-        }
         if in_remarks {
             remarks_tokens.push(token.to_string());
+            continue;
+        }
+        if token == "COR" {
             continue;
         }
         if token == "RMK" {
@@ -467,10 +471,14 @@ fn metar_kind(token: &str) -> Option<MetarReportKind> {
     }
 }
 
+/// Find a report marker before the free text that follows RMK.
 fn find_metar_start<'a>(
     tokens: &'a [&'a str],
 ) -> Option<(MetarReportKind, usize, Option<&'a str>)> {
     for (index, token) in tokens.iter().copied().enumerate() {
+        if token == "RMK" {
+            break;
+        }
         if let Some(kind) = metar_kind(token) {
             return Some((kind, index, None));
         }
