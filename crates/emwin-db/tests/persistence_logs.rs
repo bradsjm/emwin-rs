@@ -111,33 +111,34 @@ async fn retry_and_failure_logs_identify_the_backend() {
         .with_retry_max_attempts(2);
     let runtime = PersistenceRuntime::spawn(config, ObjectStoreFailingWriter, DatabaseFailingSink);
     let producer = runtime.producer();
-    // Only the second request has to write an object before it reaches the sink.
-    for (key, blobs) in [
-        ("broken-db", vec![]),
-        (
-            "broken-object-store",
-            vec![BlobEntry::new(BlobRole::Payload, "payload", vec![1], None)],
-        ),
-    ] {
+    // Check the terminal failure before a cancelled object retry can affect the count.
+    let enqueue = |key: &str, blobs| {
         assert!(
             producer
                 .enqueue(PersistRequest {
                     request_key: key.into(),
                     metadata: (),
-                    blobs
+                    blobs,
                 })
                 .accepted
         );
-    }
+    };
+    enqueue("broken-db", vec![]);
     let failure = request_log(&mut logs, "broken-db").await;
+    assert_eq!(runtime.stats_snapshot().failed_total, 1);
+
+    enqueue(
+        "broken-object-store",
+        vec![BlobEntry::new(BlobRole::Payload, "payload", vec![1], None)],
+    );
     let retry = request_log(&mut logs, "broken-object-store").await;
     runtime.shutdown().await.expect("shutdown worker");
     assert!(failure.contains("error="));
-    assert!(failure.contains("metadata_persist"));
-    assert!(failure.contains("database"));
+    assert!(failure.contains(r#"stage="metadata_persist""#), "{failure}");
+    assert!(failure.contains(r#"backend="database""#), "{failure}");
     assert!(failure.contains("target=127.0.0.1/emwin"));
     assert!(retry.contains("retry_attempt=1"));
-    assert!(retry.contains("blob_write"));
-    assert!(retry.contains("object_store"));
+    assert!(retry.contains(r#"stage="blob_write""#), "{retry}");
+    assert!(retry.contains(r#"backend="object_store""#), "{retry}");
     assert!(retry.contains("target=s3://example-bucket/archive"));
 }
