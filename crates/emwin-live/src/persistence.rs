@@ -105,6 +105,7 @@ pub(crate) async fn shutdown_runtime(
         .map_err(Into::into)
 }
 
+/// Cancels the interval or database operation when the live runtime shuts down.
 pub(crate) async fn run_incident_cleanup_loop(
     sink: PostgresMetadataSink,
     mut shutdown_rx: watch::Receiver<bool>,
@@ -114,32 +115,34 @@ pub(crate) async fn run_incident_cleanup_loop(
     interval.tick().await;
 
     loop {
-        tokio::select! {
-            _ = shutdown_rx.changed() => {
-                break;
-            }
-            _ = interval.tick() => {
-                match sink.expire_active_incidents(chrono::Utc::now()).await {
-                    Ok(IncidentCleanupResult { expired_count }) => {
-                        if expired_count > 0 {
-                            tracing::info!(
-                                backend = "database",
-                                target = %sink.describe_target(),
-                                expired_count,
-                                "expired stale incidents"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            backend = "database",
-                            target = %sink.describe_target(),
-                            stage = "incident_cleanup",
-                            error = %err,
-                            "incident cleanup pass failed"
-                        );
-                    }
+        // Dropping the pending query also drops its uncommitted SQLx transaction for rollback.
+        let result = tokio::select! {
+            biased;
+            _ = shutdown_rx.changed() => break,
+            result = async {
+                interval.tick().await;
+                sink.expire_active_incidents(chrono::Utc::now()).await
+            } => result,
+        };
+        match result {
+            Ok(IncidentCleanupResult { expired_count }) => {
+                if expired_count > 0 {
+                    tracing::info!(
+                        backend = "database",
+                        target = %sink.describe_target(),
+                        expired_count,
+                        "expired stale incidents"
+                    );
                 }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    backend = "database",
+                    target = %sink.describe_target(),
+                    stage = "incident_cleanup",
+                    error = %err,
+                    "incident cleanup pass failed"
+                );
             }
         }
     }
@@ -147,10 +150,31 @@ pub(crate) async fn run_incident_cleanup_loop(
     Ok(())
 }
 
+// Shutdown must cancel a pending cleanup. Idle shutdown tests miss a blocked database operation.
 #[cfg(test)]
 mod tests {
     use super::{StorageTarget, parse_storage_target};
     use url::Url;
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_cancels_incident_cleanup_during_database_io() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("address");
+        let sink = emwin_db::PostgresMetadataSink::new(emwin_db::PostgresConfig::new(format!(
+            "postgres://test@{addr}/cleanup?sslmode=disable"
+        )));
+        let (shutdown, rx) = tokio::sync::watch::channel(false);
+        let cleanup = tokio::spawn(super::run_incident_cleanup_loop(sink, rx));
+        let (_blocked_connection, _) = listener.accept().await.expect("cleanup connected");
+        shutdown.send(true).expect("signal shutdown");
+        tokio::time::timeout(std::time::Duration::from_secs(1), cleanup)
+            .await
+            .expect("shutdown must not wait for database I/O")
+            .expect("join cleanup")
+            .expect("stop cleanup");
+    }
 
     #[test]
     fn file_url_targets_are_required_for_local_filesystem() {

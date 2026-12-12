@@ -27,6 +27,53 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Keeps a pending overflow report out of the bounded data queue.
+pub(crate) struct EventSender<T> {
+    /// Carries ordinary events and transport errors in order.
+    data: mpsc::Sender<T>,
+    /// Holds at most one backpressure report.
+    warning: mpsc::Sender<T>,
+}
+
+/// Drains data before reporting queue overflow.
+#[derive(Debug)]
+pub(crate) struct EventReceiver<T> {
+    /// Receives the configured number of buffered events.
+    data: mpsc::Receiver<T>,
+    /// Receives reports without consuming data capacity.
+    warning: mpsc::Receiver<T>,
+}
+
+/// Creates one bounded event queue and one separate warning slot per receiver.
+pub(crate) fn event_channel<T>(capacity: usize) -> (EventSender<T>, EventReceiver<T>) {
+    // Preserve the caller's full event budget, even at capacity one.
+    let (data_tx, data_rx) = mpsc::channel(capacity);
+    // The producer aggregates further drops while this slot is occupied.
+    let (warning_tx, warning_rx) = mpsc::channel(1);
+    (
+        EventSender {
+            data: data_tx,
+            warning: warning_tx,
+        },
+        EventReceiver {
+            data: data_rx,
+            warning: warning_rx,
+        },
+    )
+}
+
+impl<T> EventReceiver<T> {
+    /// Returns the next event, or a deferred warning when no data is ready.
+    pub(crate) async fn recv(&mut self) -> Option<T> {
+        tokio::select! {
+            biased;
+            Some(event) = self.data.recv() => Some(event),
+            Some(warning) = self.warning.recv() => Some(warning),
+            else => None,
+        }
+    }
+}
+
 /// Runtime state management for receiver implementations.
 ///
 /// Tracks whether the receiver is running, holds the event channel receiver,
@@ -34,7 +81,8 @@ pub(crate) fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub(crate) struct ReceiverRuntime<TEvent, TError> {
     running: bool,
-    event_rx: Option<mpsc::Receiver<Result<TEvent, TError>>>,
+    /// Stores both queues until the single consumer subscribes.
+    event_rx: Option<EventReceiver<Result<TEvent, TError>>>,
     shutdown_tx: Option<watch::Sender<bool>>,
     join_handle: Option<tokio::task::JoinHandle<()>>,
 }
@@ -82,7 +130,7 @@ impl<TEvent, TError> ReceiverRuntime<TEvent, TError> {
     /// and background task join handle, marking the runtime as running.
     pub(crate) fn install(
         &mut self,
-        event_rx: mpsc::Receiver<Result<TEvent, TError>>,
+        event_rx: EventReceiver<Result<TEvent, TError>>,
         shutdown_tx: watch::Sender<bool>,
         join_handle: tokio::task::JoinHandle<()>,
     ) {
@@ -147,21 +195,9 @@ impl<TEvent, TError> ReceiverRuntime<TEvent, TError> {
 pub(crate) struct BackpressureTracker {
     event_queue_drop_total: u64,
     dropped_since_last_report: u64,
-    /// Reserves the next available slot for an event after a warning.
-    event_due: bool,
 }
 
 impl BackpressureTracker {
-    /// Creates a new tracker with specified initial values (test-only).
-    #[cfg(test)]
-    pub(crate) fn new(event_queue_drop_total: u64, dropped_since_last_report: u64) -> Self {
-        Self {
-            event_queue_drop_total,
-            dropped_since_last_report,
-            event_due: false,
-        }
-    }
-
     /// Returns the total number of events dropped due to queue overflow.
     pub(crate) fn event_queue_drop_total(&self) -> u64 {
         self.event_queue_drop_total
@@ -170,24 +206,6 @@ impl BackpressureTracker {
     /// Returns the number of events dropped since the last warning report.
     pub(crate) fn dropped_since_last_report(&self) -> u64 {
         self.dropped_since_last_report
-    }
-
-    /// Returns true if there are drops pending a warning report.
-    pub(crate) fn has_pending_report(&self) -> bool {
-        self.dropped_since_last_report > 0
-    }
-
-    /// Clears the pending report counter after emitting a warning.
-    pub(crate) fn clear_pending_report(&mut self) {
-        self.dropped_since_last_report = 0;
-    }
-
-    /// Records a send failure, incrementing counters if due to a full queue.
-    pub(crate) fn record_send_failure<T>(&mut self, err: TrySendError<T>) {
-        if matches!(err, TrySendError::Full(_)) {
-            self.event_queue_drop_total = self.event_queue_drop_total.saturating_add(1);
-            self.dropped_since_last_report = self.dropped_since_last_report.saturating_add(1);
-        }
     }
 }
 
@@ -202,7 +220,7 @@ pub(crate) fn try_send_with_backpressure_warning<
     FOnWarningSent,
     FOnDrop,
 >(
-    event_tx: &mpsc::Sender<Result<TEvent, TError>>,
+    event_tx: &EventSender<Result<TEvent, TError>>,
     event: Result<TEvent, TError>,
     tracker: &mut BackpressureTracker,
     build_warning: FBuildWarning,
@@ -211,33 +229,23 @@ pub(crate) fn try_send_with_backpressure_warning<
 ) where
     FBuildWarning: FnOnce(&BackpressureTracker) -> TEvent,
     FOnWarningSent: FnOnce(),
-    FOnDrop: FnMut(&BackpressureTracker),
+    FOnDrop: FnOnce(&BackpressureTracker),
 {
-    let mut on_drop = on_drop;
-    // Each receiver has a single event producer, so the consumer can only free more slots.
-    let slots = event_tx.capacity();
-    if tracker.has_pending_report()
-        && (slots >= 2 || (slots == 1 && event_tx.max_capacity() == 1 && !tracker.event_due))
-    {
-        let warning = build_warning(tracker);
-        match event_tx.try_send(Ok(warning)) {
-            Ok(()) => {
-                tracker.event_due = true;
-                tracker.clear_pending_report();
+    match event_tx.data.try_send(event) {
+        Ok(()) => {
+            if tracker.dropped_since_last_report > 0
+                && let Ok(slot) = event_tx.warning.try_reserve()
+            {
+                slot.send(Ok(build_warning(tracker)));
+                tracker.dropped_since_last_report = 0;
                 on_warning_sent();
             }
-            Err(err) => {
-                tracker.record_send_failure(err);
-                on_drop(tracker);
-            }
         }
-    }
-
-    match event_tx.try_send(event) {
-        Ok(()) => tracker.event_due = false,
-        Err(err) => {
-            tracker.record_send_failure(err);
+        Err(TrySendError::Full(_)) => {
+            tracker.event_queue_drop_total = tracker.event_queue_drop_total.saturating_add(1);
+            tracker.dropped_since_last_report = tracker.dropped_since_last_report.saturating_add(1);
             on_drop(tracker);
         }
+        Err(TrySendError::Closed(_)) => {}
     }
 }

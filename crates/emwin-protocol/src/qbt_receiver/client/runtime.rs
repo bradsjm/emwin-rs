@@ -10,17 +10,17 @@ use crate::qbt_receiver::protocol::auth::{REAUTH_INTERVAL_SECS, build_logon_mess
 use crate::qbt_receiver::protocol::codec::{QbtFrameDecoder, QbtProtocolDecoder};
 use crate::qbt_receiver::protocol::model::{QbtAuthMessage, QbtFrameEvent, QbtProtocolWarning};
 use crate::runtime_support::{
-    lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
+    EventSender, lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 /// Rotates endpoints until shutdown interrupts a connection, session or retry.
 pub(super) async fn run_connection_loop(
     config: QbtReceiverConfig,
-    event_tx: mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
+    event_tx: EventSender<Result<QbtReceiverEvent, QbtReceiverError>>,
     mut shutdown_rx: watch::Receiver<bool>,
     handlers: Vec<QbtReceiverEventHandler>,
     telemetry_sink: Arc<Mutex<QbtReceiverTelemetrySnapshot>>,
@@ -35,7 +35,7 @@ pub(super) async fn run_connection_loop(
         try_send_event(&event_tx, Err(err), &mut telemetry);
     }
     sync_active_servers(&mut telemetry, &server_list);
-    emit_telemetry(event_tx.clone(), &mut telemetry, &telemetry_sink);
+    emit_telemetry(&event_tx, &mut telemetry, &telemetry_sink);
 
     let mut attempts_in_pass = 0usize;
     while !shutdown_requested(&shutdown_rx) {
@@ -143,7 +143,8 @@ pub(super) async fn run_connection_loop(
 
 struct ConnectedSessionContext<'a> {
     config: &'a QbtReceiverConfig,
-    event_tx: &'a mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
+    /// Forwards frames and reports on separate queues.
+    event_tx: &'a EventSender<Result<QbtReceiverEvent, QbtReceiverError>>,
     shutdown_rx: &'a mut watch::Receiver<bool>,
     handlers: &'a [QbtReceiverEventHandler],
     server_list: &'a mut ServerListManager,
@@ -259,7 +260,7 @@ async fn run_connected_session(
                                             try_send_event(ctx.event_tx, Err(err), ctx.telemetry);
                                         } else {
                                             emit_telemetry(
-                                                ctx.event_tx.clone(),
+                                                ctx.event_tx,
                                                 ctx.telemetry,
                                                 ctx.telemetry_sink,
                                             );
@@ -306,8 +307,9 @@ async fn run_connected_session(
     }
 }
 
+/// Invokes handlers and forwards frames to the event queue.
 pub(super) fn dispatch_events(
-    event_tx: &mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
+    event_tx: &EventSender<Result<QbtReceiverEvent, QbtReceiverError>>,
     handlers: &[QbtReceiverEventHandler],
     events: Vec<QbtFrameEvent>,
     telemetry: &mut RuntimeTelemetry,
@@ -385,8 +387,9 @@ fn sync_active_servers(telemetry: &mut RuntimeTelemetry, server_list: &ServerLis
     telemetry.snapshot.active_servers = server_list.endpoint_count();
 }
 
+/// Sends the latest snapshot without cloning the queue.
 fn emit_telemetry(
-    event_tx: mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
+    event_tx: &EventSender<Result<QbtReceiverEvent, QbtReceiverError>>,
     telemetry: &mut RuntimeTelemetry,
     telemetry_sink: &Arc<Mutex<QbtReceiverTelemetrySnapshot>>,
 ) {
@@ -395,7 +398,7 @@ fn emit_telemetry(
         .telemetry_events_emitted_total
         .saturating_add(1);
     try_send_event(
-        &event_tx,
+        event_tx,
         Ok(QbtReceiverEvent::Telemetry(telemetry.snapshot.clone())),
         telemetry,
     );
@@ -417,8 +420,9 @@ fn apply_server_list_update(
     Ok(())
 }
 
+/// Accounts for dropped events and enqueues QBT reports separately.
 pub(super) fn try_send_event(
-    event_tx: &mpsc::Sender<Result<QbtReceiverEvent, QbtReceiverError>>,
+    event_tx: &EventSender<Result<QbtReceiverEvent, QbtReceiverError>>,
     event: Result<QbtReceiverEvent, QbtReceiverError>,
     telemetry: &mut RuntimeTelemetry,
 ) {

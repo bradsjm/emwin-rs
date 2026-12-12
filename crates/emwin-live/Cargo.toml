@@ -34,5 +34,7 @@ test-support = []
 workspace = true
 
 [dev-dependencies]
+# Advance the five-minute cleanup interval under a controlled clock.
+tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 sqlx.workspace = true

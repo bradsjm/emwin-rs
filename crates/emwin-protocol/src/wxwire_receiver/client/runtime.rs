@@ -4,7 +4,7 @@ use super::{
     WxWireReceiverEventHandler, WxWireReceiverResult, WxWireReceiverTelemetrySnapshot,
 };
 use crate::runtime_support::{
-    lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
+    EventSender, lock_unpoisoned, shutdown_requested, try_send_with_backpressure_warning,
 };
 use crate::wxwire_receiver::codec::{WxWireDecoder, WxWireFrameDecoder};
 use crate::wxwire_receiver::config::WXWIRE_PRIMARY_HOST;
@@ -18,7 +18,7 @@ use tracing::warn;
 /// Runs the transport and cancels pending handshakes when shutdown starts.
 pub(super) async fn run_weather_wire_loop(
     config: WxWireReceiverConfig,
-    event_tx: mpsc::Sender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
+    event_tx: EventSender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
     mut ingress_rx: mpsc::Receiver<String>,
     mut shutdown_rx: watch::Receiver<bool>,
     handlers: Vec<WxWireReceiverEventHandler>,
@@ -42,8 +42,8 @@ pub(super) async fn run_weather_wire_loop(
     loop {
         if shutdown_requested(&shutdown_rx) {
             telemetry.snapshot.stops_total = telemetry.snapshot.stops_total.saturating_add(1);
-            if let Some(mut connected) = transport.take() {
-                let _ = connected.disconnect().await;
+            if let Some(connected) = transport.take() {
+                disconnect(connected).await;
             }
             try_send_event(
                 &event_tx,
@@ -105,22 +105,15 @@ pub(super) async fn run_weather_wire_loop(
 
         let mut connected_transport = transport.take().expect("checked is_some above");
 
-        enum NextAction {
-            Stay,
-            Shutdown,
-            Reconnect,
-        }
-        let mut action = NextAction::Stay;
+        // A shutdown wakeup returns the transport to the common shutdown path.
+        let mut reconnect = false;
 
         {
             let next_stanza = connected_transport.next_stanza();
             tokio::pin!(next_stanza);
 
             tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    telemetry.snapshot.stops_total = telemetry.snapshot.stops_total.saturating_add(1);
-                    action = NextAction::Shutdown;
-                }
+                _ = shutdown_rx.changed() => {}
                 _ = telemetry_tick.tick() => {
                     telemetry.snapshot.telemetry_events_emitted_total = telemetry
                         .snapshot
@@ -186,7 +179,7 @@ pub(super) async fn run_weather_wire_loop(
                             });
                             dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
                             update_telemetry_sink(&telemetry_sink, &telemetry);
-                            action = NextAction::Reconnect;
+                            reconnect = true;
                         }
                         Err(_) => {
                             if last_message_time.elapsed() >= Duration::from_secs(config.idle_timeout_secs) {
@@ -208,39 +201,34 @@ pub(super) async fn run_weather_wire_loop(
             }
         }
 
-        match action {
-            NextAction::Stay => {
-                transport = Some(connected_transport);
-            }
-            NextAction::Shutdown => {
-                let _ = connected_transport.disconnect().await;
-                try_send_event(
-                    &event_tx,
-                    Ok(WxWireReceiverEvent::Disconnected),
-                    &mut telemetry,
-                );
-                update_telemetry_sink(&telemetry_sink, &telemetry);
-                return;
-            }
-            NextAction::Reconnect => {
-                telemetry.snapshot.reconnect_attempts_total = telemetry
-                    .snapshot
-                    .reconnect_attempts_total
-                    .saturating_add(1);
-                let _ = connected_transport.disconnect().await;
-                try_send_event(
-                    &event_tx,
-                    Ok(WxWireReceiverEvent::Disconnected),
-                    &mut telemetry,
-                );
-                update_telemetry_sink(&telemetry_sink, &telemetry);
-                if wait_reconnect_backoff(&mut shutdown_rx, reconnect_backoff).await {
-                    continue;
-                }
-                reconnect_backoff =
-                    (reconnect_backoff.saturating_mul(2)).min(RECONNECT_BACKOFF_MAX);
-            }
+        if !reconnect {
+            transport = Some(connected_transport);
+            continue;
         }
+        telemetry.snapshot.reconnect_attempts_total = telemetry
+            .snapshot
+            .reconnect_attempts_total
+            .saturating_add(1);
+        disconnect(connected_transport).await;
+        try_send_event(
+            &event_tx,
+            Ok(WxWireReceiverEvent::Disconnected),
+            &mut telemetry,
+        );
+        update_telemetry_sink(&telemetry_sink, &telemetry);
+        if wait_reconnect_backoff(&mut shutdown_rx, reconnect_backoff).await {
+            continue;
+        }
+        reconnect_backoff = (reconnect_backoff.saturating_mul(2)).min(RECONNECT_BACKOFF_MAX);
+    }
+}
+
+/// Releases the transport even when the peer never finishes the close handshake.
+async fn disconnect(mut transport: Box<dyn WxWireTransport>) {
+    match tokio::time::timeout(Duration::from_secs(5), transport.disconnect()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(_)) => warn!("wxwire disconnect failed"),
+        Err(_) => warn!("wxwire disconnect timed out"),
     }
 }
 
@@ -286,8 +274,9 @@ pub(super) fn default_transport_factory(
     })
 }
 
+/// Invokes handlers and forwards decoded Weather Wire frames.
 fn dispatch_frame_events(
-    event_tx: &mpsc::Sender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
+    event_tx: &EventSender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
     handlers: &[WxWireReceiverEventHandler],
     frame_events: Vec<WxWireReceiverFrameEvent>,
     telemetry: &mut RuntimeTelemetry,
@@ -324,8 +313,9 @@ fn dispatch_frame_events(
     }
 }
 
+/// Accounts for dropped events and enqueues Weather Wire reports separately.
 pub(super) fn try_send_event(
-    event_tx: &mpsc::Sender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
+    event_tx: &EventSender<Result<WxWireReceiverEvent, WxWireReceiverError>>,
     event: Result<WxWireReceiverEvent, WxWireReceiverError>,
     telemetry: &mut RuntimeTelemetry,
 ) {

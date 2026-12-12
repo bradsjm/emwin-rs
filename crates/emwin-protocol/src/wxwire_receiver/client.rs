@@ -1,5 +1,5 @@
 use crate::runtime_support::{
-    BackpressureTracker, ReceiverEventStream, ReceiverRuntime, lock_unpoisoned,
+    BackpressureTracker, ReceiverEventStream, ReceiverRuntime, event_channel, lock_unpoisoned,
 };
 use crate::wxwire_receiver::config::WxWireReceiverConfig;
 use crate::wxwire_receiver::error::{
@@ -222,7 +222,8 @@ impl WxWireReceiverClient for WxWireReceiver {
             return Err(WxWireLifecycleError::AlreadyRunning.into());
         }
 
-        let (event_tx, event_rx) = mpsc::channel(self.config.event_channel_capacity);
+        // Reserve the configured capacity for data, independent of drop reports.
+        let (event_tx, event_rx) = event_channel(self.config.event_channel_capacity);
         let (ingress_tx, ingress_rx) = mpsc::channel(self.config.inbound_channel_capacity);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -270,7 +271,7 @@ impl WxWireReceiverClient for WxWireReceiver {
     }
 }
 
-// Explicit disconnect tests miss a blocked connection or a retry after the owner drops.
+// Explicit stop has its own deadline. Only drop tests catch a detached task retaining a hung transport.
 // A deferred warning is not a lost event. Full-queue checks alone miss last-slot starvation.
 #[cfg(test)]
 mod tests {
@@ -279,7 +280,7 @@ mod tests {
         TransportFactory, UnstableWxWireReceiverIngress, WxWireReceiver, WxWireReceiverClient,
         WxWireReceiverConfig, WxWireReceiverEvent, WxWireReceiverEventHandler,
     };
-    use crate::runtime_support::BackpressureTracker;
+    use crate::runtime_support::event_channel;
     use crate::wxwire_receiver::error::{WxWireLifecycleError, WxWireTransportError};
     use crate::wxwire_receiver::model::{WxWireReceiverFrameEvent, WxWireReceiverWarning};
     use crate::wxwire_receiver::transport::WxWireTransport;
@@ -311,58 +312,6 @@ mod tests {
             >,
         > {
             Box::pin(async move {
-                self.rx.recv().await.ok_or_else(|| {
-                    crate::wxwire_receiver::error::WxWireTransportError::StreamEnded.into()
-                })
-            })
-        }
-
-        fn disconnect<'a>(
-            &'a mut self,
-        ) -> Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = crate::wxwire_receiver::error::WxWireReceiverResult<()>,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async { Ok(()) })
-        }
-    }
-
-    #[derive(Debug)]
-    struct FlakyTransport {
-        label: String,
-        rx: mpsc::Receiver<String>,
-        fail_once: bool,
-    }
-
-    impl WxWireTransport for FlakyTransport {
-        fn label(&self) -> String {
-            self.label.clone()
-        }
-
-        fn next_stanza<'a>(
-            &'a mut self,
-        ) -> Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = crate::wxwire_receiver::error::WxWireReceiverResult<String>,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async move {
-                if self.fail_once {
-                    self.fail_once = false;
-                    return Err(
-                        crate::wxwire_receiver::error::WxWireTransportError::ReadFailed(
-                            "simulated socket failure".to_string(),
-                        )
-                        .into(),
-                    );
-                }
                 self.rx.recv().await.ok_or_else(|| {
                     crate::wxwire_receiver::error::WxWireTransportError::StreamEnded.into()
                 })
@@ -585,103 +534,103 @@ mod tests {
         assert!(attempts.load(Ordering::SeqCst) >= 2);
     }
 
-    #[tokio::test]
-    async fn transport_error_emits_disconnected_and_reconnects() {
+    #[tokio::test(start_paused = true)]
+    async fn transport_error_reconnects_even_when_disconnect_hangs() {
         let attempts = Arc::new(AtomicUsize::new(0));
-        let attempts_for_factory = Arc::clone(&attempts);
-        let factory: TransportFactory = Arc::new(
-            move |_username, _password, _connect_timeout, _write_timeout| {
-                let current = attempts_for_factory.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async move {
-                    let (tx, rx) = mpsc::channel(8);
-                    let stanza = "<message xmlns='jabber:client' type='groupchat'><body>S</body><x xmlns='nwws-oi' id='id1' issue='2026-03-05T00:00:00Z' ttaaii='NOUS41' cccc='KOKX' awipsid='AFDOKX'>line</x></message>";
-                    let _ = tx.try_send(stanza.to_string());
-                    if current == 0 {
-                        Ok(Box::new(FlakyTransport {
-                            label: "flaky".to_string(),
-                            rx,
-                            fail_once: true,
-                        }) as Box<dyn WxWireTransport>)
-                    } else {
-                        Ok(Box::new(MockTransport {
-                            label: "reconnected".to_string(),
-                            rx,
-                        }) as Box<dyn WxWireTransport>)
-                    }
-                })
-            },
-        );
-
+        let count = Arc::clone(&attempts);
+        let factory: TransportFactory = Arc::new(move |_, _, _, _| {
+            let fail_read = count.fetch_add(1, Ordering::SeqCst) == 0;
+            Box::pin(async move {
+                Ok(Box::new(HangingDisconnectTransport { fail_read }) as Box<dyn WxWireTransport>)
+            })
+        });
         let mut client = WxWireReceiver::builder(valid_config())
             .with_transport_factory(factory)
             .build()
-            .expect("client should build");
-        client.start().expect("client should start");
-
-        let mut events = client.events().expect("events should be available");
-        let mut saw_disconnected = false;
-        let mut saw_reconnected = false;
-        for _ in 0..60 {
-            if let Ok(Some(Ok(event))) =
-                tokio::time::timeout(Duration::from_millis(100), events.next()).await
-            {
-                match event {
-                    WxWireReceiverEvent::Disconnected => {
-                        saw_disconnected = true;
-                    }
-                    WxWireReceiverEvent::Connected(label) if label == "reconnected" => {
-                        saw_reconnected = true;
-                        break;
-                    }
-                    _ => {}
-                }
-            }
-        }
-
-        drop(events);
-        client.stop().await.expect("stop should succeed");
-        assert!(saw_disconnected);
-        assert!(saw_reconnected);
-        assert!(attempts.load(Ordering::SeqCst) >= 2);
+            .expect("build client");
+        client.start().expect("start receiver");
+        let mut events = client.events().expect("events");
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Connected(_)))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Frame(
+                WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError { .. })
+            )))
+        ));
+        let disconnected = tokio::time::timeout(Duration::from_secs(6), events.next())
+            .await
+            .expect("disconnect must end");
+        assert!(matches!(
+            disconnected,
+            Some(Ok(WxWireReceiverEvent::Disconnected))
+        ));
+        assert!(matches!(
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Connected(_)))
+        ));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 
-    #[test]
-    fn backpressure_defers_warning_when_only_one_slot_is_free() {
-        let (tx, mut rx) = mpsc::channel(2);
-        tx.try_send(Ok(WxWireReceiverEvent::Connected("seed".into())))
-            .expect("seed queue");
-        tx.try_send(Ok(WxWireReceiverEvent::Disconnected))
-            .expect("channel should accept initial event");
-
+    #[tokio::test]
+    async fn backpressure_never_displaces_files_in_a_single_slot_queue() {
+        use crate::wxwire_receiver::codec::{WxWireDecoder, WxWireFrameDecoder};
+        let (tx, mut rx) = event_channel(1);
         let mut telemetry = super::RuntimeTelemetry::default();
-        telemetry.snapshot.event_queue_drop_total = 7;
-        telemetry.backpressure = BackpressureTracker::new(7, 3);
-
-        try_send_event(&tx, Ok(WxWireReceiverEvent::Disconnected), &mut telemetry);
-
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 8);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 4);
+        for _ in 0..2 {
+            try_send_event(&tx, Ok(WxWireReceiverEvent::Disconnected), &mut telemetry);
+        }
         assert!(matches!(
-            rx.try_recv(),
-            Ok(Ok(WxWireReceiverEvent::Connected(_)))
+            rx.recv().await,
+            Some(Ok(WxWireReceiverEvent::Disconnected))
         ));
-        try_send_event(
-            &tx,
-            Ok(WxWireReceiverEvent::Connected("next".into())),
-            &mut telemetry,
-        );
-
-        let queued = rx.try_recv().expect("original event should remain");
-        assert!(matches!(queued, Ok(WxWireReceiverEvent::Disconnected)));
-        assert!(
-            matches!(rx.try_recv(), Ok(Ok(WxWireReceiverEvent::Connected(label))) if label == "next")
-        );
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 8);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 4);
+        for id in ["one", "two", "three"] {
+            let stanza = format!(
+                "<message type='groupchat'><x xmlns='nwws-oi' id='{id}' issue='2026-03-05T00:00:00Z' ttaaii='NOUS41' cccc='KOKX' awipsid='AFDOKX'>line</x></message>"
+            );
+            let file = WxWireDecoder
+                .feed(&stanza)
+                .expect("decode")
+                .pop()
+                .expect("file");
+            try_send_event(&tx, Ok(WxWireReceiverEvent::Frame(file)), &mut telemetry);
+            let Some(Ok(WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::File(file)))) =
+                rx.recv().await
+            else {
+                panic!("expected a recovered file");
+            };
+            assert_eq!(file.id, id);
+            try_send_event(
+                &tx,
+                Ok(WxWireReceiverEvent::Telemetry(Default::default())),
+                &mut telemetry,
+            );
+            assert!(matches!(
+                rx.recv().await,
+                Some(Ok(WxWireReceiverEvent::Telemetry(_)))
+            ));
+        }
+        drop(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Ok(WxWireReceiverEvent::Frame(
+                WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::BackpressureDrop {
+                    dropped_since_last_report: 1,
+                    total_dropped_events: 1,
+                })
+            )))
+        ));
+        assert!(rx.recv().await.is_none());
+        assert_eq!(telemetry.snapshot.event_queue_drop_total, 1);
+        assert_eq!(telemetry.snapshot.warning_events_total, 1);
     }
 
     #[derive(Debug)]
-    struct HangingDisconnectTransport;
+    struct HangingDisconnectTransport {
+        fail_read: bool,
+    }
 
     impl WxWireTransport for HangingDisconnectTransport {
         fn label(&self) -> String {
@@ -698,10 +647,10 @@ mod tests {
                     + 'a,
             >,
         > {
-            Box::pin(async move {
-                futures::future::pending::<()>().await;
-                unreachable!()
-            })
+            if self.fail_read {
+                return Box::pin(async { Err(WxWireTransportError::StreamEnded.into()) });
+            }
+            Box::pin(std::future::pending())
         }
 
         fn disconnect<'a>(
@@ -714,34 +663,49 @@ mod tests {
                     + 'a,
             >,
         > {
-            Box::pin(async move {
-                futures::future::pending::<()>().await;
-                unreachable!()
-            })
+            Box::pin(std::future::pending())
         }
     }
 
-    #[tokio::test]
-    async fn stop_returns_shutdown_timeout_when_transport_hangs() {
-        let factory: TransportFactory = Arc::new(
-            move |_username, _password, _connect_timeout, _write_timeout| {
-                Box::pin(async move {
-                    Ok(Box::new(HangingDisconnectTransport) as Box<dyn WxWireTransport>)
-                })
-            },
-        );
-
+    fn connected_client_with_hanging_disconnect() -> WxWireReceiver {
+        let factory: TransportFactory = Arc::new(|_, _, _, _| {
+            Box::pin(async {
+                Ok(Box::new(HangingDisconnectTransport { fail_read: false })
+                    as Box<dyn WxWireTransport>)
+            })
+        });
         let mut client = WxWireReceiver::builder(valid_config())
             .with_transport_factory(factory)
             .build()
-            .expect("client should build");
-        client.start().expect("client should start");
-        let mut events = client.events().expect("events should be available");
-        let connected = tokio::time::timeout(Duration::from_millis(100), events.next())
-            .await
-            .expect("connected event should arrive before timeout");
+            .expect("build client");
+        client.start().expect("start receiver");
+        client
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dropping_connected_client_closes_stream_even_when_disconnect_hangs() {
+        let mut client = connected_client_with_hanging_disconnect();
+        let mut events = client.events().expect("events");
         assert!(matches!(
-            connected,
+            events.next().await,
+            Some(Ok(WxWireReceiverEvent::Connected(_)))
+        ));
+        drop(client);
+        let remaining = tokio::time::timeout(Duration::from_secs(6), events.collect::<Vec<_>>())
+            .await
+            .expect("disconnect must release the event sender");
+        assert!(matches!(
+            remaining.as_slice(),
+            [Ok(WxWireReceiverEvent::Disconnected)]
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_returns_shutdown_timeout_when_transport_hangs() {
+        let mut client = connected_client_with_hanging_disconnect();
+        let mut events = client.events().expect("events");
+        assert!(matches!(
+            events.next().await,
             Some(Ok(WxWireReceiverEvent::Connected(_)))
         ));
 

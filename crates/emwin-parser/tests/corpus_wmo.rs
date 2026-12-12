@@ -1,5 +1,6 @@
 //! WMO enrichment must preserve reports, their order, and each group's conditions.
-//! Routing checks alone miss panics on damaged winds, dropped stations, and truncated visibility.
+//! Routing checks alone miss damaged winds, leading text that hides explicit reports, and
+//! remark pressures mistaken for visibility in an otherwise wind-only change group.
 
 mod common;
 
@@ -44,7 +45,11 @@ fn aviation_taf_survives_damaged_wind_and_shear() {
 
 #[test]
 fn aviation_mixed_collective_preserves_first_report() {
-    for first in ["", "SPECI "] {
+    for (first, kind) in [
+        ("", MetarReportKind::Metar),
+        ("SPECI ", MetarReportKind::Speci),
+        ("001\nSPECI ", MetarReportKind::Speci),
+    ] {
         let text = format!(
             "SAUS70 KWBC 200400\nMETAR\n\n{first}KMWN 200350Z 31037G65KT 0000=\nSPECI KDSM 200355Z 33007KT 10SM CLR="
         );
@@ -55,11 +60,6 @@ fn aviation_mixed_collective_preserves_first_report() {
             .and_then(ProductArtifact::as_metar)
             .expect("collective")
             .reports;
-        let kind = if first.is_empty() {
-            MetarReportKind::Metar
-        } else {
-            MetarReportKind::Speci
-        };
         assert_eq!(
             reports
                 .iter()
@@ -125,6 +125,23 @@ fn aviation_taf_preserves_visibility_by_group() {
             Some("1000")
         ]
     );
+
+    let result = enrich_product(
+        "TAFMD3.TXT",
+        b"FTXX99 KWBC 172036\nTAF\nTAF YWLM 172013Z 1721/1818 17006KT 9999 \
+          BECMG 1802/1803 15012KT RMK T 24 25 27 26 Q 1012 1011 1010 1011=",
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("YWLM");
+    assert_eq!(taf.initial_conditions.visibility.as_deref(), Some("9999"));
+    assert_eq!(taf.groups.len(), 1);
+    let change = &taf.groups[0];
+    assert_eq!(change.change_kind, TafForecastGroupKind::Becmg);
+    assert_eq!(change.conditions.wind.as_ref().expect("wind").speed_kt, 12);
+    assert_eq!(change.conditions.visibility, None);
 }
 
 #[test]

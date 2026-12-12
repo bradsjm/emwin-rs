@@ -17,11 +17,11 @@ use crate::qbt_receiver::config::QbtReceiverConfig;
 use crate::qbt_receiver::error::{QbtReceiverError, QbtReceiverResult};
 use crate::qbt_receiver::protocol::model::QbtFrameEvent;
 use crate::runtime_support::{
-    BackpressureTracker, ReceiverEventStream, ReceiverRuntime, lock_unpoisoned,
+    BackpressureTracker, ReceiverEventStream, ReceiverRuntime, event_channel, lock_unpoisoned,
 };
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::watch;
 
 use self::runtime::run_connection_loop;
 
@@ -228,7 +228,8 @@ impl QbtReceiverClient for QbtReceiver {
             ));
         }
 
-        let (event_tx, event_rx) = mpsc::channel(EVENT_CHANNEL_CAPACITY);
+        // Reserve the configured capacity for data, independent of drop reports.
+        let (event_tx, event_rx) = event_channel(EVENT_CHANNEL_CAPACITY);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
         let config = self.config.clone();
@@ -264,24 +265,21 @@ impl QbtReceiverClient for QbtReceiver {
 }
 
 // Explicit stop tests miss reconnection after dropping the last owner.
-// A warning cannot keep consuming the last slot. The initial drop alone cannot show starvation.
+// A pending warning cannot displace a frame. A single overflow check misses repeated loss after recovery.
 #[cfg(test)]
 mod tests {
     use super::runtime::{dispatch_events, try_send_event};
-    use super::{
-        QbtReceiver, QbtReceiverClient, QbtReceiverEvent, QbtReceiverTelemetrySnapshot,
-        RuntimeTelemetry,
-    };
+    use super::{QbtReceiver, QbtReceiverClient, QbtReceiverEvent, RuntimeTelemetry};
     use crate::qbt_receiver::client::QbtReceiverEventHandler;
     use crate::qbt_receiver::config::{
         QbtDecodeConfig, QbtReceiverConfig, default_qbt_upstream_servers,
     };
     use crate::qbt_receiver::error::QbtReceiverError;
     use crate::qbt_receiver::protocol::model::{QbtFrameEvent, QbtProtocolWarning, QbtServerList};
-    use crate::runtime_support::BackpressureTracker;
+    use crate::runtime_support::event_channel;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::sync::{mpsc, watch};
+    use tokio::sync::watch;
 
     fn valid_config() -> QbtReceiverConfig {
         QbtReceiverConfig {
@@ -315,165 +313,76 @@ mod tests {
         );
 
         let handlers = vec![bad, good];
-        let (tx, mut rx) = mpsc::channel(16);
+        let (tx, mut rx) = event_channel(16);
         let events = vec![QbtFrameEvent::ServerListUpdate(QbtServerList::default())];
         let mut telemetry = RuntimeTelemetry::default();
 
         dispatch_events(&tx, &handlers, events, &mut telemetry);
 
-        let mut saw_warning = false;
-        let mut saw_frame = false;
-        while let Ok(item) =
-            tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv()).await
-        {
-            match item {
-                Some(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
-                    QbtProtocolWarning::HandlerError { .. },
-                )))) => {
-                    saw_warning = true;
-                }
-                Some(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(_)))) => {
-                    saw_frame = true;
-                }
-                Some(_) => {}
-                None => break,
-            }
-            if saw_warning && saw_frame {
-                break;
-            }
-        }
-
-        assert!(saw_warning);
-        assert!(saw_frame);
+        drop(tx);
+        assert!(matches!(
+            rx.recv().await,
+            Some(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
+                QbtProtocolWarning::HandlerError { .. },
+            ))))
+        ));
+        assert!(matches!(
+            rx.recv().await,
+            Some(Ok(QbtReceiverEvent::Frame(
+                QbtFrameEvent::ServerListUpdate(_)
+            )))
+        ));
         assert_eq!(called_ok.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
-    async fn backpressure_drop_emits_warning_with_counters() {
-        let (tx, mut rx) = mpsc::channel(1);
-        let mut telemetry = RuntimeTelemetry {
-            snapshot: QbtReceiverTelemetrySnapshot {
-                decoder_recovery_events_total: 3,
-                event_queue_drop_total: 0,
-                ..QbtReceiverTelemetrySnapshot::default()
-            },
-            backpressure: BackpressureTracker::default(),
-        };
-
-        tx.try_send(Ok(QbtReceiverEvent::Disconnected))
-            .expect("seed event should fit");
-
-        try_send_event(
-            &tx,
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(
-                QbtServerList::default(),
-            ))),
-            &mut telemetry,
-        );
-
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 1);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 1);
-
-        let _ = rx.recv().await;
-
-        try_send_event(
-            &tx,
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(
-                QbtServerList::default(),
-            ))),
-            &mut telemetry,
-        );
-
-        let warning_item = tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv())
-            .await
-            .expect("warning should be emitted before timeout")
-            .expect("channel should still be open");
-
-        match warning_item {
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
-                QbtProtocolWarning::BackpressureDrop {
-                    dropped_since_last_report,
-                    total_dropped_events,
-                    decoder_recovery_events,
-                },
-            ))) => {
-                assert_eq!(dropped_since_last_report, 1);
-                assert_eq!(total_dropped_events, 1);
+    async fn backpressure_reports_only_real_drops_and_preserves_every_recovered_frame() {
+        for capacity in [1, 4] {
+            let (tx, mut rx) = event_channel(capacity);
+            let mut telemetry = RuntimeTelemetry::default();
+            telemetry.snapshot.decoder_recovery_events_total = 3;
+            for (drops, total) in [(2, 2), (1, 3)] {
+                for _ in 0..capacity + drops {
+                    try_send_event(&tx, Ok(QbtReceiverEvent::Disconnected), &mut telemetry);
+                }
+                for _ in 0..capacity {
+                    assert!(matches!(
+                        rx.recv().await,
+                        Some(Ok(QbtReceiverEvent::Disconnected))
+                    ));
+                }
+                for _ in 0..4 {
+                    try_send_event(
+                        &tx,
+                        Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(
+                            QbtServerList::default(),
+                        ))),
+                        &mut telemetry,
+                    );
+                    assert!(matches!(
+                        rx.recv().await,
+                        Some(Ok(QbtReceiverEvent::Frame(
+                            QbtFrameEvent::ServerListUpdate(_)
+                        )))
+                    ));
+                }
+                let Some(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
+                    QbtProtocolWarning::BackpressureDrop {
+                        dropped_since_last_report,
+                        total_dropped_events,
+                        decoder_recovery_events,
+                    },
+                )))) = futures::FutureExt::now_or_never(rx.recv()).expect("warning queued")
+                else {
+                    panic!("expected backpressure warning");
+                };
+                assert_eq!(dropped_since_last_report, drops as u64);
+                assert_eq!(total_dropped_events, total);
                 assert_eq!(decoder_recovery_events, 3);
+                assert_eq!(telemetry.snapshot.event_queue_drop_total, total);
             }
-            other => panic!("expected backpressure warning, got {other:?}"),
+            assert_eq!(telemetry.snapshot.backpressure_warning_emitted_total, 2);
         }
-
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 2);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 1);
-
-        for total in 2..=4 {
-            try_send_event(&tx, Ok(QbtReceiverEvent::Disconnected), &mut telemetry);
-            assert!(matches!(
-                rx.try_recv(),
-                Ok(Ok(QbtReceiverEvent::Disconnected))
-            ));
-            try_send_event(&tx, Ok(QbtReceiverEvent::Disconnected), &mut telemetry);
-            assert!(
-                matches!(rx.try_recv(), Ok(Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
-                QbtProtocolWarning::BackpressureDrop { total_dropped_events, dropped_since_last_report: 1, .. }
-            )))) if total_dropped_events == total)
-            );
-            assert_eq!(telemetry.snapshot.event_queue_drop_total, total + 1);
-        }
-    }
-
-    #[tokio::test]
-    async fn backpressure_drop_warning_reports_and_resets_window() {
-        let (tx, mut rx) = mpsc::channel(4);
-        let mut telemetry = RuntimeTelemetry {
-            snapshot: QbtReceiverTelemetrySnapshot {
-                decoder_recovery_events_total: 5,
-                event_queue_drop_total: 7,
-                ..QbtReceiverTelemetrySnapshot::default()
-            },
-            backpressure: BackpressureTracker::new(7, 2),
-        };
-
-        try_send_event(
-            &tx,
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(
-                QbtServerList::default(),
-            ))),
-            &mut telemetry,
-        );
-
-        assert_eq!(telemetry.snapshot.event_queue_drop_total, 7);
-        assert_eq!(telemetry.backpressure.dropped_since_last_report(), 0);
-
-        let first = tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv())
-            .await
-            .expect("first item should arrive")
-            .expect("first item should exist");
-        let second = tokio::time::timeout(std::time::Duration::from_millis(50), rx.recv())
-            .await
-            .expect("second item should arrive")
-            .expect("second item should exist");
-
-        match first {
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::Warning(
-                QbtProtocolWarning::BackpressureDrop {
-                    dropped_since_last_report,
-                    total_dropped_events,
-                    decoder_recovery_events,
-                },
-            ))) => {
-                assert_eq!(dropped_since_last_report, 2);
-                assert_eq!(total_dropped_events, 7);
-                assert_eq!(decoder_recovery_events, 5);
-            }
-            other => panic!("expected first item to be warning, got {other:?}"),
-        }
-
-        assert!(matches!(
-            second,
-            Ok(QbtReceiverEvent::Frame(QbtFrameEvent::ServerListUpdate(_)))
-        ));
     }
 
     #[tokio::test]
@@ -518,7 +427,7 @@ mod tests {
         let mut client = QbtReceiver::builder(valid_config())
             .build()
             .expect("client should build");
-        let (_event_tx, event_rx) = mpsc::channel(1);
+        let (_event_tx, event_rx) = event_channel(1);
         let (shutdown_tx, _shutdown_rx) = watch::channel(false);
         let join_handle = tokio::spawn(async move {
             futures::future::pending::<()>().await;

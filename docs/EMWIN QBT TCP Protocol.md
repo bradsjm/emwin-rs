@@ -342,10 +342,10 @@ channel full:
   -> defer Warning(BackpressureDrop) until space is available
 ```
 
-When two slots are free, the receiver sends the pending warning before the next event.
-When only one slot is free, the event takes priority. A queue of capacity one can send
-one warning instead, but must deliver a regular event before another warning.
-Deferred warnings do not increase the drop counters.
+After a successful send, the receiver puts any pending drop report in a separate
+one-slot queue. If that slot is full, the receiver counts further drops for the next report.
+The stream delivers queued events before reports. Reports never use event capacity
+or increase the drop counters.
 
 Reconnect/survivability behavior:
 

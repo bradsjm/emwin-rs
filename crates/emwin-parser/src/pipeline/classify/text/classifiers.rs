@@ -89,12 +89,12 @@ pub(crate) fn classify_text_metar(
                 .trim_start_matches(|ch: char| ch.is_whitespace() || ch == '=');
             // Keep explicitly marked bulletins borrowed, including joined markers like METARKMWN.
             let restored;
-            // A later SPECI must not suppress the kind of an earlier bare report.
+            // Seed the kind for bare stations without masking a marker after non-report text.
             let bulletin_text = if matches!(context.header.afos.as_str(), "METAR" | "SPECI")
                 && !first.starts_with("METAR")
                 && !first.starts_with("SPECI")
             {
-                restored = format!("{} {}", context.header.afos, first);
+                restored = format!("{}={}", context.header.afos, first);
                 &restored
             } else {
                 context.body_text

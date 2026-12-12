@@ -261,16 +261,20 @@ fn parse_taf_prefix(input: &mut &str) -> Option<Preamble> {
     Some(preamble)
 }
 
+/// Splits only the forecast portion into initial conditions and change groups.
 fn parse_forecast_groups(remainder: &str) -> (TafConditions, Vec<TafForecastGroup>) {
     if remainder.is_empty() {
         return (TafConditions::default(), Vec::new());
     }
 
-    let tokens = remainder.split_whitespace().collect::<Vec<_>>();
     let mut segments = Vec::<Vec<&str>>::new();
     let mut current = Vec::new();
 
-    for token in tokens {
+    // Remarks can contain both four-digit pressures and apparent group markers.
+    for token in remainder
+        .split_whitespace()
+        .take_while(|token| *token != "RMK")
+    {
         if is_group_marker(token) && !current.is_empty() {
             segments.push(std::mem::take(&mut current));
         }

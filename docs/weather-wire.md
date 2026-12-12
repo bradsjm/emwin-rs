@@ -34,7 +34,8 @@ Rules:
 
 Stopping or dropping the receiver cancels pending connection attempts and reconnect delays.
 Closing the shutdown channel also terminates the loop. Explicit `stop()` waits up to five seconds
-before aborting a task that has not stopped.
+before aborting a task that has not stopped. On shutdown, drop, or reconnect, the receiver
+releases the transport if disconnect fails or takes more than five seconds.
 
 ## 4. Message Scope and Filtering
 
@@ -85,10 +86,10 @@ Weather Wire emits full-file events only. It does not emit chunk/segment data ev
 3. Runtime emits `Warning::BackpressureDrop` with window and total counters.
 4. Handler failures are isolated and converted to `Warning::HandlerError`.
 
-When two slots are free, the receiver sends the pending warning before the next event.
-When only one slot is free, the event takes priority. A queue of capacity one can send
-one warning instead, but must deliver a regular event before another warning.
-Deferred warnings do not increase the drop counters.
+After a successful send, the receiver puts any pending drop report in a separate
+one-slot queue. If that slot is full, the receiver counts further drops for the next report.
+The stream delivers queued events before reports. Reports never use event capacity
+or increase the drop counters.
 
 ## 8. Idle Timeout
 
