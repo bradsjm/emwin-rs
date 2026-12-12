@@ -1,16 +1,16 @@
 use super::super::prepare::{
-    PendingIncidentChange, PreparedProduct, ProductHvtecRow, ProductIssueRow, ProductPolygonRow,
-    ProductSearchPointRow, ProductTimeMotLocRow, ProductUgcAreaRow, ProductVtecRow,
-    ProductWindHailRow,
+    PreparedProduct, ProductHvtecRow, ProductIssueRow, ProductPolygonRow, ProductSearchPointRow,
+    ProductTimeMotLocRow, ProductUgcAreaRow, ProductVtecRow, ProductWindHailRow,
 };
-use super::super::{PersistResult, Postgres, QueryBuilder};
+use super::super::{IncidentChange, PersistResult, Postgres, QueryBuilder};
 use sqlx::Transaction;
 
+/// Replace dependent data and return only the incident projections updated by the product.
 pub(super) async fn replace_children(
     tx: &mut Transaction<'_, Postgres>,
     product_id: i64,
     prepared: &PreparedProduct,
-) -> PersistResult<Vec<PendingIncidentChange>> {
+) -> PersistResult<Vec<IncidentChange>> {
     for table in [
         "product_issues",
         "product_vtec",

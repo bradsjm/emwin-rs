@@ -75,6 +75,8 @@ pub struct PostgresMetadataSink {
     pool_init: Arc<AsyncMutex<()>>,
     reconnect_pending: Arc<AtomicBool>,
     blob_reader: Arc<StorageBlobReader>,
+    // Serialize incident mutations through publication for subscribers of every sink clone.
+    incident_publication: Arc<AsyncMutex<()>>,
     incident_change_tx: broadcast::Sender<IncidentChange>,
 }
 
@@ -88,6 +90,7 @@ impl PostgresMetadataSink {
             pool_init: Arc::new(AsyncMutex::new(())),
             reconnect_pending: Arc::new(AtomicBool::new(false)),
             blob_reader: Arc::new(StorageBlobReader::new()),
+            incident_publication: Arc::new(AsyncMutex::new(())),
             incident_change_tx,
         }
     }

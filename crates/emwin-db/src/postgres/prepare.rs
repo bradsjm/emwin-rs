@@ -1,4 +1,4 @@
-use super::{IncidentChangeAction, IncidentKey, PersistError, PersistResult};
+use super::{IncidentKey, PersistError, PersistResult};
 use crate::metadata::CompletedFileMetadata;
 use crate::writer::{BlobRole, StoredBlob};
 use emwin_parser::{
@@ -101,12 +101,6 @@ pub(super) struct PreparedIncidentUpdate {
     pub(super) start_utc: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) end_utc: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) latest_product_timestamp_utc: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug)]
-pub(super) struct PendingIncidentChange {
-    pub(super) key: IncidentKey,
-    pub(super) action: IncidentChangeAction,
 }
 
 #[derive(Debug)]

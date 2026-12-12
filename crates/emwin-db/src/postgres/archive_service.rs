@@ -23,11 +23,13 @@ impl PostgresMetadataSink {
     ) -> PersistResult<IncidentCleanupResult> {
         let pool = self.ensure_pool().await?;
         // Publish only changes whose status and alert history both committed.
-        let result: PersistResult<Vec<IncidentChange>> = async {
+        let result: PersistResult<IncidentCleanupResult> = async {
+            // Use the same publication order as product commits from other sink clones.
+            let _publication = self.incident_publication.lock().await;
             // Roll back the projection if an event cannot be recorded.
             let mut tx = pool.begin().await?;
             // Use the returned rows without reloading the mutable projection.
-            let rows = sqlx::query(
+            let changes = sqlx::query(
                 "UPDATE incidents
                  SET current_status = 'expired',
                      last_updated_at = now()
@@ -50,37 +52,25 @@ impl PostgresMetadataSink {
                     latest_product_timestamp_utc",
             )
             .bind(now)
+            .map(|row| IncidentChange {
+                action: IncidentChangeAction::Updated,
+                trigger: IncidentChangeTrigger::Cleanup,
+                incident: query::incident_summary_from_row(&row),
+            })
             .fetch_all(&mut *tx)
             .await?;
-            // Retain the exact snapshots sent to alert history.
-            let mut changes = Vec::with_capacity(rows.len());
-            for row in rows {
-                // Expiration updates an existing incident without a new product.
-                let change = IncidentChange {
-                    action: IncidentChangeAction::Updated,
-                    trigger: IncidentChangeTrigger::Cleanup,
-                    incident: query::incident_summary_from_row(&row),
-                };
-                write::insert_incident_source_event(&mut tx, &change).await?;
-                changes.push(change);
-            }
-            tx.commit().await?;
-            Ok(changes)
+            write::insert_incident_source_events(&mut tx, &changes).await?;
+            tx.commit().await.map_err(PersistError::from_commit)?;
+            // Count changes before moving them into the broadcast channel.
+            let expired_count = changes.len() as u64;
+            self.publish_incident_changes(changes);
+            Ok(IncidentCleanupResult { expired_count })
         }
         .await;
-
-        match result {
-            Ok(changes) => {
-                // Count changes before moving them into the broadcast channel.
-                let expired_count = changes.len() as u64;
-                self.publish_incident_changes(changes);
-                Ok(IncidentCleanupResult { expired_count })
-            }
-            Err(err) => {
-                self.handle_runtime_error(&err).await;
-                Err(err)
-            }
+        if let Err(err) = &result {
+            self.handle_runtime_error(err).await;
         }
+        result
     }
 
     pub async fn list_incidents(

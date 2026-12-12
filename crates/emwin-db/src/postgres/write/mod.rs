@@ -4,7 +4,7 @@
 //! incident projection writes used by the metadata sink.
 
 use super::prepare::PreparedProduct;
-use super::{PersistResult, Postgres};
+use super::{IncidentChange, PersistResult, Postgres};
 use crate::metadata::CompletedFileMetadata;
 use sqlx::Transaction;
 
@@ -20,11 +20,12 @@ pub(super) async fn upsert_product(
     product::upsert_product(tx, prepared).await
 }
 
+/// Return incident snapshots from the same transaction as the child rows.
 pub(super) async fn replace_children(
     tx: &mut Transaction<'_, Postgres>,
     product_id: i64,
     prepared: &PreparedProduct,
-) -> PersistResult<Vec<super::prepare::PendingIncidentChange>> {
+) -> PersistResult<Vec<IncidentChange>> {
     children::replace_children(tx, product_id, prepared).await
 }
 
@@ -36,4 +37,4 @@ pub(super) async fn insert_product_source_event(
     alerting::insert_product_source_event(tx, product_id, metadata).await
 }
 
-pub(super) use alerting::{insert_incident_source_event, insert_persisted_incident_events};
+pub(super) use alerting::insert_incident_source_events;

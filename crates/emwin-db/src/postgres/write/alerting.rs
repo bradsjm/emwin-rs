@@ -1,8 +1,4 @@
-use super::super::prepare::PendingIncidentChange;
-use super::super::{
-    IncidentChange, IncidentChangeTrigger, PersistError, PersistResult, Postgres, QueryBuilder,
-    query,
-};
+use super::super::{IncidentChange, PersistError, PersistResult, Postgres, QueryBuilder};
 use crate::metadata::CompletedFileMetadata;
 use chrono::TimeZone;
 use emwin_service::AlertSourceKind;
@@ -57,68 +53,41 @@ pub(super) async fn insert_product_source_event(
     Ok(())
 }
 
-/// Records each changed projection and returns the exact snapshots for publication.
-pub(in crate::postgres) async fn insert_persisted_incident_events(
+/// Batch the snapshots in publication order within the projection's transaction.
+pub(in crate::postgres) async fn insert_incident_source_events(
     tx: &mut Transaction<'_, Postgres>,
-    changes: &[PendingIncidentChange],
-) -> PersistResult<Vec<IncidentChange>> {
-    // Preserve the order of the durable events for subscribers.
-    let mut recorded = Vec::with_capacity(changes.len());
-    for change in changes {
-        let mut builder = QueryBuilder::<Postgres>::new(query::incident_select_sql());
-        builder
-            .push(" WHERE office = ")
-            .push_bind(&change.key.office)
-            .push(" AND phenomena = ")
-            .push_bind(&change.key.phenomena)
-            .push(" AND significance = ")
-            .push_bind(&change.key.significance)
-            .push(" AND etn = ")
-            .push_bind(change.key.etn);
-        let row = builder.build().fetch_one(&mut **tx).await?;
-        // Serialize and publish the same row version.
-        let snapshot = IncidentChange {
-            action: change.action,
-            trigger: IncidentChangeTrigger::Persist,
-            incident: query::incident_summary_from_row(&row),
-        };
-        insert_incident_source_event(tx, &snapshot).await?;
-        recorded.push(snapshot);
-    }
-    Ok(recorded)
-}
-
-/// Stores a single incident change in the projection's transaction.
-pub(in crate::postgres) async fn insert_incident_source_event(
-    tx: &mut Transaction<'_, Postgres>,
-    change: &IncidentChange,
+    changes: &[IncidentChange],
 ) -> PersistResult<()> {
-    // Use the snapshot for both the event identity and its timestamp.
-    let incident = &change.incident;
-    // Encode the complete change for historical rule evaluation.
-    let payload = serde_json::to_value(change)
-        .map_err(|err| PersistError::InvalidRequest(err.to_string()))?;
-    sqlx::query(
-        "INSERT INTO alerting.source_events (
-            source_kind,
-            source_id,
-            payload_json,
-            source_timestamp
-        ) VALUES ($1, $2, $3, $4)",
-    )
-    .bind(serde_label(AlertSourceKind::IncidentChange)?)
-    .bind(format!(
-        "{}/{}/{}/{}:{}",
-        incident.office,
-        incident.phenomena,
-        incident.significance,
-        incident.etn,
-        serde_label(change.action)?,
-    ))
-    .bind(payload)
-    .bind(incident.last_updated_at)
-    .execute(&mut **tx)
-    .await?;
+    // Limit message size and bind count even for a full archive cleanup.
+    for batch in changes.chunks(512) {
+        // Keep the existing stable event identity for alert matching and cooldowns.
+        let kind = serde_label(AlertSourceKind::IncidentChange)?;
+        // Build the fallible labels before binding the batch.
+        let mut ids = Vec::with_capacity(batch.len());
+        for change in batch {
+            // Stable keys tie successive updates to the same cooldown window.
+            let incident = &change.incident;
+            ids.push(format!(
+                "{}/{}/{}/{}:{}",
+                incident.office,
+                incident.phenomena,
+                incident.significance,
+                incident.etn,
+                serde_label(change.action)?
+            ));
+        }
+        // Bind snapshots directly instead of creating intermediate JSON trees.
+        let mut builder = QueryBuilder::<Postgres>::new(
+            "INSERT INTO alerting.source_events (source_kind, source_id, payload_json, source_timestamp) ",
+        );
+        builder.push_values(batch.iter().zip(ids), |mut row, (change, id)| {
+            row.push_bind(&kind)
+                .push_bind(id)
+                .push_bind(sqlx::types::Json(change))
+                .push_bind(change.incident.last_updated_at);
+        });
+        builder.build().execute(&mut **tx).await?;
+    }
     Ok(())
 }
 

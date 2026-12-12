@@ -286,6 +286,19 @@ pub(crate) async fn cleanup_rows(
     }
 
     for filename in filenames {
+        // Source events have no foreign key to the archived product.
+        sqlx::query(
+            "DELETE FROM alerting.source_events AS event USING products AS product
+             WHERE product.filename = $1 AND (
+                (event.source_kind = 'product_available' AND event.source_id = product.id::text)
+                OR (event.source_kind = 'incident_change'
+                    AND event.payload_json #>> '{incident,latest_product_id}' = product.id::text)
+             )",
+        )
+        .bind(*filename)
+        .execute(&sink.pool())
+        .await
+        .expect("fixture source event cleanup");
         // A fixture can create incidents without a separate test key.
         sqlx::query(
             "DELETE FROM incidents USING products WHERE products.filename = $1

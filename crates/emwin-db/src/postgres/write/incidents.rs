@@ -1,29 +1,19 @@
-use super::super::prepare::PendingIncidentChange;
-use super::super::{IncidentChangeAction, PersistResult, Postgres};
-use sqlx::Transaction;
+use super::super::{
+    IncidentChange, IncidentChangeAction, IncidentChangeTrigger, PersistResult, Postgres, query,
+};
+use sqlx::{Row, Transaction};
 
+/// Capture the action and resulting projection in the upsert, skipping stale products.
 pub(super) async fn upsert_incidents(
     tx: &mut Transaction<'_, Postgres>,
     product_id: i64,
     rows: &[super::super::prepare::PreparedIncidentUpdate],
-) -> PersistResult<Vec<PendingIncidentChange>> {
+) -> PersistResult<Vec<IncidentChange>> {
+    // Preparation already groups updates by incident key.
     let mut changes = Vec::with_capacity(rows.len());
     for row in rows {
-        let existed = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(
-                SELECT 1
-                FROM incidents
-                WHERE office = $1 AND phenomena = $2 AND significance = $3 AND etn = $4
-            )",
-        )
-        .bind(&row.key.office)
-        .bind(&row.key.phenomena)
-        .bind(&row.key.significance)
-        .bind(row.key.etn)
-        .fetch_one(&mut **tx)
-        .await?;
-
-        let done = sqlx::query(
+        // The existing CTE sees the row before this statement changes it.
+        let snapshot = sqlx::query(
             "WITH existing AS (
                 SELECT current_status
                 FROM incidents
@@ -69,7 +59,8 @@ pub(super) async fn upsert_incidents(
                 first_product_id = incidents.first_product_id,
                 latest_product_id = EXCLUDED.latest_product_id,
                 latest_product_timestamp_utc = EXCLUDED.latest_product_timestamp_utc
-            WHERE EXCLUDED.latest_product_timestamp_utc >= incidents.latest_product_timestamp_utc",
+            WHERE EXCLUDED.latest_product_timestamp_utc >= incidents.latest_product_timestamp_utc
+            RETURNING incidents.*, EXISTS (SELECT 1 FROM existing) AS existed",
         )
         .bind(&row.key.office)
         .bind(&row.key.phenomena)
@@ -83,13 +74,14 @@ pub(super) async fn upsert_incidents(
         .bind(product_id)
         .bind(product_id)
         .bind(row.latest_product_timestamp_utc)
-        .execute(&mut **tx)
+        .fetch_optional(&mut **tx)
         .await?;
 
-        if done.rows_affected() > 0 {
-            changes.push(PendingIncidentChange {
-                key: row.key.clone(),
-                action: if existed {
+        if let Some(snapshot) = snapshot {
+            changes.push(IncidentChange {
+                incident: query::incident_summary_from_row(&snapshot),
+                trigger: IncidentChangeTrigger::Persist,
+                action: if snapshot.get("existed") {
                     IncidentChangeAction::Updated
                 } else {
                     IncidentChangeAction::Created
