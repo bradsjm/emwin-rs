@@ -60,6 +60,15 @@ pub(crate) enum ClassificationCandidate {
     Taf(TafCandidate),
     /// Parsed DCP bulletin candidate.
     Dcp(DcpCandidate),
+    /// Reconnaissance data with nonfatal row diagnostics.
+    HurricaneRecon {
+        /// WMO issuing envelope.
+        header: WmoHeader,
+        /// Decoded mission.
+        bulletin: crate::HurricaneRecon,
+        /// Rejected observation rows.
+        issues: Vec<ProductParseIssue>,
+    },
     /// Parsed regional weather roundup candidate.
     Rwr(RwrCandidate),
     /// Parsed SHEF observation candidate.

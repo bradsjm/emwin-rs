@@ -180,6 +180,8 @@ fn metrics_group_outcomes_by_bounded_family_and_totals() {
         text,
         FamilyExtractionMetrics {
             partial: 2,
+            products_with_issues_total: 1,
+            issues_total: 1,
             unstructured: 1,
             expected_extraction_total: 2,
 

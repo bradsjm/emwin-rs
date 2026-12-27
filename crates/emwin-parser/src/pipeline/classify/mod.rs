@@ -141,6 +141,11 @@ const TEXT_SPECS: &[TextFamilySpec] = &[
 
 const WMO_SPECS: &[WmoFamilySpec] = &[
     WmoFamilySpec {
+        family: "hurricane_recon_bulletin",
+        title: "Hurricane reconnaissance",
+        classify: wmo::classify_recon,
+    },
+    WmoFamilySpec {
         family: "fd_bulletin",
         title: "Winds and temperatures aloft",
         classify: wmo::classify_wmo_fd,

@@ -1,8 +1,8 @@
 use super::super::candidate::{
-    Cf6Candidate, CliCandidate, CwaCandidate, DcpCandidate, DsmCandidate, EroCandidate,
-    FdCandidate, HmlCandidate, LsrCandidate, McdCandidate, MetarCandidate, MosCandidate,
-    PirepCandidate, RwrCandidate, SawCandidate, SelCandidate, ShefCandidate, SigmetCandidate,
-    SpcOutlookCandidate, TafCandidate, TextGenericCandidate, WwpCandidate,
+    Cf6Candidate, CliCandidate, CwaCandidate, DsmCandidate, EroCandidate, FdCandidate,
+    HmlCandidate, LsrCandidate, McdCandidate, MetarCandidate, MosCandidate, PirepCandidate,
+    RwrCandidate, SawCandidate, SelCandidate, ShefCandidate, SigmetCandidate, SpcOutlookCandidate,
+    TafCandidate, TextGenericCandidate, WwpCandidate,
 };
 use super::base::{
     EnrichmentBase, SpecializedAssemblyInput, assemble_optional_body,
@@ -454,14 +454,19 @@ pub(super) fn assemble_from_shef(candidate: ShefCandidate, filename: &str) -> Pr
     })
 }
 
-/// Assembles a parsed DCP candidate.
-pub(super) fn assemble_from_dcp(candidate: DcpCandidate, filename: &str) -> ProductEnrichment {
-    let DcpCandidate { header, bulletin } = candidate;
-
+/// Assemble WMO observations that have no generic text-product body.
+pub(super) fn assemble_wmo_observations(
+    header: crate::WmoHeader,
+    filename: &str,
+    family: &'static str,
+    title: &'static str,
+    artifact: ProductArtifact,
+    issues: Vec<crate::ProductParseIssue>,
+) -> ProductEnrichment {
     build_enrichment(EnrichmentBase {
         source: ProductEnrichmentSource::WmoBulletin,
-        family: Some("dcp_telemetry_bulletin"),
-        title: Some("GOES DCP telemetry bulletin"),
+        family: Some(family),
+        title: Some(title),
         container: container_from_filename(filename),
         pil: None,
         wmo_prefix: None,
@@ -470,7 +475,7 @@ pub(super) fn assemble_from_dcp(candidate: DcpCandidate, filename: &str) -> Prod
         wmo_header: Some(header),
         bbb_kind: None,
         body: None,
-        parsed: Some(ProductArtifact::Dcp(bulletin)),
-        issues: Vec::new(),
+        parsed: Some(artifact),
+        issues,
     })
 }

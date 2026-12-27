@@ -61,6 +61,8 @@ impl ExtractionOutcome {
 pub struct ExtractionQuality {
     /// Derived extraction outcome.
     pub outcome: ExtractionOutcome,
+    /// Individual parser diagnostics for this product.
+    pub issues: usize,
     /// Static parser family name, or `unknown` when classification found no family.
     pub family: &'static str,
     /// Whether structured extraction is expected for this family or catalog policy.
@@ -82,6 +84,12 @@ pub struct ExtractionQuality {
 pub struct FamilyExtractionMetrics {
     /// Products with clean structured extraction.
     pub parsed: u64,
+    /// Products that produced at least one parser diagnostic.
+    #[serde(default)]
+    pub products_with_issues_total: u64,
+    /// Individual parser diagnostics across all outcomes.
+    #[serde(default)]
+    pub issues_total: u64,
     /// Products with structured output plus parse or enrichment gaps.
     pub partial: u64,
     /// Recognized text products without structured extraction.
@@ -117,6 +125,8 @@ impl FamilyExtractionMetrics {
             ExtractionOutcome::Malformed => self.malformed += 1,
             ExtractionOutcome::Unknown => self.unknown += 1,
         }
+        self.issues_total += count_to_u64(quality.issues);
+        self.products_with_issues_total += u64::from(quality.issues > 0);
         if quality.expected_extraction {
             self.expected_extraction_total += 1;
         }
@@ -158,6 +168,7 @@ impl ProductEnrichment {
         // Per-product geometry and identifier counts are accumulated from typed output only.
         let mut quality = ExtractionQuality {
             outcome: ExtractionOutcome::Unknown,
+            issues: self.issues.len(),
             family,
             expected_extraction: false,
             required_geometry: 0,

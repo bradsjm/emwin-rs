@@ -28,6 +28,38 @@ use super::text::{
     looks_like_surface_observation_bulletin, looks_like_taf_wmo_bulletin,
 };
 
+/// Only dispatch the two verified Atlantic formats from the National Hurricane Center.
+pub(super) fn classify_recon(
+    context: &WmoClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    classify_supported_wmo(
+        context,
+        |c| c.header.cccc == "KNHC" && matches!(c.header.ttaaii.as_str(), "URNT15" | "URNT10"),
+        &SupportedFamilySpec {
+            source: ProductEnrichmentSource::WmoBulletin,
+            family: "hurricane_recon_bulletin",
+            title: "Hurricane reconnaissance",
+            issue_kind: "recon_parse",
+            invalid_code: "invalid_hurricane_recon_bulletin",
+            invalid_message: "No valid reconnaissance observation in the bulletin.",
+            missing_reference_code: None,
+            missing_reference_message: None,
+            malformed_pil: None,
+        },
+        |c| {
+            parsed_with_issues(
+                crate::specialized::recon::parse(&c.header.ttaaii, c.body_text)
+                    .ok_or(super::common::SupportedFamilyFailure::ParseFailure)?,
+            )
+        },
+        |parts, bulletin, issues| ClassificationCandidate::HurricaneRecon {
+            header: parts.header,
+            bulletin,
+            issues,
+        },
+    )
+}
+
 const FD_WMO_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     source: ProductEnrichmentSource::WmoBulletin,
     family: "fd_bulletin",

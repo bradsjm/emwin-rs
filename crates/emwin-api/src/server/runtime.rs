@@ -135,6 +135,18 @@ async fn run_stats_loop(
                 let snapshot = services.stats_snapshot();
                 let connected_clients = state.connected_clients.load(Ordering::Relaxed);
                 let processing = snapshot.processing;
+                // Log cumulative decoder counters independently of archive availability.
+                let quality=&snapshot.extraction.totals;
+                tracing::info!(
+                    parsed=quality.parsed,partial=quality.partial,unstructured=quality.unstructured,
+                    unsupported=quality.unsupported,malformed=quality.malformed,unknown=quality.unknown,
+                    products_with_issues_total=quality.products_with_issues_total,
+                    issues_total=quality.issues_total,
+                    missing_required_geometry_total=quality.missing_required_geometry_total,
+                    unknown_ugc_identifiers_total=quality.unknown_ugc_identifiers_total,
+                    unresolved_stations_total=quality.unresolved_stations_total,
+                    "decoder quality since startup"
+                );
                 if let Some(persistence) = snapshot.persistence {
                     tracing::info!(
                         uptime_secs = snapshot.uptime_secs,

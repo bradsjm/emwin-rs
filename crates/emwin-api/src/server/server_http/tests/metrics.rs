@@ -153,6 +153,8 @@ async fn metrics_endpoint_includes_persistence_fields_when_enabled() {
             "malformed": 0,
             "unknown": 0,
             "expected_extraction_total": 0,
+            "products_with_issues_total":0,
+            "issues_total":0,
             "required_geometry_total": 0,
             "missing_required_geometry_total": 0,
             "ugc_identifiers_total": 0,
@@ -211,6 +213,8 @@ async fn metrics_endpoint_flattens_qbt_active_servers() {
 #[tokio::test]
 async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
     let text_metrics = FamilyExtractionMetrics {
+        products_with_issues_total: 1,
+        issues_total: 3,
         partial: 1,
         expected_extraction_total: 1,
         required_geometry_total: 1,
@@ -226,6 +230,8 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
         ..FamilyExtractionMetrics::default()
     };
     let totals = FamilyExtractionMetrics {
+        products_with_issues_total: 1,
+        issues_total: 3,
         parsed: 1,
         partial: 1,
         expected_extraction_total: 2,
@@ -283,6 +289,11 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
         serde_json::json!(2)
     );
     assert_eq!(value["extraction_totals"]["parsed"], serde_json::json!(1));
+    assert_eq!(value["extraction_totals"]["issues_total"], 3);
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["products_with_issues_total"],
+        1
+    );
     assert_eq!(
         value["extraction_totals"]["expected_extraction_total"],
         serde_json::json!(2)

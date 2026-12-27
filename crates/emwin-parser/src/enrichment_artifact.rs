@@ -17,6 +17,8 @@ pub enum ProductArtifact {
     Metar(MetarBulletin),
     Taf(TafBulletin),
     Dcp(DcpBulletin),
+    /// Atlantic HDOB and RECCO observations.
+    HurricaneRecon(crate::HurricaneRecon),
     Fd(FdBulletin),
     Pirep(PirepBulletin),
     Sigmet(SigmetBulletin),
@@ -38,11 +40,21 @@ pub enum ProductArtifact {
 }
 
 impl ProductArtifact {
+    /// Return the typed mission and observations for a reconnaissance product.
+    pub fn as_hurricane_recon(&self) -> Option<&crate::HurricaneRecon> {
+        if let Self::HurricaneRecon(data) = self {
+            Some(data)
+        } else {
+            None
+        }
+    }
+
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Metar(_) => "metar",
             Self::Taf(_) => "taf",
             Self::Dcp(_) => "dcp",
+            Self::HurricaneRecon(_) => "hurricane_recon",
             Self::Fd(_) => "fd",
             Self::Pirep(_) => "pirep",
             Self::Sigmet(_) => "sigmet",
@@ -69,6 +81,7 @@ impl ProductArtifact {
             Self::Metar(value) => serde_json::to_value(value),
             Self::Taf(value) => serde_json::to_value(value),
             Self::Dcp(value) => serde_json::to_value(value),
+            Self::HurricaneRecon(value) => serde_json::to_value(value),
             Self::Fd(value) => serde_json::to_value(value),
             Self::Pirep(value) => serde_json::to_value(value),
             Self::Sigmet(value) => serde_json::to_value(value),

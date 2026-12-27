@@ -40,6 +40,7 @@ The crate currently supports:
   - CF6 climate bulletins
   - DSM collectives
   - HML bulletins with document and row diagnostics
+  - Atlantic reconnaissance reports from KNHC (`URNT10` and `URNT15`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` reports, and marine observations (`MAROBS`) with fixed-width tables
   - SHEF observations in supported `.A`, `.AR`, `.B` and `.E` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
@@ -466,7 +467,14 @@ The generated PIL table also drives generic body extraction plans and header tit
 
 ## Observation Fields
 
-Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. City winds use miles per hour (`speed_mph` and `gust_mph`, replacing `speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
+Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. Standard and wide city tables use miles per hour (`speed_mph` and `gust_mph`). Alaska tables include `station_id` and use knots (`speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
+
+Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. In `RWRCHS` and `RWRILM`, the three-part swell group gives height, direction and period despite the printed column order.
+
+The `hurricane_recon` artifact distinguishes two KNHC formats:
+
+- `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
+- `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
 
 In SHEF reports, `format: "ar"` identifies a revised single-station observation. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
 
@@ -512,7 +520,7 @@ The parser groups forecast paths by day, hazard and threshold. It connects open 
 
 Domestic convective SIGMETs use FAA navigation aids, not airport coordinates. `scripts/generate_sigmet_data.py` pins the [FAA navigation data](https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/NAVAIDSystem/FeatureServer/0). [GEMPAK VOR references](https://raw.githubusercontent.com/Unidata/gempak/3407da92f35accf276393cf4f15a90dfe6979fca/gempak/tables/stns/vors.tbl) supplement missing identifiers, including the former Vero Beach code `VRB`. See [the GEMPAK license](data/GEMPAK-LICENSE). The parser estimates closed areas and line corridors from the published compass bearings, distances in nautical miles, and total line width. A negative report has no geometry. An unknown fix, an open area, or a line without a width leaves the section without a polygon. These estimates support inspection and spatial search, not navigation.
 
-The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii Standard Time (UTC-10). Other SHEF local times without a supported UTC reference remain unresolved. Each SHEF relative time uses the last explicit date and time. In `.B` rows, the parser skips paired `:` comments and reports rows without values as issues. Unsupported revisions and continuations produce diagnostics.
+The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii Standard Time (UTC-10). Other SHEF local times without a supported UTC reference remain unresolved. Each SHEF relative time uses the last explicit date and time. The decoder accepts spaced `DH` controls in `.B` headers. In `.B` rows, it skips paired `:` comments. A station with no values and a "See note at bottom" notice has missing observations. Other empty station rows produce issues. Unsupported revisions and continuations produce diagnostics.
 
 ## Current Limitations
 

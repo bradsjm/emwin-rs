@@ -15,6 +15,8 @@ pub mod mos;
 /// Reconstruct directed contours within the outlook domain.
 mod outlook_geometry;
 pub mod pirep;
+/// Decode Atlantic hurricane reconnaissance reports.
+pub mod recon;
 /// Regional weather roundup observation parser.
 pub mod rwr;
 pub mod saw;
@@ -57,6 +59,7 @@ pub use mcd::{McdBulletin, McdCenter, McdMostProbableTags};
 pub use metar::{MetarBulletin, MetarReport, MetarReportKind, MetarSkyCondition, MetarWind};
 pub use mos::{MosBulletin, MosForecastRow, MosSection};
 pub use pirep::{PirepBulletin, PirepKind, PirepReport};
+pub use recon::{HdobObservation, HurricaneRecon, ReccoObservation};
 pub use rwr::{RwrBulletin, RwrMarineObservation, RwrObservation, RwrSection, RwrWind};
 pub use saw::{SawAction, SawBulletin};
 pub use sel::SelBulletin;

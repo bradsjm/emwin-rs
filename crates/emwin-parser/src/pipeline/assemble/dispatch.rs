@@ -69,9 +69,26 @@ pub(crate) fn assemble_product_enrichment(
         ClassificationCandidate::Taf(candidate) => {
             specialized::assemble_from_taf(candidate, filename)
         }
-        ClassificationCandidate::Dcp(candidate) => {
-            specialized::assemble_from_dcp(candidate, filename)
-        }
+        ClassificationCandidate::HurricaneRecon {
+            header,
+            bulletin,
+            issues,
+        } => specialized::assemble_wmo_observations(
+            header,
+            filename,
+            "hurricane_recon_bulletin",
+            "Hurricane reconnaissance",
+            crate::ProductArtifact::HurricaneRecon(bulletin),
+            issues,
+        ),
+        ClassificationCandidate::Dcp(candidate) => specialized::assemble_wmo_observations(
+            candidate.header,
+            filename,
+            "dcp_telemetry_bulletin",
+            "GOES DCP telemetry bulletin",
+            crate::ProductArtifact::Dcp(candidate.bulletin),
+            Vec::new(),
+        ),
         ClassificationCandidate::Rwr(candidate) => {
             specialized::assemble_from_rwr(candidate, filename)
         }
