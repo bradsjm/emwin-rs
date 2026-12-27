@@ -28,19 +28,11 @@ pub(crate) fn split_csv_values(
     (!values.is_empty()).then_some(values)
 }
 
+/// Bind the same unsigned ETNs as live filters to PostgreSQL bigint columns.
 pub(crate) fn split_csv_i64(raw_values: Option<&str>) -> PersistResult<Option<Vec<i64>>> {
-    let mut values = Vec::new();
-    for raw_value in raw_values.into_iter().flat_map(|value| value.split(',')) {
-        let raw_value = raw_value.trim();
-        if raw_value.is_empty() {
-            continue;
-        }
-        let value = raw_value.parse::<i64>().map_err(|err| {
-            PersistError::InvalidRequest(format!("invalid etn value `{raw_value}`: {err}"))
-        })?;
-        values.push(value);
-    }
-    Ok((!values.is_empty()).then_some(values))
+    emwin_service::parse_filter_etns(raw_values)
+        .map(|values| values.map(|numbers| numbers.into_iter().map(i64::from).collect()))
+        .map_err(|error| PersistError::InvalidRequest(error.message))
 }
 
 pub(crate) fn normalize_upper(value: &str) -> String {
@@ -132,6 +124,8 @@ mod tests {
 
     #[test]
     fn split_csv_i64_rejects_invalid_values() {
+        assert!(split_csv_i64(Some("-1")).is_err());
+        assert!(split_csv_i64(Some("4294967296")).is_err());
         let error = split_csv_i64(Some("1, nope, 3")).expect_err("invalid value should fail");
         match error {
             PersistError::InvalidRequest(message) => {

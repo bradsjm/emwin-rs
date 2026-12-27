@@ -31,7 +31,8 @@ pub use archive::{
 };
 pub use error::{ServiceError, ServiceResult};
 pub use filter::{
-    FileEventFilter, FileFilterInput, FileFilterInputError, FilterFactsV1, transmission_class,
+    FileEventFilter, FileFilterInput, FileFilterInputError, FilterFactsV1, hvtec_cause_name,
+    hvtec_record_name, hvtec_severity_name, parse_filter_etns, transmission_class,
 };
 pub use live::{
     IncidentBroadcastEvent, LiveBroadcastEvent, LiveEventKind, LiveStatsSnapshot, LiveTelemetry,

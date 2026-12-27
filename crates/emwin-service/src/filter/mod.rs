@@ -17,7 +17,10 @@ mod vtec;
 mod wind_hail;
 
 pub use self::body::{FilterFactsV1, transmission_class};
-pub use self::shared::{FileFilterInput, FileFilterInputError};
+pub use self::shared::{
+    FileFilterInput, FileFilterInputError, hvtec_cause_name, hvtec_record_name,
+    hvtec_severity_name, parse_filter_etns,
+};
 
 use self::geo::GeoFilter;
 use self::header::HeaderFilter;
@@ -26,9 +29,7 @@ use self::issues::IssueFilter;
 use self::location::LocationFilter;
 use self::presence::BodyPresenceFilter;
 use self::product::ProductFilter;
-use self::shared::{
-    csv_numbers, csv_values, normalize_lower, normalize_upper, parse_optional_bool,
-};
+use self::shared::{csv_values, normalize_lower, normalize_upper, parse_optional_bool};
 use self::size::SizeRange;
 use self::vtec::VtecFilter;
 use self::wind_hail::WindHailFilter;
@@ -106,7 +107,7 @@ impl FileEventFilter {
                 significance: csv_values(input.vtec_significance.as_deref(), normalize_upper),
                 action: csv_values(input.vtec_action.as_deref(), normalize_upper),
                 office: csv_values(input.vtec_office.as_deref(), normalize_upper),
-                etn: csv_numbers(input.etn.as_deref())?,
+                etn: parse_filter_etns(input.etn.as_deref())?,
             },
             hvtec: HvtecFilter {
                 nwslid: csv_values(input.hvtec_nwslid.as_deref(), normalize_upper),

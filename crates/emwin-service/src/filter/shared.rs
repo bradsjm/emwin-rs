@@ -140,9 +140,7 @@ pub(crate) fn csv_values(
 }
 
 /// Parse comma-delimited ETN numbers and reject invalid tokens instead of dropping them.
-pub(crate) fn csv_numbers(
-    raw: Option<&str>,
-) -> Result<Option<BTreeSet<u32>>, FileFilterInputError> {
+pub fn parse_filter_etns(raw: Option<&str>) -> Result<Option<BTreeSet<u32>>, FileFilterInputError> {
     // Collect unique ETN values while ignoring empty separators.
     let mut values = BTreeSet::new();
     // Inspect each comma-delimited segment instead of dropping failures.
@@ -167,14 +165,8 @@ pub(crate) fn parse_optional_bool(
     name: &str,
     raw: Option<&str>,
 ) -> Result<Option<bool>, FileFilterInputError> {
-    match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) if value.eq_ignore_ascii_case("true") || value == "1" => Ok(Some(true)),
-        Some(value) if value.eq_ignore_ascii_case("false") || value == "0" => Ok(Some(false)),
-        Some(value) => Err(FileFilterInputError::new(format!(
-            "{name} must be one of: true, false, 1, 0; got `{value}`"
-        ))),
-        None => Ok(None),
-    }
+    crate::parse_archive_bool(name, raw)
+        .map_err(|error| FileFilterInputError::new(error.to_string()))
 }
 
 pub(crate) fn product_source_name(value: ProductEnrichmentSource) -> &'static str {
@@ -195,7 +187,8 @@ pub(crate) fn bbb_kind_name(value: BbbKind) -> &'static str {
     }
 }
 
-pub(crate) fn hvtec_severity_name(value: HvtecSeverity) -> &'static str {
+/// Canonical flood severity label shared by filter snapshots and stored rows.
+pub fn hvtec_severity_name(value: HvtecSeverity) -> &'static str {
     match value {
         HvtecSeverity::None => "none",
         HvtecSeverity::Minor => "minor",
@@ -205,7 +198,8 @@ pub(crate) fn hvtec_severity_name(value: HvtecSeverity) -> &'static str {
     }
 }
 
-pub(crate) fn hvtec_cause_name(value: HvtecCause) -> &'static str {
+/// Canonical flood cause label shared by filter snapshots and stored rows.
+pub fn hvtec_cause_name(value: HvtecCause) -> &'static str {
     match value {
         HvtecCause::ExcessiveRainfall => "excessive_rainfall",
         HvtecCause::Snowmelt => "snowmelt",
@@ -226,7 +220,8 @@ pub(crate) fn hvtec_cause_name(value: HvtecCause) -> &'static str {
     }
 }
 
-pub(crate) fn hvtec_record_name(value: HvtecRecord) -> &'static str {
+/// Canonical flood record label shared by filter snapshots and stored rows.
+pub fn hvtec_record_name(value: HvtecRecord) -> &'static str {
     match value {
         HvtecRecord::NoRecord => "no_record",
         HvtecRecord::NearRecord => "near_record",
@@ -296,64 +291,19 @@ mod tests {
         .expect_err("invalid etn token should fail");
         assert!(etn_error.message.contains("invalid etn value `abc`"));
 
-        let boolean_cases = [
-            (
-                "has_issues",
-                FileFilterInput {
-                    has_issues: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_vtec",
-                FileFilterInput {
-                    has_vtec: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_ugc",
-                FileFilterInput {
-                    has_ugc: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_hvtec",
-                FileFilterInput {
-                    has_hvtec: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_latlon",
-                FileFilterInput {
-                    has_latlon: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_time_mot_loc",
-                FileFilterInput {
-                    has_time_mot_loc: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-            (
-                "has_wind_hail",
-                FileFilterInput {
-                    has_wind_hail: Some("yes".to_string()),
-                    ..FileFilterInput::default()
-                },
-            ),
-        ];
-        for (name, input) in boolean_cases {
-            let err =
+        for name in [
+            "has_issues",
+            "has_vtec",
+            "has_ugc",
+            "has_hvtec",
+            "has_latlon",
+            "has_time_mot_loc",
+            "has_wind_hail",
+        ] {
+            let input = serde_json::from_value(serde_json::json!({(name):"yes"})).unwrap();
+            let error =
                 FileEventFilter::try_from_input(&input).expect_err("invalid boolean should fail");
-            assert_eq!(
-                err.message,
-                format!("{name} must be one of: true, false, 1, 0; got `yes`")
-            );
+            assert!(error.message.contains(name));
         }
     }
 

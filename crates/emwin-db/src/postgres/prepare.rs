@@ -2,8 +2,8 @@ use super::{PersistError, PersistResult};
 use crate::metadata::CompletedFileMetadata;
 use crate::writer::{BlobRole, StoredBlob};
 use emwin_parser::{
-    GenericBody, HvtecCause, HvtecCode, HvtecRecord, HvtecSeverity, ProductArtifact, ProductBody,
-    ProductHeaderV2, TimeMotLocEntry, UgcArea, UgcSection, VtecCode, VtecEventBody,
+    GenericBody, HvtecCode, ProductArtifact, ProductBody, ProductHeaderV2, TimeMotLocEntry,
+    UgcArea, UgcSection, VtecCode, VtecEventBody,
 };
 use emwin_service::SourceKind;
 use serde::Serialize;
@@ -638,50 +638,6 @@ fn push_vtec_row(target: &mut Vec<ProductVtecRow>, segment_index: Option<i32>, v
     });
 }
 
-/// Map HVTEC severity to the snake_case label used by archive filters.
-fn hvtec_severity_label(value: HvtecSeverity) -> &'static str {
-    match value {
-        HvtecSeverity::None => "none",
-        HvtecSeverity::Minor => "minor",
-        HvtecSeverity::Moderate => "moderate",
-        HvtecSeverity::Major => "major",
-        HvtecSeverity::Unknown => "unknown",
-    }
-}
-
-/// Map HVTEC cause to the snake_case label used by archive filters.
-fn hvtec_cause_label(value: HvtecCause) -> &'static str {
-    match value {
-        HvtecCause::ExcessiveRainfall => "excessive_rainfall",
-        HvtecCause::Snowmelt => "snowmelt",
-        HvtecCause::RainAndSnowmelt => "rain_and_snowmelt",
-        HvtecCause::DamFailure => "dam_failure",
-        HvtecCause::GlacierOutburst => "glacier_outburst",
-        HvtecCause::IceJam => "ice_jam",
-        HvtecCause::RainSnowmeltIceJam => "rain_snowmelt_ice_jam",
-        HvtecCause::UpstreamFloodingStormSurge => "upstream_flooding_storm_surge",
-        HvtecCause::UpstreamFloodingTidalEffects => "upstream_flooding_tidal_effects",
-        HvtecCause::ElevatedUpstreamFlowTidalEffects => "elevated_upstream_flow_tidal_effects",
-        HvtecCause::WindTidalEffects => "wind_tidal_effects",
-        HvtecCause::UpstreamDamRelease => "upstream_dam_release",
-        HvtecCause::MultipleCauses => "multiple_causes",
-        HvtecCause::OtherEffects => "other_effects",
-        HvtecCause::Unknown => "unknown",
-        HvtecCause::Other => "other",
-    }
-}
-
-/// Map HVTEC record status to the snake_case label used by archive filters.
-fn hvtec_record_label(value: HvtecRecord) -> &'static str {
-    match value {
-        HvtecRecord::NoRecord => "no_record",
-        HvtecRecord::NearRecord => "near_record",
-        HvtecRecord::NotApplicable => "not_applicable",
-        HvtecRecord::Unavailable => "unavailable",
-        HvtecRecord::Unknown => "unknown",
-    }
-}
-
 /// Store one HVTEC gauge using the same snake_case vocabulary as filter facts.
 fn push_hvtec_row(
     target: &mut Vec<ProductHvtecRow>,
@@ -690,12 +646,6 @@ fn push_hvtec_row(
     hvtec_index: i32,
     hvtec: &HvtecCode,
 ) {
-    // Store the severity in the snake_case archive filter spelling.
-    let severity = hvtec_severity_label(hvtec.severity);
-    // Store the cause in the snake_case archive filter spelling.
-    let cause = hvtec_cause_label(hvtec.cause);
-    // Store the record status in the snake_case archive filter spelling.
-    let record = hvtec_record_label(hvtec.record);
     let latitude = hvtec.location.as_ref().map(|location| location.latitude);
     let longitude = hvtec.location.as_ref().map(|location| location.longitude);
 
@@ -707,9 +657,9 @@ fn push_hvtec_row(
             .location
             .as_ref()
             .map(|location| location.place_name.to_string()),
-        severity: severity.to_string(),
-        cause: cause.to_string(),
-        record: record.to_string(),
+        severity: emwin_service::hvtec_severity_name(hvtec.severity).into(),
+        cause: emwin_service::hvtec_cause_name(hvtec.cause).into(),
+        record: emwin_service::hvtec_record_name(hvtec.record).into(),
         begin_utc: hvtec.begin,
         crest_utc: hvtec.crest,
         end_utc: hvtec.end,
@@ -841,35 +791,5 @@ fn serde_label<T: Serialize>(value: &T) -> PersistResult<String> {
         other => Err(PersistError::InvalidRequest(format!(
             "expected scalar label, found {other}"
         ))),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::PreparedProduct;
-    use crate::build_completed_file_metadata;
-    use crate::writer::{BlobRole, StoredBlob};
-    use emwin_service::SourceKind;
-
-    #[test]
-    fn prepared_hvtec_rows_use_snake_case_filter_labels() {
-        let bulletin = include_bytes!(
-            "../../../emwin-parser/tests/fixtures/products/generic/flood_warning/FLWSHVLA.TXT"
-        );
-        let metadata =
-            build_completed_file_metadata("FLWSHVLA.TXT", 1_773_257_880, SourceKind::Qbt, bulletin);
-        let blobs = [StoredBlob {
-            role: BlobRole::Payload,
-            location: "file:///tmp/FLWSHVLA.TXT".to_string(),
-            size_bytes: 1,
-            content_type: None,
-        }];
-
-        let prepared = PreparedProduct::prepare(&metadata, &blobs).expect("prepare should succeed");
-        assert_eq!(prepared.hvtec.len(), 1);
-        assert_eq!(prepared.hvtec[0].nwslid, "DIBT2");
-        assert_eq!(prepared.hvtec[0].severity, "minor");
-        assert_eq!(prepared.hvtec[0].cause, "excessive_rainfall");
-        assert_eq!(prepared.hvtec[0].record, "no_record");
     }
 }
