@@ -592,8 +592,27 @@ pub(crate) fn classify_text_spc_outlook(
                 pil: parts.pil,
                 bbb_kind: parts.bbb_kind,
                 body_request: parts.body_request,
+                issues: bulletin
+                    .days
+                    .iter()
+                    .flat_map(|day| {
+                        day.outlooks
+                            .iter()
+                            .filter(|area| area.polygons.is_empty())
+                            .map(move |area| {
+                                crate::ProductParseIssue::new(
+                                    "spc_parse",
+                                    "unresolved_spc_geometry",
+                                    format!(
+                                        "Cannot resolve the day {} {} boundary for {}.",
+                                        day.day, area.category, area.threshold
+                                    ),
+                                    None,
+                                )
+                            })
+                    })
+                    .collect(),
                 bulletin,
-                issues: Vec::new(),
             })
         },
     )

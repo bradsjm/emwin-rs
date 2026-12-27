@@ -132,7 +132,7 @@ For discussions and outlooks, `end` limits which issuances the server knows abou
 GET /v1/situation/layers/spc_outlook?end=2026-03-07T13:00:00Z&valid_at=2026-03-07T15:00:00Z
 ```
 
-Use the forecast day, category and threshold from each outlook feature. A newer outlook for the same day and validity end replaces the earlier one, even if the new outlook has no polygons. An empty layer can mean no activity, missing input or unresolved geography. Check product details and extraction metrics before treating it as an all-clear. Empty results return 200. Invalid selectors return 400. Missing archive configuration returns 503.
+Use the forecast day, category and threshold from each outlook feature. A threshold can contain several polygons. Draw lower risk levels first because higher risk levels can overlap them. A newer outlook for the same day and validity end replaces the earlier one, even if the new outlook has no polygons. An empty layer can mean no activity, missing input or unresolved geography. Check product details and extraction metrics before treating it as an all-clear. Empty results return 200. Invalid selectors return 400. Missing archive configuration returns 503.
 
 ### Extraction metrics
 

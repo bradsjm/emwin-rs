@@ -26,10 +26,11 @@ pub struct EroOutlook {
     pub category: String,
     pub threshold: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub location_tokens: Vec<String>,
+    /// Preserve paragraph boundaries for a threshold with several directed paths.
+    pub location_tokens: Vec<Vec<String>>,
     /// One text path can intersect several disconnected parts of the domain.
     pub polygons: Vec<LatLonPolygon>,
-    /// A missing vertex invalidates the complete path, not the other regions.
+    /// A missing vertex invalidates this threshold but not the other thresholds.
     pub unresolved_stations: Vec<String>,
     pub raw: String,
 }
@@ -126,7 +127,7 @@ fn resolve(tokens: &[String], missing: &mut Vec<String>) -> Option<Vec<(f64, f64
             lon + degrees * angle.sin() / lat.to_radians().cos(),
         ));
     }
-    missing.is_empty().then_some(path)
+    (missing.is_empty() && path.len() >= 2).then_some(path)
 }
 
 pub(crate) fn parse_ero_bulletin(text: &str, afos: Option<&str>) -> Option<EroBulletin> {
@@ -152,7 +153,8 @@ pub(crate) fn parse_ero_bulletin(text: &str, afos: Option<&str>) -> Option<EroBu
         })
         .unwrap_or((None, None));
 
-    let mut outlooks = Vec::new();
+    // A threshold can continue in later paragraphs across coastal waters.
+    let mut outlooks: Vec<EroOutlook> = Vec::new();
     let lines: Vec<&str> = compact.lines().collect();
     let mut index = 0;
     while index < lines.len() {
@@ -182,24 +184,40 @@ pub(crate) fn parse_ero_bulletin(text: &str, afos: Option<&str>) -> Option<EroBu
                 .split_whitespace()
                 .map(str::to_string)
                 .collect::<Vec<_>>();
-            // Keep a failed path for diagnostics without assigning it geometry.
-            let mut unresolved_stations = Vec::new();
-            // A single path can cross coastal waters several times.
-            let polygons = resolve(&location_tokens, &mut unresolved_stations)
-                .map(|points| forecast_polygons(&points))
-                .unwrap_or_default();
-            outlooks.push(EroOutlook {
-                category: "categorical".to_string(),
-                threshold: normalize_risk(&risk),
-                location_tokens,
-                polygons,
-                unresolved_stations,
-                raw,
-            });
+            // Preserve every source paragraph when grouping connected contours.
+            let threshold = normalize_risk(&risk);
+            if let Some(group) = outlooks.iter_mut().find(|o| o.threshold == threshold) {
+                group.location_tokens.push(location_tokens);
+                group.raw.push_str("\n\n");
+                group.raw.push_str(&raw);
+            } else {
+                outlooks.push(EroOutlook {
+                    category: "categorical".into(),
+                    threshold,
+                    location_tokens: vec![location_tokens],
+                    polygons: vec![],
+                    unresolved_stations: vec![],
+                    raw,
+                });
+            }
         }
         index += 1;
     }
 
+    for group in &mut outlooks {
+        // A missing station must not cause a closure across an unknown section.
+        let paths = group
+            .location_tokens
+            .iter()
+            .map(|tokens| resolve(tokens, &mut group.unresolved_stations))
+            .collect::<Vec<_>>();
+        // Resolve all paragraphs before failing so diagnostics include every unknown station.
+        if paths.iter().all(Option::is_some)
+            && let Some((polygons, _)) = forecast_polygons(paths.into_iter().flatten().collect())
+        {
+            group.polygons = polygons;
+        }
+    }
     (!outlooks.is_empty()).then_some(EroBulletin {
         day,
         cycle: None,
@@ -258,7 +276,7 @@ SLIGHT RISK OF RAINFALL EXCEEDING FFG TO THE RIGHT OF A LINE FROM
         assert_eq!(bulletin.day, 1);
         assert_eq!(bulletin.outlooks.len(), 2);
         assert_eq!(bulletin.outlooks[0].threshold, "MRGL");
-        assert!(bulletin.outlooks[0].location_tokens.starts_with(&[
+        assert!(bulletin.outlooks[0].location_tokens[0].starts_with(&[
             "20".into(),
             "SE".into(),
             "GTF".into()

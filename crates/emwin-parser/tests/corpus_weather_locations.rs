@@ -18,6 +18,104 @@ fn parse_spc_outlook_bulletin(text: &str, afos: Option<&str>) -> Option<SpcOutlo
 }
 
 #[test]
+fn coastal_contours_share_the_domain_instead_of_covering_the_continent() {
+    let spc = parse_spc_outlook_bulletin(
+        include_str!("fixtures/products/specialized/spc_outlook/SPCPTS-PTSDY1_marine.txt"),
+        Some("PTSDY1"),
+    )
+    .unwrap();
+    // Published interior points from day1otlk_20190509_1630_cat.shp converted to WGS84.
+    for (risk, lon, lat) in [
+        ("SLGT", -93.5354, 30.3),
+        ("MRGL", -88.2456, 36.1223),
+        ("TSTM", -113.91035, 37.3495),
+        ("TSTM", -83.2922, 34.6),
+    ] {
+        let area = spc.days[0]
+            .outlooks
+            .iter()
+            .find(|a| a.threshold == risk)
+            .unwrap();
+        assert!(
+            area.polygons.iter().any(|p| emwin_parser::point_in_polygon(
+                emwin_parser::GeoPoint { lat, lon },
+                &p.points
+            )),
+            "{risk}"
+        );
+        assert!(
+            area.polygons
+                .iter()
+                .all(|p| !emwin_parser::point_in_polygon(
+                    emwin_parser::GeoPoint {
+                        lat: 40.,
+                        lon: -105.
+                    },
+                    &p.points
+                )),
+            "{risk} crossed the Rockies"
+        );
+    }
+    let Some(ProductArtifact::Ero(ero)) = enrich_product_at(
+        "RBG94E.TXT",
+        include_bytes!("fixtures/products/specialized/ero/ERO-RBG94E_dblen.txt"),
+        "2021-08-17T07:30:00Z".parse().unwrap(),
+    )
+    .parsed
+    else {
+        panic!("rainfall")
+    };
+    for (lon, lat, expected) in [
+        (-110., 34., true),
+        (-114., 47., true),
+        (-82., 30., true),
+        (-84., 34., true),
+        (-80., 40., true),
+        (-81., 28., false),
+        (-94., 41., false),
+    ] {
+        assert_eq!(
+            ero.outlooks
+                .iter()
+                .filter(|o| o.threshold == "MRGL")
+                .flat_map(|o| &o.polygons)
+                .any(|p| emwin_parser::point_in_polygon(
+                    emwin_parser::GeoPoint { lat, lon },
+                    &p.points
+                )),
+            expected,
+            "{lat} {lon}"
+        );
+    }
+}
+
+#[test]
+fn rejects_inverted_significant_wind_coverage_and_damaged_tokens() {
+    let product = parse_spc_outlook_bulletin(
+        include_str!("fixtures/products/specialized/spc_outlook/SPCPTS-PTSDY1_biggeom2.txt"),
+        Some("PTSDY1"),
+    )
+    .unwrap();
+    let winds = product.days[0]
+        .outlooks
+        .iter()
+        .find(|a| a.threshold == "SIGN" && a.category == "WIND")
+        .unwrap();
+    assert!(winds.polygons.is_empty());
+    let damaged=enrich_product_at("PTSDY1.TXT",b"000\nWUUS01 KWNS 031200\nPTSDY1\n\nDAY 1 CONVECTIVE OUTLOOK AREAL OUTLINE\nVALID TIME 031200Z - 041200Z\n... CATEGORICAL ...\nMRGL 49061987 48451952 47761927 47661 49061987\n&&\n", "2026-03-03T12:00:00Z".parse().unwrap());
+    assert!(
+        damaged
+            .issues
+            .iter()
+            .any(|issue| issue.code == "unresolved_spc_geometry")
+    );
+    let Some(ProductArtifact::SpcOutlook(parsed)) = damaged.parsed else {
+        panic!("SPC bulletin")
+    };
+    assert!(parsed.days[0].outlooks[0].polygons.is_empty());
+}
+
+#[test]
 fn reproduces_wpc_2021071322_special() {
     let text = include_str!("fixtures/products/specialized/ero/ERO-RBG94E.txt");
     let Some(ProductArtifact::Ero(bulletin)) = enrich_product_at(

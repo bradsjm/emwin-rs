@@ -1,10 +1,7 @@
 //! Parsing for SPC convective and fire weather outlook point products.
 
 use crate::LatLonPolygon;
-use crate::geo::{
-    LongitudeHemisphere, decode_packed_longitude, polygon_is_degenerate, polygon_self_intersects,
-    valid_geo_coordinate,
-};
+use crate::geo::{LongitudeHemisphere, decode_packed_longitude, valid_geo_coordinate};
 use chrono::{DateTime, TimeDelta, Utc};
 use regex::Regex;
 use serde::Serialize;
@@ -56,9 +53,15 @@ pub struct SpcOutlookArea {
 }
 
 /// Parsed area with its resolved product day attribution.
+#[derive(Clone)]
 struct AttributedArea {
     days: Vec<u8>,
-    area: SpcOutlookArea,
+    /// Directed source fragments, including repeated threshold blocks.
+    tokens: Vec<String>,
+    /// Weather hazard for these contours.
+    category: String,
+    /// Intensity or probability shared by the paths.
+    threshold: String,
 }
 
 pub(crate) fn parse_spc_outlook_bulletin(
@@ -124,10 +127,46 @@ pub(crate) fn parse_spc_outlook_bulletin(
             }
         })
         .collect();
-    for attributed in areas {
-        for day in attributed.days {
-            if let Some(target) = days.iter_mut().find(|target| target.day == day) {
-                target.outlooks.push(attributed.area.clone());
+    for target in &mut days {
+        // Join repeated blocks of one risk only within their actual forecast day.
+        let mut groups: Vec<AttributedArea> = Vec::new();
+        for area in areas.iter().filter(|a| a.days.contains(&target.day)) {
+            if let Some(group) = groups
+                .iter_mut()
+                .find(|g| g.threshold == area.threshold && g.category == area.category)
+            {
+                group.tokens.push("99999999".into());
+                group.tokens.extend_from_slice(&area.tokens);
+            } else {
+                groups.push(area.clone());
+            }
+        }
+        for group in groups {
+            // Keep reconstructed provenance separate from closed wire rings.
+            let (polygons, boundary_closures) = parse_polygon_tokens(&group.tokens);
+            target.outlooks.push(SpcOutlookArea {
+                category: group.category,
+                threshold: group.threshold,
+                polygons,
+                boundary_closures,
+            });
+        }
+        // SIGN is a ten-percent significant hazard, a subset of the matching five-percent envelope.
+        for index in 0..target.outlooks.len() {
+            // Compare only areas for the same hazard and forecast day.
+            let significant = &target.outlooks[index];
+            if significant.threshold != "SIGN" {
+                continue;
+            }
+            // Missing parent geometry cannot establish a contradiction.
+            if let Some(parent) = target.outlooks.iter().find(|a| {
+                a.category == significant.category
+                    && a.threshold == "0.05"
+                    && !a.polygons.is_empty()
+            }) && contour_area(significant) > contour_area(parent)
+            {
+                target.outlooks[index].polygons.clear();
+                target.outlooks[index].boundary_closures.clear();
             }
         }
     }
@@ -144,6 +183,21 @@ pub(crate) fn parse_spc_outlook_bulletin(
         days,
         raw: compact,
     })
+}
+
+/// Compare planar coverage only for nested forecasts on the same domain.
+fn contour_area(area: &SpcOutlookArea) -> f64 {
+    area.polygons
+        .iter()
+        .map(|p| {
+            p.points
+                .windows(2)
+                .map(|e| e[0].1 * e[1].0 - e[0].0 * e[1].1)
+                .sum::<f64>()
+                .abs()
+                * 0.5
+        })
+        .sum()
 }
 
 fn day_numbers_for_afos(afos: &str) -> Option<Vec<u8>> {
@@ -231,16 +285,11 @@ fn parse_outlook_areas(text: &str, product_days: &[u8]) -> Vec<AttributedArea> {
         if target_days.is_empty() {
             continue;
         }
-        // Keep reconstruction provenance per ring even when a threshold has several contours.
-        let (polygons, boundary_closures) = parse_polygon_tokens(&raw_tokens);
         areas.push(AttributedArea {
             days: target_days,
-            area: SpcOutlookArea {
-                category: current_category,
-                threshold,
-                polygons,
-                boundary_closures,
-            },
+            tokens: raw_tokens,
+            category: current_category,
+            threshold,
         });
     }
 
@@ -334,57 +383,34 @@ fn fallback_threshold(category: &str) -> String {
     }
 }
 
+/// Retain malformed tokens so decoding rejects a truncated path instead of bridging it.
 fn extract_coordinate_tokens(line: &str) -> Vec<String> {
-    line.split_whitespace()
-        .filter(|token| is_packed_token(token))
-        .map(str::to_string)
-        .collect()
+    line.split_whitespace().map(str::to_owned).collect()
 }
 
+/// A numeric continuation must be validated in full by the path decoder.
 fn coordinate_only_tokens(line: &str) -> Option<Vec<String>> {
-    let mut tokens = Vec::new();
-    for token in line.split_whitespace() {
-        if is_packed_token(token) {
-            tokens.push(token.to_string());
-        } else {
-            return None;
-        }
-    }
-    (!tokens.is_empty()).then_some(tokens)
-}
-
-fn is_packed_token(token: &str) -> bool {
-    token == "99999999" || (token.len() == 8 && token.chars().all(|ch| ch.is_ascii_digit()))
+    line.as_bytes()
+        .first()?
+        .is_ascii_digit()
+        .then(|| extract_coordinate_tokens(line))
 }
 
 /// Decode separate paths without joining disjoint areas with straight chords.
 fn parse_polygon_tokens(raw_tokens: &[String]) -> (Vec<LatLonPolygon>, Vec<usize>) {
-    // A clipped path can produce several disconnected rings.
-    let mut polygons = Vec::new();
-    // Directly supplied rings do not need this annotation.
-    let mut boundary_closures = Vec::new();
-    for tokens in raw_tokens.split(|token| token == "99999999") {
-        let Some(points) = decode_path(tokens) else {
-            continue;
-        };
-        if points.first() != points.last() {
-            for polygon in super::outlook_geometry::forecast_polygons(&points) {
-                boundary_closures.push(polygons.len());
-                polygons.push(polygon);
-            }
-        } else if !polygon_is_degenerate(&points) && !polygon_self_intersects(&points) {
-            polygons.push(LatLonPolygon {
-                wkt: format_polygon_wkt(&points),
-                points,
-            });
-        }
-    }
-    (polygons, boundary_closures)
+    // A missing separator-delimited path could reverse the coverage of the group.
+    raw_tokens
+        .split(|token| token == "99999999")
+        .filter(|s| !s.is_empty())
+        .map(decode_path)
+        .collect::<Option<Vec<_>>>()
+        .and_then(super::outlook_geometry::forecast_polygons)
+        .unwrap_or_default()
 }
 
 /// A truncated token invalidates the entire path.
 fn decode_path(tokens: &[String]) -> Option<Vec<(f64, f64)>> {
-    if tokens.len() < 3 {
+    if tokens.len() < 2 {
         return None;
     }
     // Packed tokens use latitude followed by western longitude.
@@ -402,18 +428,6 @@ fn decode_path(tokens: &[String]) -> Option<Vec<(f64, f64)>> {
         points.push((lat, lon));
     }
     Some(points)
-}
-
-fn format_polygon_wkt(points: &[(f64, f64)]) -> String {
-    let mut wkt = String::from("POLYGON((");
-    for (index, (lat, lon)) in points.iter().enumerate() {
-        if index > 0 {
-            wkt.push_str(", ");
-        }
-        wkt.push_str(&format!("{lon:.6} {lat:.6}"));
-    }
-    wkt.push_str("))");
-    wkt
 }
 
 static VALID_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -614,7 +628,8 @@ D4 31157884 31158198 31138344 31508575 32588739 35008750 36328508 37038175 38187
 ";
         let bulletin =
             parse_spc_outlook_bulletin(text, Some("PTSD48")).expect("spc outlook bulletin");
-        assert_eq!(bulletin.days[0].outlooks.len(), 4);
+        // Repeated malformed 0.15 blocks describe one unusable threshold.
+        assert_eq!(bulletin.days[0].outlooks.len(), 2);
         assert!(!bulletin.days[0].outlooks[0].boundary_closures.is_empty());
         for area in &bulletin.days[0].outlooks[1..] {
             assert!(area.polygons.is_empty(), "area={area:?}");
