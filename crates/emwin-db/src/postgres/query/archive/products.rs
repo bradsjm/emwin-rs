@@ -1,6 +1,6 @@
 //! Product archive queries and row mappers.
 
-use super::super::filters::append_product_filters;
+use super::super::filters::{append_product_filters, append_segment_cte};
 use super::super::mappers::archived_product_summary_from_row;
 use super::super::sql::archived_product_summary_select_sql;
 use super::super::{decode_optional_cursor, encode_cursor, normalize_page_limit};
@@ -14,7 +14,11 @@ pub(crate) async fn list_archived_products_query(
 ) -> PersistResult<PaginatedResponse<ArchivedProductSummary>> {
     let limit = normalize_page_limit(query.limit);
     let cursor = decode_optional_cursor::<ProductCursor>(query.cursor.as_deref())?;
-    let mut builder = QueryBuilder::<Postgres>::new(archived_product_summary_select_sql());
+    let mut builder = QueryBuilder::<Postgres>::new("");
+    append_segment_cte(&mut builder, &query)?;
+    builder
+        .push(" ")
+        .push(archived_product_summary_select_sql());
     builder.push(" WHERE 1 = 1");
 
     append_product_filters(&mut builder, &query)?;

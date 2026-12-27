@@ -1,7 +1,8 @@
 //! Aggregate archive queries for facets, timeseries, and cells.
 
 use super::super::filters::{
-    append_facet_non_null_filter, append_issue_alias_filters, append_product_filters,
+    append_facet_non_null_filter, append_feature_scope_filter, append_issue_alias_filters,
+    append_product_filters, append_row_segment_scope, append_segment_cte,
     append_vtec_alias_filters,
 };
 use super::super::mappers::{
@@ -25,15 +26,26 @@ pub(crate) async fn list_facet_aggregate_query(
     query: FacetAggregateQuery,
 ) -> PersistResult<FacetAggregateResult> {
     let limit = query.limit.clamp(1, 100);
-    let mut builder = QueryBuilder::<Postgres>::new(facet_aggregate_select_sql(query.dimension));
+    let mut builder = QueryBuilder::<Postgres>::new("");
+    // VTEC facet rows are only counted from the matching product segments.
+    let segmented = append_segment_cte(&mut builder, &query.filters)?;
+    builder
+        .push(" ")
+        .push(facet_aggregate_select_sql(query.dimension));
     builder.push(" WHERE 1 = 1");
     append_product_filters(&mut builder, &query.filters)?;
     match query.dimension {
         FacetDimension::Phenomena | FacetDimension::Significance => {
-            append_vtec_alias_filters(&mut builder, "facet", &query.filters)?
+            append_vtec_alias_filters(&mut builder, "facet", &query.filters)?;
+            if segmented {
+                append_row_segment_scope(&mut builder, "facet.segment_index");
+            }
         }
         FacetDimension::Status => {
-            append_vtec_alias_filters(&mut builder, "product_vtec", &query.filters)?
+            append_vtec_alias_filters(&mut builder, "product_vtec", &query.filters)?;
+            if segmented {
+                append_row_segment_scope(&mut builder, "product_vtec.segment_index");
+            }
         }
         FacetDimension::IssueKind | FacetDimension::IssueCode => {
             append_issue_alias_filters(&mut builder, "facet", &query.filters)
@@ -77,8 +89,16 @@ pub(crate) async fn list_timeseries_aggregate_query(
         ));
     }
 
-    let mut builder = QueryBuilder::<Postgres>::new(
-        "WITH matching_products AS (
+    let mut builder = QueryBuilder::<Postgres>::new("");
+    // Incident joins count only rows from the matching product segments.
+    let segmented = append_segment_cte(&mut builder, &query.filters)?;
+    if segmented {
+        builder.push(", matching_products AS (");
+    } else {
+        builder.push("WITH matching_products AS (");
+    }
+    builder.push(
+        "
             SELECT
                 products.id,
                 products.source_timestamp_utc
@@ -122,6 +142,11 @@ pub(crate) async fn list_timeseries_aggregate_query(
             builder
                 .push(" LEFT JOIN product_vtec ON product_vtec.product_id = matching_products.id AND product_vtec.status = 'O'");
             append_vtec_alias_filters(&mut builder, "product_vtec", &query.filters)?;
+            if segmented {
+                builder.push(
+                    " AND EXISTS (SELECT 1 FROM matching_segments WHERE matching_segments.product_id = matching_products.id AND matching_segments.segment_index IS NOT DISTINCT FROM product_vtec.segment_index)",
+                );
+            }
             builder.push(" LEFT JOIN incident_history history ON (history.product_id, history.office, history.phenomena, history.significance, history.etn) = (product_vtec.product_id, product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn)");
         }
     }
@@ -163,8 +188,16 @@ pub(crate) async fn list_cell_aggregate_query(
 
     let limit = query.limit.clamp(1, 1000);
     let precision = i32::from(query.precision);
-    let mut builder = QueryBuilder::<Postgres>::new(
-        "WITH matching_features AS (
+    let mut builder = QueryBuilder::<Postgres>::new("");
+    // Cell counts include only features from the matching product segments.
+    let segmented = append_segment_cte(&mut builder, &query.filters)?;
+    if segmented {
+        builder.push(", matching_features AS (");
+    } else {
+        builder.push("WITH matching_features AS (");
+    }
+    builder.push(
+        "
             SELECT DISTINCT
                 features.product_id,
                 features.feature_geom",
@@ -173,6 +206,7 @@ pub(crate) async fn list_cell_aggregate_query(
     builder.push(" WHERE 1 = 1");
     append_product_filters(&mut builder, &query.filters)?;
     append_feature_spatial_filter(&mut builder, &query.filters)?;
+    append_feature_scope_filter(&mut builder, &query.filters, segmented);
     // Descend the geohash tree once per feature. A global tree would rescan every
     // geometry for each prefix, then repeat those intersections to count products.
     builder.push(

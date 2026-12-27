@@ -911,8 +911,8 @@ async fn archive_filters_literal_filenames_and_combined_wind_and_hail() {
         );
         ids.push(persist_metadata(&sink, metadata).await);
     }
-    sqlx::query("INSERT INTO product_wind_hail (product_id,entry_index,kind,numeric_value,units)
-        VALUES ($1,0,'max_wind_gust',55,'KT'), ($1,1,'max_hail_size',1.5,'IN'), ($2,0,'max_wind_gust',65,'MPH')")
+    sqlx::query("INSERT INTO product_wind_hail (product_id,entry_index,kind,numeric_value,units,guaranteed_lower_bound)
+        VALUES ($1,0,'max_wind_gust',55,'KT',63.2929), ($1,1,'max_hail_size',1.5,'IN',1.5), ($2,0,'max_wind_gust',65,'MPH',65)")
         .bind(ids[0]).bind(ids[1]).execute(&sink.pool()).await.expect("weather rows");
     for (filename, wind, hail, expected) in [
         ("WX*X.TXT", Some(63.), Some(1.5), vec![ids[0]]),

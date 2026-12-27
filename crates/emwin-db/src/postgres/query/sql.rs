@@ -119,7 +119,10 @@ pub(super) fn archived_feature_source_sql() -> String {
                 jsonb_build_object(
                     'segment_index', product_polygons.segment_index,
                     'polygon_index', product_polygons.polygon_index
-                ) AS properties
+                ) AS properties,
+                product_polygons.segment_index AS segment_index,
+                NULL::text AS source_kind,
+                NULL::text AS report_state
             FROM product_polygons
             UNION ALL
             SELECT
@@ -135,7 +138,10 @@ pub(super) fn archived_feature_source_sql() -> String {
                     'time_utc', product_time_mot_loc.time_utc,
                     'direction_degrees', product_time_mot_loc.direction_degrees,
                     'speed_kt', product_time_mot_loc.speed_kt
-                ) AS properties
+                ) AS properties,
+                product_time_mot_loc.segment_index AS segment_index,
+                NULL::text AS source_kind,
+                NULL::text AS report_state
             FROM product_time_mot_loc
             UNION ALL
             SELECT
@@ -153,7 +159,10 @@ pub(super) fn archived_feature_source_sql() -> String {
                     'ugc_code', product_ugc_areas.ugc_code,
                     'name', product_ugc_areas.name,
                     'expires_utc', product_ugc_areas.expires_utc
-                ) AS properties
+                ) AS properties,
+                product_ugc_areas.segment_index AS segment_index,
+                NULL::text AS source_kind,
+                NULL::text AS report_state
             FROM product_ugc_areas
             WHERE product_ugc_areas.point_geom IS NOT NULL
             UNION ALL
@@ -175,7 +184,10 @@ pub(super) fn archived_feature_source_sql() -> String {
                     'begin_utc', product_hvtec.begin_utc,
                     'crest_utc', product_hvtec.crest_utc,
                     'end_utc', product_hvtec.end_utc
-                ) AS properties
+                ) AS properties,
+                product_hvtec.segment_index AS segment_index,
+                NULL::text AS source_kind,
+                NULL::text AS report_state
             FROM product_hvtec
             WHERE product_hvtec.point_geom IS NOT NULL
             UNION ALL
@@ -189,7 +201,10 @@ pub(super) fn archived_feature_source_sql() -> String {
                 jsonb_build_object(
                     'source_kind', product_search_points.source_kind,
                     'source_index', product_search_points.source_index
-                ) AS properties
+                ) AS properties,
+                product_search_points.segment_index AS segment_index,
+                product_search_points.source_kind AS source_kind,
+                product_search_points.report_state AS report_state
             FROM product_search_points
         ) AS features
         INNER JOIN products ON products.id = features.product_id",
