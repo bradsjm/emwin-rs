@@ -2,9 +2,9 @@ use crate::ProductEnrichmentSource;
 use crate::data::TextProductRouting;
 use crate::pipeline::candidate::{
     Cf6Candidate, ClassificationCandidate, CliCandidate, CwaCandidate, DsmCandidate, EroCandidate,
-    FdCandidate, HmlCandidate, LsrCandidate, McdCandidate, MetarCandidate, MosCandidate,
-    PirepCandidate, SawCandidate, SelCandidate, SigmetCandidate, SpcOutlookCandidate, TafCandidate,
-    WwpCandidate,
+    FdCandidate, HmlCandidate, LsrCandidate, MalformedFamilyCandidate, McdCandidate,
+    MetarCandidate, MosCandidate, PirepCandidate, RwrCandidate, SawCandidate, SelCandidate,
+    ShefCandidate, SigmetCandidate, SpcOutlookCandidate, TafCandidate, WwpCandidate,
 };
 use crate::specialized::cf6::parse_cf6_bulletin;
 use crate::specialized::cli::parse_cli_bulletin;
@@ -18,8 +18,10 @@ use crate::specialized::mcd::parse_mcd_bulletin;
 use crate::specialized::metar::parse_metar_with_header;
 use crate::specialized::mos::parse_mos_bulletin;
 use crate::specialized::pirep::parse_pirep_bulletin;
+use crate::specialized::rwr::parse_rwr_bulletin;
 use crate::specialized::saw::parse_saw_bulletin;
 use crate::specialized::sel::parse_sel_bulletin;
+use crate::specialized::shef::parse_shef_bulletin;
 use crate::specialized::sigmet::parse_sigmet_bulletin;
 use crate::specialized::spc_outlook::parse_spc_outlook_bulletin;
 use crate::specialized::taf::parse_taf_bulletin;
@@ -34,8 +36,8 @@ use super::super::context::TextClassificationContext;
 use super::guards::*;
 use super::specs::{
     CF6_TEXT_SPEC, CWA_TEXT_SPEC, DSM_TEXT_SPEC, ERO_TEXT_SPEC, FD_TEXT_SPEC, HML_TEXT_SPEC,
-    LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC,
-    SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC, WWP_TEXT_SPEC,
+    LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC, RWR_TEXT_SPEC,
+    SHEF_TEXT_SPEC, SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC, WWP_TEXT_SPEC,
 };
 
 pub(crate) fn classify_text_fd(
@@ -589,4 +591,115 @@ pub(crate) fn classify_text_spc_outlook(
             })
         },
     )
+}
+
+/// Routes generic-routed weather roundup products into typed RWR parsing.
+pub(crate) fn classify_text_rwr(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    if !matches_routed_text_family(
+        context,
+        TextProductRouting::Generic,
+        looks_like_rwr_text_product,
+    ) {
+        return None;
+    }
+    let title = context.title.unwrap_or(RWR_TEXT_SPEC.title);
+    let (bulletin, issues) = parse_rwr_bulletin(context.body_text);
+    match bulletin {
+        Some(bulletin) => Some(ClassificationCandidate::Rwr(RwrCandidate {
+            header: context.header.clone(),
+            pil: context.pil.clone(),
+            title,
+            bbb_kind: context.bbb_kind,
+            body_request: context.body_request(),
+            bulletin,
+            issues,
+        })),
+        None => Some(malformed_rwr(context, title, issues)),
+    }
+}
+
+/// Routes generic-routed RR-series products with SHEF statements into typed parsing.
+pub(crate) fn classify_text_shef(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    if !matches_routed_text_family(
+        context,
+        TextProductRouting::Generic,
+        looks_like_shef_text_product,
+    ) {
+        return None;
+    }
+    let title = context.title.unwrap_or(SHEF_TEXT_SPEC.title);
+    let reference_time = context
+        .reference_time
+        .unwrap_or(context.source_reference_time);
+    let (bulletin, issues) = parse_shef_bulletin(context.body_text, reference_time);
+    match bulletin {
+        Some(bulletin) => Some(ClassificationCandidate::Shef(ShefCandidate {
+            header: context.header.clone(),
+            pil: context.pil.clone(),
+            title,
+            bbb_kind: context.bbb_kind,
+            body_request: context.body_request(),
+            bulletin,
+            issues,
+        })),
+        None => Some(malformed_shef(context, title, issues)),
+    }
+}
+
+/// Builds a degraded RWR candidate while retaining collected row issues.
+fn malformed_rwr(
+    context: &TextClassificationContext<'_>,
+    title: &'static str,
+    mut issues: Vec<crate::ProductParseIssue>,
+) -> ClassificationCandidate {
+    if issues.is_empty() {
+        issues.push(crate::ProductParseIssue::new(
+            RWR_TEXT_SPEC.issue_kind,
+            RWR_TEXT_SPEC.invalid_code,
+            RWR_TEXT_SPEC.invalid_message,
+            first_nonempty_line(context.body_text).map(str::to_string),
+        ));
+    }
+    ClassificationCandidate::MalformedFamily(MalformedFamilyCandidate {
+        source: ProductEnrichmentSource::TextHeader,
+        family: RWR_TEXT_SPEC.family,
+        title,
+        header: Some(context.header.clone()),
+        wmo_header: None,
+        pil: context.pil.clone(),
+        bbb_kind: context.bbb_kind,
+        body_request: context.body_request(),
+        issues,
+    })
+}
+
+/// Builds a degraded SHEF candidate while retaining collected statement issues.
+fn malformed_shef(
+    context: &TextClassificationContext<'_>,
+    title: &'static str,
+    mut issues: Vec<crate::ProductParseIssue>,
+) -> ClassificationCandidate {
+    if issues.is_empty() {
+        issues.push(crate::ProductParseIssue::new(
+            SHEF_TEXT_SPEC.issue_kind,
+            SHEF_TEXT_SPEC.invalid_code,
+            SHEF_TEXT_SPEC.invalid_message,
+            first_nonempty_line(context.body_text).map(str::to_string),
+        ));
+    }
+    ClassificationCandidate::MalformedFamily(MalformedFamilyCandidate {
+        source: ProductEnrichmentSource::TextHeader,
+        family: SHEF_TEXT_SPEC.family,
+        title,
+        header: Some(context.header.clone()),
+        wmo_header: None,
+        pil: context.pil.clone(),
+        bbb_kind: context.bbb_kind,
+        body_request: context.body_request(),
+        issues,
+    })
 }

@@ -127,6 +127,16 @@ const TEXT_SPECS: &[TextFamilySpec] = &[
         title: "SPC outlook bulletin",
         classify: text::classify_text_spc_outlook,
     },
+    TextFamilySpec {
+        family: "rwr_bulletin",
+        title: "Weather Roundup",
+        classify: text::classify_text_rwr,
+    },
+    TextFamilySpec {
+        family: "shef_bulletin",
+        title: "SHEF observations",
+        classify: text::classify_text_shef,
+    },
 ];
 
 const WMO_SPECS: &[WmoFamilySpec] = &[

@@ -35,9 +35,24 @@ fn airport_weather_warning_corpus_uses_generic_body() {
 }
 
 #[test]
-fn regional_weather_roundup_corpus_uses_generic_body() {
+fn regional_weather_roundup_corpus_uses_structured_artifact() {
     for case in fixture_cases("generic", "regional_weather_roundup") {
-        assert_bodyless_text_product(&case);
+        let enrichment = enrich(&case);
+        assert_family(&enrichment, "rwr_bulletin", &case);
+        assert!(
+            enrichment.body.is_none(),
+            "{} -> expected no extracted body",
+            case.name
+        );
+        assert!(
+            enrichment
+                .parsed
+                .as_ref()
+                .and_then(emwin_parser::ProductArtifact::as_rwr)
+                .is_some(),
+            "{} -> expected RWR artifact",
+            case.name
+        );
     }
 }
 

@@ -1,8 +1,8 @@
 use super::super::candidate::{
     Cf6Candidate, CliCandidate, CwaCandidate, DcpCandidate, DsmCandidate, EroCandidate,
     FdCandidate, HmlCandidate, LsrCandidate, McdCandidate, MetarCandidate, MosCandidate,
-    PirepCandidate, SawCandidate, SelCandidate, SigmetCandidate, SpcOutlookCandidate, TafCandidate,
-    TextGenericCandidate, WwpCandidate,
+    PirepCandidate, RwrCandidate, SawCandidate, SelCandidate, ShefCandidate, SigmetCandidate,
+    SpcOutlookCandidate, TafCandidate, TextGenericCandidate, WwpCandidate,
 };
 use super::base::{
     EnrichmentBase, SpecializedAssemblyInput, assemble_optional_body,
@@ -398,6 +398,58 @@ pub(super) fn assemble_from_taf(candidate: TafCandidate, filename: &str) -> Prod
         body: None,
         parsed: Some(ProductArtifact::Taf(bulletin)),
         issues: Vec::new(),
+    })
+}
+
+/// Assembles a parsed regional weather roundup candidate without reparsing it.
+pub(super) fn assemble_from_rwr(candidate: RwrCandidate, filename: &str) -> ProductEnrichment {
+    let RwrCandidate {
+        header,
+        pil,
+        title,
+        bbb_kind,
+        body_request,
+        bulletin,
+        issues,
+    } = candidate;
+    assemble_specialized_enrichment(SpecializedAssemblyInput {
+        source: ProductEnrichmentSource::TextHeader,
+        family: "rwr_bulletin",
+        title,
+        filename: filename.to_string(),
+        pil,
+        header: Some(header),
+        wmo_header: None,
+        bbb_kind,
+        body_request,
+        issues,
+        parsed: ProductArtifact::Rwr(bulletin),
+    })
+}
+
+/// Assembles a parsed SHEF observation candidate without reparsing it.
+pub(super) fn assemble_from_shef(candidate: ShefCandidate, filename: &str) -> ProductEnrichment {
+    let ShefCandidate {
+        header,
+        pil,
+        title,
+        bbb_kind,
+        body_request,
+        bulletin,
+        issues,
+    } = candidate;
+    assemble_specialized_enrichment(SpecializedAssemblyInput {
+        source: ProductEnrichmentSource::TextHeader,
+        family: "shef_bulletin",
+        title,
+        filename: filename.to_string(),
+        pil,
+        header: Some(header),
+        wmo_header: None,
+        bbb_kind,
+        body_request,
+        issues,
+        parsed: ProductArtifact::Shef(bulletin),
     })
 }
 

@@ -72,6 +72,12 @@ pub(crate) fn assemble_product_enrichment(
         ClassificationCandidate::Dcp(candidate) => {
             specialized::assemble_from_dcp(candidate, filename)
         }
+        ClassificationCandidate::Rwr(candidate) => {
+            specialized::assemble_from_rwr(candidate, filename)
+        }
+        ClassificationCandidate::Shef(candidate) => {
+            specialized::assemble_from_shef(candidate, filename)
+        }
         ClassificationCandidate::MalformedFamily(candidate) => {
             fallback::assemble_from_malformed_family(candidate, filename)
         }

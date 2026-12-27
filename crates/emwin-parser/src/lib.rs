@@ -82,8 +82,9 @@ pub use specialized::{
     FdForecast, FdLevelForecast, HmlBulletin, HmlDatum, HmlDocument, HmlSeries, LsrBulletin,
     LsrReport, McdBulletin, McdCenter, McdMostProbableTags, MetarBulletin, MetarReport,
     MetarReportKind, MetarSkyCondition, MetarWind, MosBulletin, MosForecastRow, MosSection,
-    PirepBulletin, PirepKind, PirepReport, SawAction, SawBulletin, SelBulletin, SigmetBulletin,
-    SigmetSection, SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay, SpcOutlookFormat,
-    SpcOutlookKind, SpcWatchType, TafBulletin, TafConditions, TafForecastGroup,
+    PirepBulletin, PirepKind, PirepReport, RwrBulletin, RwrObservation, RwrSection, RwrWind,
+    SawAction, SawBulletin, SelBulletin, ShefBulletin, ShefFormat, ShefObservation, ShefValue,
+    SigmetBulletin, SigmetSection, SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay,
+    SpcOutlookFormat, SpcOutlookKind, SpcWatchType, TafBulletin, TafConditions, TafForecastGroup,
     TafForecastGroupKind, TafSkyCondition, TafWind, TafWindShear, WwpBulletin,
 };
