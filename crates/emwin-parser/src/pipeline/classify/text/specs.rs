@@ -152,6 +152,20 @@ pub(crate) const MOS_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     malformed_pil: None,
 };
 
+pub(crate) const MCD_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
+    source: ProductEnrichmentSource::TextHeader,
+    family: "mcd_bulletin",
+    title: "Mesoscale discussion bulletin",
+    issue_kind: "mcd_parse",
+    invalid_code: "invalid_mcd_bulletin",
+    invalid_message: "recognized MCD bulletin, but structured parsing failed",
+    missing_reference_code: Some("missing_reference_time"),
+    missing_reference_message: Some(
+        "recognized MCD bulletin, but header timestamp could not be resolved",
+    ),
+    malformed_pil: None,
+};
+
 pub(crate) const ERO_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     source: ProductEnrichmentSource::TextHeader,
     family: "ero_bulletin",

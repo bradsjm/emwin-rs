@@ -1,5 +1,3 @@
-use chrono::Utc;
-
 use crate::ProductEnrichmentSource;
 use crate::data::TextProductRouting;
 use crate::pipeline::candidate::{
@@ -36,8 +34,8 @@ use super::super::context::TextClassificationContext;
 use super::guards::*;
 use super::specs::{
     CF6_TEXT_SPEC, CWA_TEXT_SPEC, DSM_TEXT_SPEC, ERO_TEXT_SPEC, FD_TEXT_SPEC, HML_TEXT_SPEC,
-    LSR_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC, SIGMET_TEXT_SPEC,
-    SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC, WWP_TEXT_SPEC,
+    LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC,
+    SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC, WWP_TEXT_SPEC,
 };
 
 pub(crate) fn classify_text_fd(
@@ -413,7 +411,9 @@ pub(crate) fn classify_text_dsm(
             parsed_with_issues(
                 parse_dsm_bulletin(
                     context.body_text,
-                    context.reference_time.unwrap_or_else(Utc::now),
+                    context
+                        .reference_time
+                        .unwrap_or(context.source_reference_time),
                 )
                 .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
@@ -488,29 +488,37 @@ pub(crate) fn classify_text_mos(
     )
 }
 
+/// Routes MCD products to structured parsing and keeps the family on failure.
 pub(crate) fn classify_text_mcd(
     context: &TextClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
-    if !matches_routed_text_family(
+    classify_supported_text(
         context,
         TextProductRouting::Mcd,
         looks_like_mcd_text_product,
-    ) {
-        return None;
-    }
-    let bulletin = parse_mcd_bulletin(
-        context.body_text,
-        Some(context.header.afos.as_str()),
-        context.reference_time?,
-    )?;
-    Some(ClassificationCandidate::Mcd(McdCandidate {
-        header: context.header.clone(),
-        pil: context.pil.clone(),
-        bbb_kind: context.bbb_kind,
-        body_request: context.body_request(),
-        bulletin,
-        issues: Vec::new(),
-    }))
+        &MCD_TEXT_SPEC,
+        |context| {
+            let reference_time = require_reference_time(context.reference_time)?;
+            parsed(
+                parse_mcd_bulletin(
+                    context.body_text,
+                    Some(context.header.afos.as_str()),
+                    reference_time,
+                )
+                .ok_or(SupportedFamilyFailure::ParseFailure)?,
+            )
+        },
+        |parts, bulletin, _issues| {
+            ClassificationCandidate::Mcd(McdCandidate {
+                header: parts.header,
+                pil: parts.pil,
+                bbb_kind: parts.bbb_kind,
+                body_request: parts.body_request,
+                bulletin,
+                issues: Vec::new(),
+            })
+        },
+    )
 }
 
 pub(crate) fn classify_text_ero(

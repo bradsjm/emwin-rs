@@ -4,7 +4,7 @@
 //! ambiguity local by generating a small set of plausible UTC instants and choosing the one that
 //! best fits the caller's reference time.
 
-use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 
 /// Resolves a `DDHHMM`-style timestamp to the closest plausible UTC instant.
 ///
@@ -55,24 +55,22 @@ pub(crate) fn resolve_clock_time_nearest(
     })
 }
 
-/// Resolves a `DDHHMM`-style timestamp while preferring candidates at or after `reference`.
+/// Extracts a UTC reference instant from a timestamp-prefixed filename.
 ///
-/// This is useful for bulletin flows that treat the reference instant as a lower bound but still
-/// need a deterministic fallback when every candidate lands in the past.
-pub(crate) fn resolve_day_time_not_before(
-    reference: DateTime<Utc>,
-    day: u32,
-    hour: u32,
-    minute: u32,
-) -> Option<DateTime<Utc>> {
-    let candidates = candidate_datetimes(reference, day, hour, minute)?;
-
-    candidates
-        .iter()
-        .copied()
-        .filter(|candidate| *candidate >= reference)
-        .min()
-        .or_else(|| candidates.into_iter().max())
+/// Archive filenames can start with `YYYYMMDDHHMM`; callers without a source
+/// timestamp can use it to resolve partial bulletin timestamps deterministically.
+pub(crate) fn filename_reference_time(filename: &str) -> Option<DateTime<Utc>> {
+    let stem = filename
+        .rsplit_once('/')
+        .map(|(_, tail)| tail)
+        .unwrap_or(filename)
+        .split_once('.')
+        .map(|(stem, _)| stem)
+        .unwrap_or(filename);
+    let prefix = stem.get(..12)?;
+    NaiveDateTime::parse_from_str(prefix, "%Y%m%d%H%M")
+        .ok()
+        .map(|naive| naive.and_utc())
 }
 
 /// Builds the small candidate set used to disambiguate `DDHHMM` timestamps.
@@ -130,4 +128,64 @@ fn build_candidate(
     let date = NaiveDate::from_ymd_opt(year, month, day)?;
     let time = NaiveTime::from_hms_opt(hour, minute, 0)?;
     Some(Utc.from_utc_datetime(&date.and_time(time)))
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeZone, Utc};
+
+    use super::{filename_reference_time, resolve_clock_time_nearest, resolve_day_time_nearest};
+
+    #[test]
+    fn day_time_rolls_into_next_month_at_midnight() {
+        let reference = Utc.with_ymd_and_hms(2026, 3, 31, 23, 55, 0).unwrap();
+
+        assert_eq!(
+            resolve_day_time_nearest(reference, 1, 0, 5),
+            Some(Utc.with_ymd_and_hms(2026, 4, 1, 0, 5, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn day_time_resolves_leap_day_across_year_boundary() {
+        let reference = Utc.with_ymd_and_hms(2024, 3, 1, 0, 5, 0).unwrap();
+
+        assert_eq!(
+            resolve_day_time_nearest(reference, 29, 23, 50),
+            Some(Utc.with_ymd_and_hms(2024, 2, 29, 23, 50, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn day_time_does_not_jump_to_following_month_for_stale_time() {
+        let reference = Utc.with_ymd_and_hms(2025, 3, 5, 12, 0, 0).unwrap();
+
+        assert_eq!(
+            resolve_day_time_nearest(reference, 5, 11, 0),
+            Some(Utc.with_ymd_and_hms(2025, 3, 5, 11, 0, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn clock_time_rolls_across_midnight() {
+        let reference = Utc.with_ymd_and_hms(2026, 3, 7, 0, 5, 0).unwrap();
+
+        assert_eq!(
+            resolve_clock_time_nearest(reference, 23, 59),
+            Some(Utc.with_ymd_and_hms(2026, 3, 6, 23, 59, 0).unwrap())
+        );
+        assert_eq!(
+            resolve_clock_time_nearest(reference, 0, 10),
+            Some(Utc.with_ymd_and_hms(2026, 3, 7, 0, 10, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn filename_reference_time_reads_twelve_digit_prefix() {
+        assert_eq!(
+            filename_reference_time("202603100015-KBMX-NWUS54-LSRBMX.txt"),
+            Some(Utc.with_ymd_and_hms(2026, 3, 10, 0, 15, 0).unwrap())
+        );
+        assert_eq!(filename_reference_time("AFDBOX.TXT"), None);
+    }
 }

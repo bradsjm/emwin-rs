@@ -1,6 +1,6 @@
 use super::{
     BodyExtractorId, ClassificationCandidate, NormalizedInput, ParsedEnvelope,
-    TextClassificationContext, TextProductHeader, Utc, body_extraction_plan, classify,
+    TextClassificationContext, TextProductHeader, TimeZone, Utc, body_extraction_plan, classify,
     classify_text_cf6, classify_text_dsm, classify_text_fd, classify_text_lsr, classify_text_mos,
     classify_text_pirep, classify_text_saw, classify_text_sel, resolved_text_product_policy,
     with_specialized_context,
@@ -173,6 +173,7 @@ fn specialized_strategy_requires_matching_catalog_routing() {
         bbb: None,
         afos: "FD1US1".to_string(),
     };
+    let reference_time = Utc.with_ymd_and_hms(2026, 3, 10, 0, 0, 0).unwrap();
     let context = TextClassificationContext {
         filename: "FD1US1.TXT",
         header: &header,
@@ -182,7 +183,8 @@ fn specialized_strategy_requires_matching_catalog_routing() {
         title: Some("Winds and Temperatures Aloft"),
         body_plan: None,
         bbb_kind: None,
-        reference_time: Some(Utc::now()),
+        reference_time: Some(reference_time),
+        source_reference_time: reference_time,
     };
 
     assert!(classify_text_fd(&context).is_none());

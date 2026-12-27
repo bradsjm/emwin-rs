@@ -113,6 +113,20 @@ fn malformed_wmo_metar_stays_in_family_with_issue() {
 }
 
 #[test]
+fn malformed_mcd_stays_in_family_with_issue() {
+    let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
+        "SWOMCD.TXT",
+        b"000 \nACUS11 KWNS 260208\nSWOMCD\nSPC MCD 260208\nNOT A STRUCTURED DISCUSSION\n",
+    ));
+
+    let ClassificationCandidate::MalformedFamily(candidate) = classify(&envelope) else {
+        panic!("expected malformed-family candidate");
+    };
+    assert_eq!(candidate.family, "mcd_bulletin");
+    assert_eq!(candidate.issues[0].code, "invalid_mcd_bulletin");
+}
+
+#[test]
 fn malformed_wmo_cwa_stays_in_family_with_issue() {
     let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
         "CWAZLC.TXT",

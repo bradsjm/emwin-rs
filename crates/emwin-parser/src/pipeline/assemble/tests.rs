@@ -172,7 +172,10 @@ fn assembles_lsr_candidate_shape() {
     )];
     let bulletin = LsrBulletin {
         reports: vec![LsrReport {
-            valid: "2026-03-10T01:50:00+00:00".to_string(),
+            valid: Some("2026-03-10T06:50:00+00:00".to_string()),
+            raw_time: "0150 AM".to_string(),
+            raw_date: "03/10/2026".to_string(),
+            time_zone: Some("CDT".to_string()),
             event_text: "HAIL".to_string(),
             city: "BROOKSVILLE".to_string(),
             county: Some("WINSTON".to_string()),

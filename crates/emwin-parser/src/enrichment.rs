@@ -6,7 +6,10 @@
 
 #![allow(missing_docs)]
 
+use chrono::{DateTime, Utc};
+
 use crate::pipeline::{NormalizedInput, ParsedEnvelope, assemble_product_enrichment, classify};
+use crate::time::filename_reference_time;
 use crate::{
     BbbKind, ProductBody, ProductParseIssue, TextProductHeader, WmoHeader, WmoOfficeEntry,
 };
@@ -75,23 +78,90 @@ pub struct ProductEnrichment {
     pub issues: Vec<ProductParseIssue>,
 }
 
-/// Enriches a product by running the internal parsing pipeline.
-///
-/// The public API remains stable while the implementation is staged internally
-/// as normalization, envelope construction, classification, and assembly.
-pub fn enrich_product(filename: &str, bytes: &[u8]) -> ProductEnrichment {
+/// Enriches a product using the supplied source reference instant to resolve partial timestamps.
+pub fn enrich_product_at(
+    filename: &str,
+    bytes: &[u8],
+    reference_time: DateTime<Utc>,
+) -> ProductEnrichment {
     let normalized = NormalizedInput::from_input(filename, bytes);
-    let envelope = ParsedEnvelope::build(normalized);
+    let envelope = ParsedEnvelope::build_at(normalized, reference_time);
     let outcome = classify(&envelope);
 
     assemble_product_enrichment(outcome, filename, envelope.normalized.container)
 }
 
+/// Enriches a product deterministically using a filename timestamp or the Unix epoch.
+///
+/// Callers that have a source timestamp should use [`enrich_product_at`] instead.
+pub fn enrich_product(filename: &str, bytes: &[u8]) -> ProductEnrichment {
+    let reference_time = filename_reference_time(filename).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
+    enrich_product_at(filename, bytes, reference_time)
+}
+
 #[cfg(test)]
 mod tests {
+    use chrono::{TimeZone, Utc};
+
     use crate::{MetarBulletin, ProductArtifact};
 
-    use super::{ProductEnrichmentSource, enrich_product};
+    use super::{ProductEnrichmentSource, enrich_product, enrich_product_at};
+
+    const CWA_BODY: &[u8] = b"000 \nFAUS22 KZLC 100229\nCWAZLC\nZLC2 CWA 100230\nZLC CWA 202 VALID UNTIL 100630\nFROM 75W BIL-15NNE SHR-55SW DDY-45S OCS-35SSE SLC-75W BIL\nAREA MOD/ISO SEV MTN WAVE FL350-ABV FL450. ALTITUDE CHANGE OF +/-25KTS. RPRTD BY ACFT. VISIBLE ON SATELLITE. CWSU 100230Z. CO ID MT UT WY\n=\n";
+
+    #[test]
+    fn supplied_reference_time_resolves_wmo_header_deterministically() {
+        let first = enrich_product_at(
+            "CWAZLC.TXT",
+            CWA_BODY,
+            Utc.with_ymd_and_hms(2026, 3, 10, 5, 0, 0).unwrap(),
+        );
+        let second = enrich_product_at(
+            "CWAZLC.TXT",
+            CWA_BODY,
+            Utc.with_ymd_and_hms(2031, 3, 10, 5, 0, 0).unwrap(),
+        );
+
+        let first_cwa = first
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_cwa)
+            .expect("CWA artifact");
+        let second_cwa = second
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_cwa)
+            .expect("CWA artifact");
+        assert_eq!(first_cwa.issue_time, "2026-03-10T02:30:00+00:00");
+        assert_eq!(first_cwa.expire_time, "2026-03-10T06:30:00+00:00");
+        assert_eq!(second_cwa.issue_time, "2031-03-10T02:30:00+00:00");
+        assert_eq!(second_cwa.expire_time, "2031-03-10T06:30:00+00:00");
+    }
+
+    #[test]
+    fn supplied_reference_handles_midnight_rollover_and_leap_day() {
+        let body = b"000 \nFNUS41 KLWX 010000\nRFDLWX\nVAZ507-508-010030-\n\nRangeland Fire Danger Forecast\n";
+        for (reference, expected_expiry) in [
+            (
+                Utc.with_ymd_and_hms(2026, 3, 31, 23, 55, 0).unwrap(),
+                Utc.with_ymd_and_hms(2026, 4, 1, 0, 30, 0).unwrap(),
+            ),
+            (
+                Utc.with_ymd_and_hms(2024, 2, 29, 23, 55, 0).unwrap(),
+                Utc.with_ymd_and_hms(2024, 3, 1, 0, 30, 0).unwrap(),
+            ),
+        ] {
+            let enrichment = enrich_product_at("RFDLWXVA.TXT", body, reference);
+            let expires = enrichment
+                .body
+                .as_ref()
+                .and_then(|body| body.as_generic())
+                .and_then(|body| body.ugc.as_ref())
+                .map(|sections| sections[0].expires)
+                .expect("UGC expiry");
+            assert_eq!(expires, expected_expiry);
+        }
+    }
 
     #[test]
     fn text_products_use_header_enrichment() {

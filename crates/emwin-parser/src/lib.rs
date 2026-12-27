@@ -60,7 +60,9 @@ pub use data::{
     pil_description, text_product_catalog_entry, ugc_county_entry, ugc_zone_entry,
     wmo_office_entry, wmo_prefix_for_pil,
 };
-pub use enrichment::{ProductArtifact, ProductEnrichment, ProductEnrichmentSource, enrich_product};
+pub use enrichment::{
+    ProductArtifact, ProductEnrichment, ProductEnrichmentSource, enrich_product, enrich_product_at,
+};
 pub use geo::{
     GeoBounds, GeoPoint, bounds_contains, distance_miles, point_in_polygon, polygon_bounds,
 };
