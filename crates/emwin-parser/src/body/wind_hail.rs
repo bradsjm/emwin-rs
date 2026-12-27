@@ -125,11 +125,39 @@ pub fn parse_wind_hail_entries_with_issues(
     let mut entries = Vec::new();
     let mut issues = Vec::new();
 
-    let (mut legacy_entries, mut legacy_issues) = parse_legacy_wind_hail(text);
-    entries.append(&mut legacy_entries);
-    issues.append(&mut legacy_issues);
-
-    for raw_line in text.lines() {
+    for raw_line in text.lines().filter(|line| line.contains("...")) {
+        // A legacy pair consumes its entire line. Never parse it again as a modern wind tag.
+        let mut pairs = legacy_wind_hail_regex().captures_iter(raw_line).peekable();
+        if pairs.peek().is_some() {
+            for pair in pairs {
+                // Both spellings capture exactly two measurements in wind-then-hail order.
+                let (raw, [wind, hail]) = pair.extract();
+                for measurement in [
+                    parse_numeric_value(
+                        wind,
+                        WindHailKind::LegacyWind,
+                        &["MPH", "KTS", "KT"],
+                        None,
+                        "invalid_wind_hail_wind_value",
+                        raw,
+                    ),
+                    parse_numeric_value(
+                        hail,
+                        WindHailKind::LegacyHail,
+                        &["IN"],
+                        None,
+                        "invalid_wind_hail_hail_value",
+                        raw,
+                    ),
+                ] {
+                    match measurement {
+                        Ok(entry) => entries.push(entry),
+                        Err(issue) => issues.push(issue),
+                    }
+                }
+            }
+            continue;
+        }
         match parse_modern_wind_hail_line(raw_line.trim()) {
             Ok(Some(entry)) => entries.push(entry),
             Ok(None) => {}
@@ -140,70 +168,24 @@ pub fn parse_wind_hail_entries_with_issues(
     (entries, issues)
 }
 
-/// The legacy pair is structurally stable and clearer to keep as one regex.
+/// Match paired tags and the compact WIND...HAIL heading on a single line.
 fn legacy_wind_hail_regex() -> &'static Regex {
+    // Compile both paired spellings once for all incoming products.
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(
-            r"(?is)WIND\.\.\.\s*([<>])?\s*([0-9]+)\s*(MPH|KTS|KT)\s+HAIL\.\.\.\s*([<>])?\s*([0-9.]+)\s*IN",
-        )
+        // Only accept explicit wind and hail units, not an unrelated number in prose.
+        let wind = r"([<>]?\s*[0-9]+\s*(?:MPH|KTS|KT))";
+        // The inch suffix also permits leading-dot decimal sizes.
+        let hail = r"([<>]?\s*[0-9.]+\s*IN)\b";
+        Regex::new(&format!(
+            r"(?i)\bWIND\.\.\.\s*(?:{wind}\s+HAIL\.\.\.\s*{hail}|HAIL\s+{wind}\s+{hail})"
+        ))
         .expect("legacy wind hail regex compiles")
     })
 }
 
-fn parse_legacy_wind_hail(text: &str) -> (Vec<WindHailEntry>, Vec<ProductParseIssue>) {
-    let mut entries = Vec::new();
-    let mut issues = Vec::new();
-
-    for captures in legacy_wind_hail_regex().captures_iter(text) {
-        let Some(raw) = captures.get(0).map(|value| value.as_str()) else {
-            continue;
-        };
-
-        let wind_value = captures
-            .get(2)
-            .and_then(|value| value.as_str().parse::<f64>().ok());
-        let wind_units = captures
-            .get(3)
-            .map(|value| value.as_str().to_ascii_uppercase());
-        let hail_value = captures
-            .get(5)
-            .and_then(|value| value.as_str().parse::<f64>().ok());
-
-        match (wind_value, wind_units, hail_value) {
-            (Some(wind_value), Some(wind_units), Some(hail_value)) => {
-                entries.push(WindHailEntry {
-                    kind: WindHailKind::LegacyWind,
-                    numeric_value: Some(wind_value),
-                    units: Some(wind_units),
-                    comparison: captures
-                        .get(1)
-                        .and_then(|value| value.as_str().chars().next()),
-                    threat: None,
-                });
-                entries.push(WindHailEntry {
-                    kind: WindHailKind::LegacyHail,
-                    numeric_value: Some(hail_value),
-                    units: Some("IN".to_string()),
-                    comparison: captures
-                        .get(4)
-                        .and_then(|value| value.as_str().chars().next()),
-                    threat: None,
-                });
-            }
-            _ => issues.push(invalid_wind_hail_issue(raw)),
-        }
-    }
-
-    (entries, issues)
-}
-
 /// Parses one modern wind/hail line by splitting on the literal `...`.
 fn parse_modern_wind_hail_line(line: &str) -> Result<Option<WindHailEntry>, ProductParseIssue> {
-    if line.is_empty() || !line.contains("...") {
-        return Ok(None);
-    }
-
     let Some((label, value)) = line.split_once("...") else {
         return Err(invalid_wind_hail_issue(line));
     };
@@ -389,6 +371,21 @@ mod tests {
         assert_eq!(entries[0].comparison, Some('>'));
         assert_eq!(entries[1].kind, WindHailKind::LegacyHail);
         assert_eq!(entries[1].comparison, Some('<'));
+    }
+
+    #[test]
+    fn legacy_measurements_are_parsed_once_per_line() {
+        for text in [
+            "WIND...HAIL 60MPH 1.00IN",
+            "WIND...60MPH HAIL...1.00IN",
+            "WIND...60MPH\nHAIL...1.00IN",
+        ] {
+            let (entries, issues) = parse_wind_hail_entries_with_issues(text);
+            assert!(issues.is_empty(), "{text}: {issues:?}");
+            assert_eq!(entries.len(), 2);
+            assert_eq!(entries[0].guaranteed_lower_bound(), Some(60.0));
+            assert_eq!(entries[1].guaranteed_lower_bound(), Some(1.0));
+        }
     }
 
     #[test]

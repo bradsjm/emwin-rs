@@ -547,15 +547,14 @@ pub(crate) fn classify_text_ero(
                 issues: bulletin
                     .outlooks
                     .iter()
-                    .enumerate()
-                    .filter(|(_, a)| a.polygons.is_empty())
-                    .map(|(index, _)| {
+                    .filter(|area| area.polygons.is_empty())
+                    .map(|area| {
                         crate::ProductParseIssue::new(
                             "ero_parse",
                             "unresolved_ero_geometry",
                             format!(
-                                "Cannot resolve the boundary for rainfall region {}.",
-                                index + 1
+                                "Cannot resolve the day {} rainfall boundary for {}.",
+                                bulletin.day, area.threshold
                             ),
                             None,
                         )

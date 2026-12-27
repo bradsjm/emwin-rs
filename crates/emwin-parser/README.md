@@ -498,7 +498,7 @@ module-local samples and must not import files from `tests/**`. See
 
 Use `uv run --script scripts/generate_outlook_data.py` from the workspace root to rebuild the pinned IEM station and forecast domain data. See `data/IEM-LICENSE`. The separate `data/awc-20261227.json` snapshot adds US METAR stations from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/cache/stations.cache.xml.gz). It stores latitude and longitude for domestic K-prefixed stations absent from the IEM table, without the K prefix.
 
-The parser groups forecast paths by day, hazard and threshold. It connects open paths clockwise along the forecast domain. Rainfall outlooks retain the station tokens for each path in `location_tokens`. Each entry is a list of tokens for one paragraph.
+The parser groups forecast paths by day, hazard and threshold. It connects open paths clockwise along the forecast domain. Rainfall outlooks retain the location tokens for each path in `location_tokens`. Each entry is a list of tokens for one paragraph.
 
 The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF local times without a supported UTC reference remain unresolved. Unsupported revisions and continuations produce diagnostics.
 

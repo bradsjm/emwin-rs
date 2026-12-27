@@ -131,7 +131,7 @@ pub struct TafBulletin {
     pub reports: Vec<TafReport>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Preamble {
     amendment: bool,
     correction: bool,
@@ -192,6 +192,7 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<Product
     let mut reports = Vec::new();
     // Retain rejected chunks as diagnostics alongside accepted reports.
     let mut issues = Vec::new();
+    // Only the first bulletin prefix applies to bare station continuations.
     let mut inherited_preamble = None;
 
     for chunk in compact
@@ -199,14 +200,8 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<Product
         .map(str::trim)
         .filter(|chunk| !chunk.is_empty())
     {
-        match parse_taf_report(chunk, inherited_preamble) {
-            Some((report, preamble)) => {
-                // The first accepted report supplies the bulletin-wide pre-amble.
-                if inherited_preamble.is_none() {
-                    inherited_preamble = Some(preamble);
-                }
-                reports.push(report);
-            }
+        match parse_taf_report(chunk, &mut inherited_preamble) {
+            Some(report) => reports.push(report),
             None => issues.push(ProductParseIssue::new(
                 "taf_parse",
                 "invalid_taf_report",
@@ -241,27 +236,20 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<Product
     ))
 }
 
-/// Parses one completed TAF report chunk and returns its effective preamble.
-fn parse_taf_report(
-    chunk: &str,
-    inherited_preamble: Option<Preamble>,
-) -> Option<(TafReport, Preamble)> {
-    // Remove a duplicate bulletin marker line before attempting prefix parsing.
+/// Preserve the collective prefix even when the first station report is damaged.
+fn parse_taf_report(chunk: &str, inherited_preamble: &mut Option<Preamble>) -> Option<TafReport> {
+    // Remove a duplicate bulletin marker line before parsing the prefix.
     let stripped = strip_leading_marker_line(chunk);
+    // A failed prefix parse must not consume the station token.
     let mut input = stripped;
-    // Capture any explicit report prefix so raw text keeps its published marker.
+    // An explicit prefix overrides the inherited marker for this report only.
     let explicit_prefix = parse_taf_prefix(&mut input);
     if explicit_prefix.is_none() {
-        // A failed prefix parse must not consume the station token.
         input = stripped;
     }
-    // Effective preamble combines the explicit prefix with bulletin-level inheritance.
-    let mut preamble = explicit_prefix.unwrap_or_else(|| {
-        inherited_preamble.unwrap_or(Preamble {
-            amendment: false,
-            correction: false,
-        })
-    });
+    // Save the first prefix before validating the station. Station-level AMD and COR stay local.
+    let preamble = explicit_prefix.or(*inherited_preamble).unwrap_or_default();
+    inherited_preamble.get_or_insert(preamble);
     // Keep the body after any consumed prefix for normalized report text.
     let report_body = input;
     // Normalize duplicated markers while leaving station-led reports as published.
@@ -279,6 +267,7 @@ fn parse_taf_report(
 
     // Per-station markers can amend or correct the inherited bulletin preamble.
     let mut amendment = preamble.amendment;
+    // A station correction does not change subsequent reports.
     let mut correction = preamble.correction;
     // Skip optional station-level markers before reading the issue time.
     let issue_time = loop {
@@ -292,26 +281,6 @@ fn parse_taf_report(
     };
     if !is_issue_time_token(issue_time) {
         return None;
-    }
-    preamble.amendment = amendment;
-    preamble.correction = correction;
-
-    if input.split_whitespace().next() == Some("NIL") {
-        return Some((
-            TafReport {
-                station: station.to_string(),
-                issue_time: issue_time.to_string(),
-                valid_from: None,
-                valid_to: None,
-                amendment,
-                correction,
-                nil: true,
-                initial_conditions: TafConditions::default(),
-                groups: Vec::new(),
-                raw,
-            },
-            preamble,
-        ));
     }
 
     // Peek the next token so conditions are not consumed as a missing validity range.
@@ -332,43 +301,26 @@ fn parse_taf_report(
 
     // Remaining tokens hold initial conditions and change groups.
     let remainder = input.trim();
-    if remainder.split_whitespace().next() == Some("NIL") {
-        return Some((
-            TafReport {
-                station: station.to_string(),
-                issue_time: issue_time.to_string(),
-                valid_from,
-                valid_to,
-                amendment,
-                correction,
-                nil: true,
-                initial_conditions: TafConditions::default(),
-                groups: Vec::new(),
-                raw,
-            },
-            preamble,
-        ));
-    }
-
-    // Resolve legacy hour-only groups against the issued day and hour.
-    let clock = TafClock::from_issue_time(issue_time);
-    let (initial_conditions, groups) = parse_forecast_groups(remainder, clock);
-
-    Some((
-        TafReport {
-            station: station.to_string(),
-            issue_time: issue_time.to_string(),
-            valid_from,
-            valid_to,
-            amendment,
-            correction,
-            nil: false,
-            initial_conditions,
-            groups,
-            raw,
-        },
-        preamble,
-    ))
+    // A NIL report can follow the issue time or an explicit validity range.
+    let nil = remainder.split_whitespace().next() == Some("NIL");
+    // Never interpret NIL or its trailing remarks as forecast conditions.
+    let (initial_conditions, groups) = if nil {
+        (TafConditions::default(), Vec::new())
+    } else {
+        parse_forecast_groups(remainder, TafClock::from_issue_time(issue_time))
+    };
+    Some(TafReport {
+        station: station.to_string(),
+        issue_time: issue_time.to_string(),
+        valid_from,
+        valid_to,
+        amendment,
+        correction,
+        nil,
+        initial_conditions,
+        groups,
+        raw,
+    })
 }
 
 /// Returns the first whitespace-delimited token and the unconsumed remainder.
@@ -1037,6 +989,24 @@ mod tests {
         assert_eq!(taf.reports[2].station, "TGPY");
         assert!(taf.reports[2].nil);
         assert!(taf.reports[2].groups.is_empty());
+    }
+
+    #[test]
+    fn collective_preamble_survives_a_damaged_first_report() {
+        for marker in ["AMD", "COR"] {
+            let text = format!(
+                "TAF {marker}\nPAGK BAD=PAKN 061909Z 061918 01009KT P6SM SCT010=TAF PANC 061909Z NIL="
+            );
+            let (taf, issues) = parse_taf_bulletin(&text).unwrap();
+            assert_eq!(issues.len(), 1);
+            assert_eq!(taf.station, "PAKN");
+            assert_eq!(taf.amendment, marker == "AMD");
+            assert_eq!(taf.correction, marker == "COR");
+            assert!(!taf.reports[1].amendment && !taf.reports[1].correction);
+        }
+        let (taf, _) = parse_taf_bulletin("TAF PAGK AMD 061909Z NIL=PAKN 061909Z NIL=").unwrap();
+        assert!(taf.reports[0].amendment);
+        assert!(!taf.reports[1].amendment);
     }
 
     #[test]
