@@ -116,7 +116,7 @@ pub(super) async fn run_weather_wire_loop(
             tokio::pin!(next_stanza);
             loop {
                 // Share decoding for injected messages and room stanzas.
-                let raw = tokio::select! {
+                let (raw, from_room) = tokio::select! {
                     _ = shutdown_rx.changed() => break false,
                     _ = telemetry_tick.tick() => {
                         telemetry.snapshot.telemetry_events_emitted_total = telemetry.snapshot.telemetry_events_emitted_total.saturating_add(1);
@@ -124,9 +124,9 @@ pub(super) async fn run_weather_wire_loop(
                         update_telemetry_sink(&telemetry_sink, &telemetry);
                         continue;
                     }
-                    Some(raw) = ingress_rx.recv() => raw,
+                    Some(raw) = ingress_rx.recv() => (raw,false),
                     result = &mut next_stanza => match result {
-                        Ok(stanza) => stanza,
+                        Ok(stanza) => (stanza,true),
                         Err(err) => {
                             warn!(error = %err, "wxwire transport error, reconnecting");
                             // Use the same transition for network failures and idle rooms.
@@ -135,7 +135,7 @@ pub(super) async fn run_weather_wire_loop(
                             break true;
                         }
                     },
-                    _ = tokio::time::sleep_until(last_message_time + idle) => {
+                    _ = tokio::time::sleep(idle.saturating_sub(last_message_time.elapsed())) => {
                         telemetry.snapshot.idle_reconnects_total = telemetry.snapshot.idle_reconnects_total.saturating_add(1);
                         // Report one warning for each expired room connection.
                         let message = format!("no accepted room message for {}s", config.idle_timeout_secs);
@@ -144,7 +144,9 @@ pub(super) async fn run_weather_wire_loop(
                         break true;
                     }
                 };
-                last_message_time = Instant::now();
+                if from_room {
+                    last_message_time = Instant::now();
+                }
                 match decoder.feed(&raw) {
                     Ok(frame_events) => {
                         telemetry.snapshot.decoded_messages_total =
@@ -163,7 +165,10 @@ pub(super) async fn run_weather_wire_loop(
                     }
                 }
                 update_telemetry_sink(&telemetry_sink, &telemetry);
-                break false;
+                // A synthetic frame must not cancel an in-flight acknowledgement.
+                if from_room {
+                    break false;
+                }
             }
         };
 

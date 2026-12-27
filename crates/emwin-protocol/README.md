@@ -249,7 +249,7 @@ QbtReceiverConfig {
 WxWireReceiverConfig {
     username: "you@example.com".to_string(),       // NWWS-OI username
     password: "secret".to_string(),                // NWWS-OI password
-    idle_timeout_secs: 90,                         // Idle warning threshold
+    idle_timeout_secs: 90,                         // Reconnect after this many seconds without a room message
     event_channel_capacity: 1024,                  // Event buffer size
     inbound_channel_capacity: 512,                 // Stanza buffer size
     telemetry_emit_interval_secs: 5,               // Telemetry frequency
