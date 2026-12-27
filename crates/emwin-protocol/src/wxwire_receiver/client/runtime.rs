@@ -11,8 +11,9 @@ use crate::wxwire_receiver::config::WXWIRE_PRIMARY_HOST;
 use crate::wxwire_receiver::model::{WxWireReceiverFrameEvent, WxWireReceiverWarning};
 use crate::wxwire_receiver::transport::{WxWireTransport, XmppWxWireTransport};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 use tracing::warn;
 
 /// Runs the transport and cancels pending handshakes when shutdown starts.
@@ -36,6 +37,9 @@ pub(super) async fn run_weather_wire_loop(
     let connect_timeout = Duration::from_secs(config.connect_timeout_secs);
     let write_timeout = Duration::from_secs(config.write_timeout_secs);
     let mut transport: Option<Box<dyn WxWireTransport>> = None;
+    // Count only accepted messages and fresh room joins as activity.
+    let idle = Duration::from_secs(config.idle_timeout_secs);
+    // Keep the deadline independent of telemetry and socket heartbeat ticks.
     let mut last_message_time = Instant::now();
     let mut reconnect_backoff = RECONNECT_BACKOFF_INITIAL;
 
@@ -105,101 +109,63 @@ pub(super) async fn run_weather_wire_loop(
 
         let mut connected_transport = transport.take().expect("checked is_some above");
 
-        // A shutdown wakeup returns the transport to the common shutdown path.
-        let mut reconnect = false;
-
-        {
+        // Keep the stanza future alive during telemetry so an acknowledgement cannot be interrupted.
+        let reconnect = {
+            // Pin the pending transport read until a stanza or a connection transition.
             let next_stanza = connected_transport.next_stanza();
             tokio::pin!(next_stanza);
-
-            tokio::select! {
-                _ = shutdown_rx.changed() => {}
-                _ = telemetry_tick.tick() => {
-                    telemetry.snapshot.telemetry_events_emitted_total = telemetry
-                        .snapshot
-                        .telemetry_events_emitted_total
-                        .saturating_add(1);
-                    try_send_event(
-                        &event_tx,
-                        Ok(WxWireReceiverEvent::Telemetry(telemetry.snapshot.clone())),
-                        &mut telemetry,
-                    );
-                    update_telemetry_sink(&telemetry_sink, &telemetry);
-                }
-                maybe_raw = ingress_rx.recv() => {
-                    if let Some(raw) = maybe_raw {
-                        last_message_time = Instant::now();
-                        match decoder.feed(&raw) {
-                            Ok(frame_events) => {
-                                telemetry.snapshot.decoded_messages_total = telemetry
-                                    .snapshot
-                                    .decoded_messages_total
-                                    .saturating_add(1);
-                                dispatch_frame_events(&event_tx, &handlers, frame_events, &mut telemetry);
-                                update_telemetry_sink(&telemetry_sink, &telemetry);
-                            }
-                            Err(err) => {
-                                let warning = WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::DecoderRecovered {
-                                    error: err.to_string(),
-                                });
-                                dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
-                                decoder.reset();
-                                update_telemetry_sink(&telemetry_sink, &telemetry);
-                            }
-                        }
+            loop {
+                // Share decoding for injected messages and room stanzas.
+                let raw = tokio::select! {
+                    _ = shutdown_rx.changed() => break false,
+                    _ = telemetry_tick.tick() => {
+                        telemetry.snapshot.telemetry_events_emitted_total = telemetry.snapshot.telemetry_events_emitted_total.saturating_add(1);
+                        try_send_event(&event_tx, Ok(WxWireReceiverEvent::Telemetry(telemetry.snapshot.clone())), &mut telemetry);
+                        update_telemetry_sink(&telemetry_sink, &telemetry);
+                        continue;
                     }
-                }
-                transport_event = tokio::time::timeout(Duration::from_secs(1), &mut next_stanza) => {
-                    match transport_event {
-                        Ok(Ok(stanza)) => {
-                            last_message_time = Instant::now();
-                            match decoder.feed(&stanza) {
-                                Ok(frame_events) => {
-                                    telemetry.snapshot.decoded_messages_total = telemetry
-                                        .snapshot
-                                        .decoded_messages_total
-                                        .saturating_add(1);
-                                    dispatch_frame_events(&event_tx, &handlers, frame_events, &mut telemetry);
-                                    update_telemetry_sink(&telemetry_sink, &telemetry);
-                                }
-                                Err(err) => {
-                                    let warning = WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::DecoderRecovered {
-                                        error: err.to_string(),
-                                    });
-                                    dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
-                                    decoder.reset();
-                                    update_telemetry_sink(&telemetry_sink, &telemetry);
-                                }
-                            }
-                        }
-                        Ok(Err(err)) => {
+                    Some(raw) = ingress_rx.recv() => raw,
+                    result = &mut next_stanza => match result {
+                        Ok(stanza) => stanza,
+                        Err(err) => {
                             warn!(error = %err, "wxwire transport error, reconnecting");
-                            let warning = WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError {
-                                message: err.to_string(),
-                            });
+                            // Use the same transition for network failures and idle rooms.
+                            let warning = WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError { message: err.to_string() });
                             dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
-                            update_telemetry_sink(&telemetry_sink, &telemetry);
-                            reconnect = true;
+                            break true;
                         }
-                        Err(_) => {
-                            if last_message_time.elapsed() >= Duration::from_secs(config.idle_timeout_secs) {
-                                let message = format!(
-                                    "no accepted room message for {}s",
-                                    config.idle_timeout_secs
-                                );
-                                warn!(%message, "wxwire idle timeout");
-                                let warning = WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError {
-                                    message,
-                                });
-                                dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
-                                update_telemetry_sink(&telemetry_sink, &telemetry);
-                                last_message_time = Instant::now();
-                            }
-                        }
+                    },
+                    _ = tokio::time::sleep_until(last_message_time + idle) => {
+                        telemetry.snapshot.idle_reconnects_total = telemetry.snapshot.idle_reconnects_total.saturating_add(1);
+                        // Report one warning for each expired room connection.
+                        let message = format!("no accepted room message for {}s", config.idle_timeout_secs);
+                        warn!(%message, "wxwire idle timeout, reconnecting");
+                        dispatch_frame_events(&event_tx, &handlers, vec![WxWireReceiverFrameEvent::Warning(WxWireReceiverWarning::TransportError {message})], &mut telemetry);
+                        break true;
+                    }
+                };
+                last_message_time = Instant::now();
+                match decoder.feed(&raw) {
+                    Ok(frame_events) => {
+                        telemetry.snapshot.decoded_messages_total =
+                            telemetry.snapshot.decoded_messages_total.saturating_add(1);
+                        dispatch_frame_events(&event_tx, &handlers, frame_events, &mut telemetry);
+                    }
+                    Err(err) => {
+                        // Preserve the connection when only the frame is malformed.
+                        let warning = WxWireReceiverFrameEvent::Warning(
+                            WxWireReceiverWarning::DecoderRecovered {
+                                error: err.to_string(),
+                            },
+                        );
+                        dispatch_frame_events(&event_tx, &handlers, vec![warning], &mut telemetry);
+                        decoder.reset();
                     }
                 }
+                update_telemetry_sink(&telemetry_sink, &telemetry);
+                break false;
             }
-        }
+        };
 
         if !reconnect {
             transport = Some(connected_transport);

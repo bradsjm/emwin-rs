@@ -381,6 +381,57 @@ mod tests {
         assert!(saw_file);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn silent_room_rejoins_and_receives_a_file_despite_telemetry_ticks() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let (keep_open, rx) = mpsc::channel(1);
+        let silent = std::sync::Mutex::new(Some(rx));
+        let factory: TransportFactory = Arc::new(move |u, p, c, w| {
+            count.fetch_add(1, Ordering::SeqCst);
+            if let Some(rx) = silent.lock().unwrap().take() {
+                return Box::pin(async move {
+                    Ok(Box::new(MockTransport {
+                        label: "silent".into(),
+                        rx,
+                    }) as Box<dyn WxWireTransport>)
+                });
+            }
+            mock_factory()(u, p, c, w)
+        });
+        let mut config = valid_config();
+        config.idle_timeout_secs = 3;
+        let mut client = WxWireReceiver::builder(config)
+            .with_transport_factory(factory)
+            .build()
+            .unwrap();
+        client.start().unwrap();
+        let mut events = client.events().unwrap();
+        let mut transitions = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(event)) = events.next().await {
+                match event {
+                    WxWireReceiverEvent::Connected(label) => transitions.push(label),
+                    WxWireReceiverEvent::Disconnected => transitions.push("down".into()),
+                    WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::Warning(_)) => {
+                        transitions.push("warning".into())
+                    }
+                    WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::File(_)) => return,
+                    _ => {}
+                }
+            }
+            panic!("no file after idle reconnect")
+        })
+        .await
+        .expect("idle reconnect must not depend on a quiet telemetry tick");
+        assert_eq!(transitions, ["silent", "warning", "down", "primary"]);
+        assert!(keep_open.is_closed());
+        assert!(calls.load(Ordering::SeqCst) >= 2);
+        assert_eq!(client.telemetry_snapshot().idle_reconnects_total, 1);
+        drop(events);
+        client.stop().await.unwrap();
+    }
+
     #[tokio::test]
     async fn handler_error_isolated() {
         let bad: WxWireReceiverEventHandler = Arc::new(|_evt: &WxWireReceiverFrameEvent| {

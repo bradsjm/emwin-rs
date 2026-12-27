@@ -80,12 +80,12 @@ impl XmppWxWireTransport {
             .as_mut()
             .ok_or(WxWireTransportError::ClientNotConnected)?;
         let mut buf = [0u8; 8192];
-        let read = tokio::time::timeout(timeout, socket.read_some(&mut buf))
-            .await
-            .map_err(|_| WxWireTransportError::ReadTimeout)
-            .and_then(|result| {
-                result.map_err(|err| WxWireTransportError::ReadFailed(err.to_string()))
-            })?;
+        // A quiet read interval only schedules a heartbeat check. The room owns idle recovery.
+        let Ok(result) = tokio::time::timeout(timeout, socket.read_some(&mut buf)).await else {
+            return Ok(());
+        };
+        // EOF and socket errors still require an immediate reconnect.
+        let read = result.map_err(|err| WxWireTransportError::ReadFailed(err.to_string()))?;
 
         if read == 0 {
             return Err(WxWireTransportError::StreamEnded.into());

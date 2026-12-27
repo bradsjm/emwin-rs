@@ -27,7 +27,7 @@ Rules:
 2. DNS provides available IP addresses for that hostname.
 3. Runtime performs the full XMPP handshake internally on every (re)connect:
    TCP, STARTTLS, SASL auth, resource bind, optional XEP-0198 enable, room join, join confirmation.
-4. Runtime reconnects with bounded exponential backoff after connection failures or socket/read/write failures.
+4. Runtime reconnects with bounded exponential backoff after connection failures, transport errors, or room inactivity.
 5. Connection and transport warnings/errors are logged and emitted as warning frame events.
 6. Runtime emits `Connected` only after room join presence confirmation is observed.
 7. Runtime emits `Disconnected` on reconnect transitions and clean shutdown.
@@ -96,7 +96,9 @@ or increase the drop counters.
 If no accepted room message is received for `idle_timeout_secs`, runtime:
 1. emits `Warning::TransportError` with an idle-timeout diagnostic message
 2. logs the timeout warning
-3. keeps the connection open and continues transport heartbeat/reconnect handling
+3. increments `idle_reconnects_total` and follows the normal disconnect and reconnect sequence.
+
+The default interval is 90 seconds. A new room connection starts a new interval. Heartbeats and telemetry do not reset it. A quiet room can cause a reconnect even if the socket is healthy. Reconnection does not recover missed bulletins.
 
 ## 9. Keepalive and Stream Management (XEP-0198)
 

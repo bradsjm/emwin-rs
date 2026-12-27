@@ -21,7 +21,7 @@ pub struct WxWireReceiverConfig {
     pub username: String,
     /// NWWS-OI password.
     pub password: String,
-    /// Idle timeout window for stalled-connection warnings in seconds.
+    /// Seconds without an accepted message before the receiver reconnects.
     pub idle_timeout_secs: u64,
     /// Capacity of the event channel.
     pub event_channel_capacity: usize,
