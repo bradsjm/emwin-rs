@@ -733,14 +733,17 @@ fn parse_b_group(
         ));
     }
     let mut rest = rest.trim_start();
+    // Each station group may override several date/data controls before its values.
     let mut override_controls = Vec::new();
-    if rest.starts_with('D') {
+    loop {
+        // Read the next control candidate up to the whitespace or slash delimiter.
         let end = rest
             .find(|ch: char| ch.is_whitespace() || ch == '/')
             .unwrap_or(rest.len());
+        // Only leading date/data controls are overrides; values terminate the scan.
         let control = rest.get(..end).unwrap_or("").trim();
-        if control.is_empty() {
-            return Err("SHEF `.B` row has an invalid date override".to_string());
+        if !is_control_element(control) {
+            break;
         }
         override_controls.push(control.to_ascii_uppercase());
         rest = rest.get(end..).unwrap_or("").trim_start();
@@ -895,36 +898,12 @@ fn apply_control(
             Ok(None)
         }
         'Y' => {
-            if rest.len() == 6 {
-                let next = parse_yymmdd(rest, reference_time)
-                    .ok_or_else(|| format!("invalid SHEF year and date `{token}`"))?;
-                state.date = Some(next);
-                state.raw_date = token.to_string();
-                Ok(None)
-            } else {
-                Err(format!("invalid SHEF year element `{token}`"))
-            }
+            apply_year_control(token, rest, state, reference_time)?;
+            Ok(None)
         }
         'T' => {
-            if rest.len() == 8 {
-                let next = parse_ccyymmdd(rest)
-                    .ok_or_else(|| format!("invalid SHEF century date `{token}`"))?;
-                state.date = Some(next);
-                state.raw_date = token.to_string();
-                Ok(None)
-            } else if rest.len() == 4 {
-                let year = rest
-                    .parse::<i32>()
-                    .map_err(|_| format!("invalid SHEF century year `{token}`"))?;
-                let base = state.date.unwrap_or_else(|| reference_time.date_naive());
-                let next = NaiveDate::from_ymd_opt(year, base.month(), base.day())
-                    .ok_or_else(|| format!("invalid SHEF century year `{token}`"))?;
-                state.date = Some(next);
-                state.raw_date = token.to_string();
-                Ok(None)
-            } else {
-                Err(format!("invalid SHEF century element `{token}`"))
-            }
+            apply_century_control(token, rest, state, reference_time)?;
+            Ok(None)
         }
         'J' => Err(format!("unsupported SHEF Julian date element `{token}`")),
         'C' => Ok(None),
@@ -949,6 +928,148 @@ fn apply_control(
         'R' => apply_relative(rest, state).map(|_| None),
         _ => Err(format!("unsupported SHEF control element `{token}`")),
     }
+}
+
+/// Applies a SHEF `DY` year control in every documented digit form.
+fn apply_year_control(
+    token: &str,
+    rest: &str,
+    state: &mut TimeState,
+    reference_time: DateTime<Utc>,
+) -> Result<(), String> {
+    // Documented forms are yy, yymm, yymmdd, yymmddhh, and yymmddhhnn.
+    if !matches!(rest.len(), 2 | 4 | 6 | 8 | 10) || !rest.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(format!("invalid SHEF year element `{token}`"));
+    }
+    // Unspecified lower date components carry over from the current state date.
+    let base = state.date.unwrap_or_else(|| reference_time.date_naive());
+    // The leading two digits are the year suffix.
+    let year_suffix = parse_digits(rest.get(..2).unwrap_or(""), 2)
+        .map_err(|_| format!("invalid SHEF year element `{token}`"))?;
+    // Month changes when the token includes month digits.
+    let month = if rest.len() >= 4 {
+        parse_digits(rest.get(2..4).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF year element `{token}`"))?
+    } else {
+        base.month()
+    };
+    // Day changes when the token includes day digits.
+    let day = if rest.len() >= 6 {
+        parse_digits(rest.get(4..6).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF year element `{token}`"))?
+    } else {
+        base.day()
+    };
+    // Resolve the year suffix against the century nearest the reference year.
+    let date = resolve_two_digit_year_date(year_suffix, month, day, reference_time)
+        .ok_or_else(|| format!("invalid SHEF year and date `{token}`"))?;
+    // Hour and minute are present only in the longer documented forms.
+    let clock = if rest.len() >= 8 {
+        // Hour digits replace the observation hour.
+        let hour = parse_digits(rest.get(6..8).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF year element `{token}`"))?;
+        // Minute digits apply to the ten-digit form; otherwise minutes reset to zero.
+        let minute = if rest.len() == 10 {
+            parse_digits(rest.get(8..10).unwrap_or(""), 2)
+                .map_err(|_| format!("invalid SHEF year element `{token}`"))?
+        } else {
+            0
+        };
+        Some((hour, minute))
+    } else {
+        None
+    };
+    apply_date_state(state, date, clock, token)
+}
+
+/// Applies a SHEF `DT` century control in every documented digit form.
+fn apply_century_control(
+    token: &str,
+    rest: &str,
+    state: &mut TimeState,
+    reference_time: DateTime<Utc>,
+) -> Result<(), String> {
+    // Documented forms are cc, ccyy, ccyymmdd, ccyymmddhh, and ccyymmddhhnn.
+    if !matches!(rest.len(), 2 | 4 | 8 | 10 | 12) || !rest.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(format!("invalid SHEF century element `{token}`"));
+    }
+    // Century values outside the SHEF range are invalid.
+    let century = i32::try_from(
+        parse_digits(rest.get(..2).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF century element `{token}`"))?,
+    )
+    .map_err(|_| format!("invalid SHEF century element `{token}`"))?;
+    if !(17..=21).contains(&century) {
+        return Err(format!("invalid SHEF century `{token}`"));
+    }
+    // Unspecified lower date components carry over from the current state date.
+    let base = state.date.unwrap_or_else(|| reference_time.date_naive());
+    // Year digits follow the century in four-digit and longer forms.
+    let year_suffix = if rest.len() >= 4 {
+        i32::try_from(
+            parse_digits(rest.get(2..4).unwrap_or(""), 2)
+                .map_err(|_| format!("invalid SHEF century element `{token}`"))?,
+        )
+        .map_err(|_| format!("invalid SHEF century element `{token}`"))?
+    } else {
+        base.year().rem_euclid(100)
+    };
+    // Complete year combines the explicit century and year suffix.
+    let year = century * 100 + year_suffix;
+    // Month comes from the token only in the full date forms.
+    let month = if rest.len() >= 8 {
+        parse_digits(rest.get(4..6).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF century element `{token}`"))?
+    } else {
+        base.month()
+    };
+    // Day comes from the token only in the full date forms.
+    let day = if rest.len() >= 8 {
+        parse_digits(rest.get(6..8).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF century element `{token}`"))?
+    } else {
+        base.day()
+    };
+    // Validate the complete calendar date.
+    let date = NaiveDate::from_ymd_opt(year, month, day)
+        .ok_or_else(|| format!("invalid SHEF century date `{token}`"))?;
+    // Hour and minute are present only in the longer documented forms.
+    let clock = if rest.len() >= 10 {
+        // Hour digits replace the observation hour.
+        let hour = parse_digits(rest.get(8..10).unwrap_or(""), 2)
+            .map_err(|_| format!("invalid SHEF century element `{token}`"))?;
+        // Minute digits apply to the twelve-digit form; otherwise minutes reset to zero.
+        let minute = if rest.len() == 12 {
+            parse_digits(rest.get(10..12).unwrap_or(""), 2)
+                .map_err(|_| format!("invalid SHEF century element `{token}`"))?
+        } else {
+            0
+        };
+        Some((hour, minute))
+    } else {
+        None
+    };
+    apply_date_state(state, date, clock, token)
+}
+
+/// Applies a resolved date and optional clock as one atomic state update.
+fn apply_date_state(
+    state: &mut TimeState,
+    date: NaiveDate,
+    clock: Option<(u32, u32)>,
+    raw_date: &str,
+) -> Result<(), String> {
+    // Work on a copy so invalid clock values leave the state unchanged.
+    let mut next = state.clone();
+    next.date = Some(date);
+    if let Some((hour, minute)) = clock {
+        next.set_clock(hour, minute, 0)?;
+    }
+    next.raw_date = raw_date.to_string();
+    *state = next;
+    Ok(())
 }
 
 /// Applies a date-relative control such as `DRH-12`.
@@ -1081,14 +1202,14 @@ fn parse_shef_value<'a>(
     }
     let physical_element = parameter.get(..2).unwrap_or(parameter);
     if upper == "T" {
-        if matches!(physical_element, "PP" | "PC" | "PY") {
+        if matches!(physical_element, "PP" | "PC" | "PY" | "SD" | "SF" | "SW") {
             return Ok((
                 ShefValue::Trace,
                 raw_value,
                 state_qualifier.map(str::to_string),
             ));
         }
-        return Err("trace is only valid for precipitation elements".to_string());
+        return Err("trace is only valid for precipitation and snow elements".to_string());
     }
     let (number_text, value_qualifier) = if upper.parse::<f64>().is_ok() {
         (upper.as_str(), None)
@@ -1131,8 +1252,9 @@ fn default_units(physical_element: &str, units_code: Option<&str>) -> Option<&'s
         "PP" | "PC" | "PY" => Some(if si { "mm" } else { "in" }),
         "HG" | "HF" | "HP" | "HN" | "HD" => Some(if si { "m" } else { "ft" }),
         "QR" | "QI" | "QD" | "QF" | "QS" => Some(if si { "m3/s" } else { "cfs" }),
-        "TA" | "TX" | "TN" | "TW" | "TD" => Some(if si { "C" } else { "F" }),
-        "SD" | "SF" | "SW" | "SB" | "SE" | "SM" | "SP" | "SU" => Some(if si { "mm" } else { "in" }),
+        "TA" | "TX" | "TN" | "TW" | "TD" | "SE" => Some(if si { "C" } else { "F" }),
+        "SD" | "SF" => Some(if si { "cm" } else { "in" }),
+        "SW" | "SB" | "SM" | "SP" | "SU" => Some(if si { "mm" } else { "in" }),
         _ => None,
     }
 }
@@ -1176,7 +1298,8 @@ fn is_time_zone_token(token: &str) -> bool {
     }
     matches!(
         upper.as_str(),
-        "AS" | "ED"
+        "AD" | "AS"
+            | "ED"
             | "ES"
             | "CD"
             | "CS"
@@ -1256,14 +1379,29 @@ fn nearest_date(month: u32, day: u32, reference_time: DateTime<Utc>) -> Option<N
 
 /// Resolves `yymmdd` in the century nearest the reference year.
 fn parse_yymmdd(token: &str, reference_time: DateTime<Utc>) -> Option<NaiveDate> {
-    let year_suffix = token.get(..2)?.parse::<i32>().ok()?;
+    let year_suffix = token.get(..2)?.parse::<u32>().ok()?;
     let month = token.get(2..4)?.parse::<u32>().ok()?;
     let day = token.get(4..6)?.parse::<u32>().ok()?;
+    resolve_two_digit_year_date(year_suffix, month, day, reference_time)
+}
+
+/// Resolves a two-digit year and date in the century nearest the reference year.
+fn resolve_two_digit_year_date(
+    year_suffix: u32,
+    month: u32,
+    day: u32,
+    reference_time: DateTime<Utc>,
+) -> Option<NaiveDate> {
+    // Reference year anchors century selection.
     let reference_year = reference_time.year();
+    // Best candidate tracks the closest valid year and its date.
     let mut best: Option<(i32, NaiveDate)> = None;
     for century in [1900, 2000, 2100] {
-        let year = century + year_suffix;
+        // Candidate year combines the century with the two-digit year.
+        let year = century + i32::try_from(year_suffix).ok()?;
+        // Only valid calendar dates become century candidates.
         if let Some(candidate) = NaiveDate::from_ymd_opt(year, month, day) {
+            // Distance measures the gap from the reference year.
             let distance = (year - reference_year).abs();
             if best.is_none_or(|(best_distance, _)| distance < best_distance) {
                 best = Some((distance, candidate));
@@ -1542,6 +1680,199 @@ BAD ********
             issues
                 .iter()
                 .any(|issue| issue.code == "missing_shef_terminator")
+        );
+    }
+
+    #[test]
+    fn recognizes_ad_zone_without_parsing_it_as_data() {
+        let text = "\
+.A TEST1 0115 AD DH08/HG 5.5
+.B TOP 0115 AD DH08/HG
+STN1 6.5
+.END
+";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert_eq!(bulletin.observations.len(), 2);
+        for observation in &bulletin.observations {
+            assert_eq!(observation.time_zone.as_deref(), Some("AD"));
+            assert!(observation.observed_at.is_none());
+            assert_eq!(observation.raw_time, "0115 AD DH08");
+        }
+        assert_eq!(bulletin.observations[0].parameter, "HG");
+        assert_eq!(
+            bulletin.observations[0].value,
+            ShefValue::Measured { value: 5.5 }
+        );
+        assert_eq!(bulletin.observations[1].station, "STN1");
+        assert_eq!(bulletin.observations[1].parameter, "HG");
+        assert_eq!(
+            bulletin.observations[1].value,
+            ShefValue::Measured { value: 6.5 }
+        );
+        assert_eq!(
+            issues
+                .iter()
+                .filter(|issue| issue.code == "unsupported_shef_time_zone")
+                .count(),
+            2
+        );
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.code == "unsupported_shef_time_zone"),
+            "unexpected issues: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn uses_documented_snow_element_units() {
+        let english = ".A TEST1 1220 Z DH08/SE 32/SD 5/SF 2/SW 1\n";
+        let (bulletin, issues) = parse_shef_bulletin(english, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        let units: Vec<_> = bulletin
+            .observations
+            .iter()
+            .map(|observation| (observation.parameter.as_str(), observation.units.as_deref()))
+            .collect();
+        assert_eq!(
+            units,
+            [
+                ("SE", Some("F")),
+                ("SD", Some("in")),
+                ("SF", Some("in")),
+                ("SW", Some("in")),
+            ]
+        );
+
+        let metric = ".A TEST1 1220 Z DUS/DH08/SE 0/SD 5/SF 2/SW 1\n";
+        let (bulletin, issues) = parse_shef_bulletin(metric, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        let units: Vec<_> = bulletin
+            .observations
+            .iter()
+            .map(|observation| (observation.parameter.as_str(), observation.units.as_deref()))
+            .collect();
+        assert_eq!(
+            units,
+            [
+                ("SE", Some("C")),
+                ("SD", Some("cm")),
+                ("SF", Some("cm")),
+                ("SW", Some("mm")),
+            ]
+        );
+    }
+
+    #[test]
+    fn accepts_trace_for_documented_snow_elements_only() {
+        let text = ".A TEST1 1220 Z DH08/SD T/SF T/SW T/SE T\n";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert_eq!(bulletin.observations.len(), 3);
+        assert_eq!(
+            bulletin
+                .observations
+                .iter()
+                .map(|observation| (observation.parameter.as_str(), observation.value.clone()))
+                .collect::<Vec<_>>(),
+            [
+                ("SD", ShefValue::Trace),
+                ("SF", ShefValue::Trace),
+                ("SW", ShefValue::Trace),
+            ]
+        );
+        assert_eq!(issues.len(), 1, "unexpected issues: {issues:?}");
+        assert_eq!(issues[0].code, "invalid_shef_value");
+    }
+
+    #[test]
+    fn parses_documented_dy_year_controls() {
+        let text = "\
+.A DYA1 1220 Z DY27/HG 1
+.A DYA2 1220 Z DH06/DY2601/HG 2
+.A DYA3 1220 Z DH06/DY260102/HG 3
+.A DYA4 1220 Z DH0630/DY26010212/HG 4
+.A DYA5 1220 Z DH06/DY2601021230/HG 5
+";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        let times: Vec<_> = bulletin
+            .observations
+            .iter()
+            .map(|observation| observation.observed_at.as_deref())
+            .collect();
+        assert_eq!(
+            times,
+            [
+                Some("2027-12-20T12:00:00+00:00"),
+                Some("2026-01-20T06:00:00+00:00"),
+                Some("2026-01-02T06:00:00+00:00"),
+                Some("2026-01-02T12:00:00+00:00"),
+                Some("2026-01-02T12:30:00+00:00"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_documented_dt_century_controls() {
+        let text = "\
+.A DTA1 1220 Z DT19/HG 1
+.A DTA2 1220 Z DH06/DT2027/HG 2
+.A DTA3 1220 Z DH06/DT20260102/HG 3
+.A DTA4 1220 Z DH0630/DT2026010212/HG 4
+.A DTA5 1220 Z DH06/DT202601021230/HG 5
+";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        let times: Vec<_> = bulletin
+            .observations
+            .iter()
+            .map(|observation| observation.observed_at.as_deref())
+            .collect();
+        assert_eq!(
+            times,
+            [
+                Some("1926-12-20T12:00:00+00:00"),
+                Some("2027-12-20T06:00:00+00:00"),
+                Some("2026-01-02T06:00:00+00:00"),
+                Some("2026-01-02T12:00:00+00:00"),
+                Some("2026-01-02T12:30:00+00:00"),
+            ]
+        );
+    }
+
+    #[test]
+    fn consumes_multiple_b_station_date_overrides_before_values() {
+        let text = "\
+.B TOP 1010 Z DH08/HG/PP
+STN1 DH08/DM1220/2.75/0.50
+.END
+";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let bulletin = bulletin.expect("SHEF bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        assert_eq!(bulletin.observations.len(), 2);
+        for observation in &bulletin.observations {
+            assert_eq!(observation.station, "STN1");
+            assert_eq!(
+                observation.observed_at.as_deref(),
+                Some("2026-12-20T08:00:00+00:00")
+            );
+        }
+        assert_eq!(bulletin.observations[0].parameter, "HG");
+        assert_eq!(
+            bulletin.observations[0].value,
+            ShefValue::Measured { value: 2.75 }
+        );
+        assert_eq!(bulletin.observations[1].parameter, "PP");
+        assert_eq!(
+            bulletin.observations[1].value,
+            ShefValue::Measured { value: 0.5 }
         );
     }
 }

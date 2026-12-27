@@ -211,22 +211,68 @@ fn is_table_header(line: &str) -> bool {
     line.contains("CITY") && line.contains("SKY/WX") && line.contains("TMP")
 }
 
-/// Detects uppercase region labels that precede a station table.
+/// Detects region labels that precede a station table.
 fn looks_like_section_label(line: &str) -> bool {
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed.len() > 60 {
         return false;
     }
-    if trimmed.to_ascii_uppercase().starts_with("KEY") {
+    // Explanatory KEY and NOTE lines are not section labels.
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("KEY") || upper.starts_with("NOTE") {
         return false;
     }
     if trimmed.contains("...") {
         return true;
     }
-    trimmed
+    let all_uppercase = trimmed
         .chars()
         .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || " /&-".contains(ch))
-        && trimmed.chars().any(|ch| ch.is_ascii_uppercase())
+        && trimmed.chars().any(|ch| ch.is_ascii_uppercase());
+    all_uppercase || is_title_case_label(trimmed)
+}
+
+/// Checks whether a standalone line is a title-case region label.
+fn is_title_case_label(line: &str) -> bool {
+    if !line
+        .chars()
+        .all(|ch| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || " /&-".contains(ch))
+    {
+        return false;
+    }
+    // Words are separated by whitespace and common label punctuation.
+    let words: Vec<&str> = line
+        .split(|ch: char| ch.is_ascii_whitespace() || "/&-".contains(ch))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return false;
+    }
+    // At least one lowercase letter distinguishes mixed-case labels from all-caps lines.
+    let mut has_lowercase = false;
+    for word in words {
+        // Each word must start with an uppercase letter or digit.
+        let mut chars = word.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        if !(first.is_ascii_uppercase() || first.is_ascii_digit()) {
+            return false;
+        }
+        // Remaining characters are lowercase/digits for title case words.
+        let title_case = chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit());
+        // Fully uppercase acronyms are also valid label words.
+        let all_uppercase = word
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit());
+        if !title_case && !all_uppercase {
+            return false;
+        }
+        if word.chars().any(|ch| ch.is_ascii_lowercase()) {
+            has_lowercase = true;
+        }
+    }
+    has_lowercase
 }
 
 /// Checks whether a line resembles a UGC header before reporting parse failure.
@@ -714,6 +760,18 @@ mod tests {
             .expect("Dakotas section");
         assert!(dakotas.ugc_codes.is_empty());
         assert!(!dakotas.observations.is_empty());
+        let other = bulletin
+            .sections
+            .iter()
+            .find(|section| section.name.as_deref() == Some("Other Reports"))
+            .expect("mixed-case section label");
+        assert!(other.ugc_codes.is_empty());
+        assert!(
+            other
+                .observations
+                .iter()
+                .any(|observation| observation.station == "Atlanta")
+        );
     }
 
     #[test]
@@ -742,6 +800,36 @@ $$";
             bulletin.issued_at.as_deref(),
             Some("2026-03-11T20:00:00+00:00")
         );
+    }
+
+    #[test]
+    fn accepts_title_case_labels_and_rejects_key_note_lines() {
+        let text = "\
+Regional Weather Roundup
+National Weather Service Test
+200 PM MDT WED MAR 11 2026
+Key Stations
+
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+Good           SUNNY     40  20  50 W10        30.10F
+$$
+Other Reports
+
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+Better         CLOUDY    35  25  65 CALM       30.00S
+$$
+Note Summary
+
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+Last           SUNNY     50  20  30 W5         30.05F
+$$";
+        let (bulletin, issues) = parse_rwr_bulletin(text);
+        let bulletin = bulletin.expect("RWR bulletin");
+        assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        assert_eq!(bulletin.sections.len(), 3);
+        assert_eq!(bulletin.sections[0].name, None);
+        assert_eq!(bulletin.sections[1].name.as_deref(), Some("Other Reports"));
+        assert_eq!(bulletin.sections[2].name, None);
     }
 
     #[test]
