@@ -39,6 +39,50 @@ fn postgres_migration_versions_are_unique() {
 }
 
 #[tokio::test]
+async fn weather_wire_keeps_same_second_messages_and_updates_only_the_matching_id() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let filename = "RR3AJK.TXT";
+    cleanup_rows(&sink, &[filename], &[]).await;
+    let bulletin = |id: &str, bytes: &[u8]| {
+        emwin_db::build_completed_file_metadata(
+            filename,
+            1798397100,
+            emwin_service::SourceKind::WxWire {
+                message_id: id.into(),
+                subject: "RR3AJK".into(),
+                delay_stamp_utc: None,
+            },
+            bytes,
+        )
+    };
+    let original = bulletin("first", b"station 1");
+    let first = persist_metadata(&sink, original.clone()).await;
+    let second = persist_metadata(&sink, bulletin("second", b"station 1")).await;
+    let third = persist_metadata(&sink, bulletin("third", b"station 2")).await;
+    assert_eq!(HashSet::from([first, second, third]).len(), 3);
+    assert_eq!(persist_metadata(&sink, original).await, first);
+    assert_eq!(
+        persist_metadata(&sink, bulletin("first", b"correction")).await,
+        first
+    );
+    let mut anonymous = bulletin("", b"no id");
+    let fallback = persist_metadata(&sink, anonymous.clone()).await;
+    anonymous.origin = emwin_service::SourceKind::Qbt;
+    assert_eq!(persist_metadata(&sink, anonymous).await, fallback);
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT id, size_bytes FROM products WHERE filename=$1 ORDER BY id",
+    )
+    .bind(filename)
+    .fetch_all(&sink.pool())
+    .await
+    .expect("read individual product sizes");
+    assert_eq!(rows, [(first, 10), (second, 9), (third, 9), (fallback, 5)]);
+    cleanup_rows(&sink, &[filename], &[]).await;
+}
+
+#[tokio::test]
 async fn postgres_sink_bootstraps_and_persists_rows() {
     let Some(sink) = connect_test_sink().await else {
         return;

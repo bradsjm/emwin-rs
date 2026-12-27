@@ -215,23 +215,8 @@ pub(crate) async fn persist_metadata(
     sink: &PostgresMetadataSink,
     metadata: CompletedFileMetadata,
 ) -> i64 {
-    let filename = metadata.filename.clone();
-    let timestamp = metadata.timestamp_utc;
-    sink.persist(PersistedRequest {
-        request_key: filename.clone(),
-        metadata,
-        blobs: sample_blobs(&filename),
-    })
-    .await
-    .expect("postgres sink should persist metadata");
-
-    sqlx::query("SELECT id FROM products WHERE filename = $1 AND source_timestamp_utc = $2")
-        .bind(&filename)
-        .bind(i64::try_from(timestamp).expect("timestamp should fit in bigint"))
-        .fetch_one(&sink.pool())
-        .await
-        .expect("persisted product row should exist")
-        .get("id")
+    let blobs = sample_blobs(&metadata.filename);
+    persist_metadata_with_blobs(sink, metadata, blobs).await
 }
 
 pub(crate) async fn persist_metadata_with_blobs(
@@ -241,6 +226,10 @@ pub(crate) async fn persist_metadata_with_blobs(
 ) -> i64 {
     let filename = metadata.filename.clone();
     let timestamp = metadata.timestamp_utc;
+    let message_id = match &metadata.origin {
+        SourceKind::WxWire { message_id, .. } => message_id.clone(),
+        _ => String::new(),
+    };
     sink.persist(PersistedRequest {
         request_key: filename.clone(),
         metadata,
@@ -249,9 +238,10 @@ pub(crate) async fn persist_metadata_with_blobs(
     .await
     .expect("postgres sink should persist metadata");
 
-    sqlx::query("SELECT id FROM products WHERE filename = $1 AND source_timestamp_utc = $2")
+    sqlx::query("SELECT id FROM products WHERE filename = $1 AND source_timestamp_utc = $2 AND COALESCE(source_message_id, '') = $3")
         .bind(&filename)
         .bind(i64::try_from(timestamp).expect("timestamp should fit in bigint"))
+        .bind(message_id)
         .fetch_one(&sink.pool())
         .await
         .expect("persisted product row should exist")

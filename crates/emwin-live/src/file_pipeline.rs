@@ -12,6 +12,7 @@ use emwin_db::{
 };
 use emwin_protocol::ingest::ProductOrigin;
 use emwin_service::{CompletedFileMetadata, SourceKind};
+use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 use crate::error::LiveResult;
@@ -108,8 +109,9 @@ pub(crate) fn build_persist_request(
     data: &[u8],
     metadata: CompletedFileMetadata,
 ) -> LiveResult<PersistRequest<CompletedFileMetadata>> {
-    let plan = build_archive_storage_plan(filename, data, &metadata);
     let metadata_bytes = metadata_json_bytes(&metadata)?;
+    // Keep distinct immutable sidecars separate even for identical Weather Wire payloads.
+    let plan = build_archive_storage_plan(filename, data, &metadata, &metadata_bytes);
 
     Ok(PersistRequest {
         request_key: plan.request_key,
@@ -135,6 +137,7 @@ fn build_archive_storage_plan(
     filename: &str,
     data: &[u8],
     metadata: &CompletedFileMetadata,
+    metadata_bytes: &[u8],
 ) -> ArchiveStoragePlan {
     let timestamp = timestamp_utc(metadata.timestamp_utc);
     let origin = origin_segment(&metadata.origin);
@@ -153,8 +156,22 @@ fn build_archive_storage_plan(
         crc32_hex(data),
         basename
     );
+    // Hash the complete revision, keeping untrusted message IDs out of file paths.
+    let revision = match &metadata.origin {
+        SourceKind::WxWire { message_id, .. } if !message_id.is_empty() => {
+            format!(
+                "{:x}/",
+                Sha256::new()
+                    .chain_update(metadata.content_sha256.as_bytes())
+                    .chain_update(Sha256::digest(metadata_bytes))
+                    .chain_update(message_id.as_bytes())
+                    .finalize()
+            )
+        }
+        _ => String::new(),
+    };
     let payload_relative_path = format!(
-        "{origin}/{}/{}/{}/{office}/{family}/{leaf}",
+        "{origin}/{}/{}/{}/{office}/{family}/{revision}{leaf}",
         timestamp.format("%Y"),
         timestamp.format("%m"),
         timestamp.format("%d")
@@ -371,6 +388,25 @@ mod tests {
     }
 
     #[test]
+    fn weather_wire_identical_bytes_do_not_collide_across_message_ids() {
+        let plan = |id: &str| {
+            let origin = ProductOrigin::WxWire {
+                message_id: id.into(),
+                subject: "RR3AJK".into(),
+                delay_stamp_utc: None,
+            };
+            let metadata = build_completed_file_metadata("RR3AJK.TXT", 1798397100, origin, b"same");
+            build_persist_request("RR3AJK.TXT", b"same", metadata).expect("build wire paths")
+        };
+        let first = plan("first/../id");
+        let second = plan("second");
+        assert_eq!(first.request_key, plan("first/../id").request_key);
+        assert!(!first.request_key.contains(".."));
+        assert_ne!(first.request_key, second.request_key);
+        assert_ne!(first.blobs[1].relative_path, second.blobs[1].relative_path);
+    }
+
+    #[test]
     fn archive_storage_plan_flattens_nested_filename_to_basename() {
         let metadata = build_completed_file_metadata(
             "nested/TAFPDKGA.TXT",
@@ -383,6 +419,7 @@ mod tests {
             "nested/TAFPDKGA.TXT",
             b"000 \nFTUS42 KFFC 022320\nTAFPDK\nBody\n",
             &metadata,
+            &[],
         );
 
         assert_eq!(
@@ -400,7 +437,7 @@ mod tests {
         let metadata =
             build_completed_file_metadata("nested/UNKNOWN.BIN", 0, ProductOrigin::Qbt, b"payload");
 
-        let plan = build_archive_storage_plan("nested/UNKNOWN.BIN", b"payload", &metadata);
+        let plan = build_archive_storage_plan("nested/UNKNOWN.BIN", b"payload", &metadata, &[]);
 
         assert_eq!(
             plan.payload_relative_path,
