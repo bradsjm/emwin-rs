@@ -14,7 +14,7 @@ use crate::specialized::cwa::parse_cwa_bulletin;
 use crate::specialized::dsm::parse_dsm_bulletin;
 use crate::specialized::ero::parse_ero_bulletin;
 use crate::specialized::fd::parse_fd_bulletin;
-use crate::specialized::hml::parse_hml_bulletin;
+use crate::specialized::hml::parse_hml_bulletin_with_issues;
 use crate::specialized::lsr::parse_lsr_bulletin;
 use crate::specialized::mcd::parse_mcd_bulletin;
 use crate::specialized::metar::parse_metar_with_header;
@@ -442,19 +442,19 @@ pub(crate) fn classify_text_hml(
         looks_like_hml_text_product,
         &HML_TEXT_SPEC,
         |context| {
-            parsed(
-                parse_hml_bulletin(context.body_text)
+            parsed_with_issues(
+                parse_hml_bulletin_with_issues(context.body_text)
                     .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
-        |parts, bulletin, _issues| {
+        |parts, bulletin, issues| {
             ClassificationCandidate::Hml(HmlCandidate {
                 header: parts.header,
                 pil: parts.pil,
                 bbb_kind: parts.bbb_kind,
                 body_request: parts.body_request,
                 bulletin,
-                issues: Vec::new(),
+                issues,
             })
         },
     )

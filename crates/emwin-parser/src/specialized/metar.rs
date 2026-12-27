@@ -542,6 +542,7 @@ fn is_weather_token(token: &str) -> bool {
 }
 
 fn parse_sky_condition(token: &str) -> Option<MetarSkyCondition> {
+    // Vertical visibility uses a two-letter prefix followed by three height digits.
     let (cover, height_start, height_end, modifier_start) = if token.starts_with("VV") {
         ("VV", 2, 5, 5)
     } else {
@@ -551,11 +552,13 @@ fn parse_sky_condition(token: &str) -> Option<MetarSkyCondition> {
         }
         (cover, 3, 6, 6)
     };
+    // Height groups are hundreds of feet above ground level.
     let height = token
         .get(height_start..height_end)
         .filter(|digits| digits.len() == 3 && digits.chars().all(|ch| ch.is_ascii_digit()))
         .and_then(|digits| digits.parse::<u32>().ok())
         .map(|height| height * 100);
+    // Remaining suffix records cloud-type or damaged height modifiers.
     let modifier = token
         .get(modifier_start..)
         .filter(|suffix| !suffix.is_empty())

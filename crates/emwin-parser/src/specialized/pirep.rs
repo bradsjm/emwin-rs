@@ -283,6 +283,7 @@ fn parse_arp_pirep_report_ref(report: &str) -> Option<ParsedPirepRef<'_>> {
 }
 
 fn normalize_time(value: &str) -> Option<String> {
+    // Keep only digits so a damaged token cannot silently lose fewer than four.
     let digits = value
         .chars()
         .filter(|ch| ch.is_ascii_digit())
@@ -290,6 +291,7 @@ fn normalize_time(value: &str) -> Option<String> {
     if digits.len() != 4 {
         return None;
     }
+    // Validate the HHMM components before exposing the time.
     let hour = digits[..2].parse::<u32>().ok()?;
     let minute = digits[2..].parse::<u32>().ok()?;
     (hour <= 23 && minute <= 59).then_some(digits)
@@ -311,6 +313,7 @@ fn parse_ov_latlon(value: &str) -> Option<GeoPoint> {
         .name("lon_min")
         .and_then(|value| value.as_str().parse::<f64>().ok())
         .unwrap_or(0.0);
+    // Reject coordinates whose degrees or minutes cannot exist.
     if lat_degrees > 90.0 || lat_minutes >= 60.0 || lon_degrees > 180.0 || lon_minutes >= 60.0 {
         return None;
     }

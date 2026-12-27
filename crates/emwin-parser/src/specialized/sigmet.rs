@@ -68,7 +68,9 @@ pub(crate) fn parse_sigmet_bulletin(text: &str) -> Option<SigmetBulletin> {
     (!parsed.is_empty()).then_some(SigmetBulletin { sections: parsed })
 }
 
+/// Fallback parsing for cancellation sections with incomplete headers.
 fn parse_cancellation_section(raw: &str) -> Option<SigmetSection> {
+    // Marker detection works on normalized case before returning a minimal section.
     let upper = raw.to_ascii_uppercase();
     if !contains_cancellation_marker(&upper) {
         return None;
@@ -237,9 +239,11 @@ fn looks_like_location_line(line: &str) -> bool {
 
 /// Parses oceanic, international and cancellation headers with explicit validity.
 fn parse_header_section(raw: &str) -> Option<SigmetSection> {
+    // Tokenize the compact section once to walk header fields in order.
     let compact = compact_section(raw);
     let tokens = compact.split_whitespace().collect::<Vec<_>>();
     let mut index = 0;
+    // Multiple responsible offices can precede the SIGMET keyword.
     let mut origins = Vec::new();
     while let Some(token) = tokens.get(index).copied() {
         if token == "SIGMET" {
@@ -259,6 +263,7 @@ fn parse_header_section(raw: &str) -> Option<SigmetSection> {
     }
     index += 1;
 
+    // The identifier may be series-prefixed or a bare number before VALID.
     let first = *tokens.get(index)?;
     index += 1;
     let (series, identifier) = if tokens.get(index).copied() == Some("VALID") {
@@ -272,13 +277,16 @@ fn parse_header_section(raw: &str) -> Option<SigmetSection> {
         return None;
     }
     index += 1;
+    // Validity must carry both DDHHMM endpoints.
     let validity = *tokens.get(index)?;
     let (valid_from, valid_to) = validity.split_once('/')?;
     if !is_ddhhmm(valid_from) || !is_ddhhmm(valid_to) {
         return None;
     }
 
+    // Cancellation notices keep the same header metadata as normal sections.
     let is_cancellation = contains_cancellation_marker(&compact.to_ascii_uppercase());
+    // Prefer explicit LAT...LON polygons, then direct SIGMET coordinate lists.
     let fixes_raw = extract_fixes_after_fir(&compact, is_cancellation);
     let geometry = parse_latlon_polygons(raw)
         .into_iter()
@@ -307,10 +315,13 @@ fn parse_header_section(raw: &str) -> Option<SigmetSection> {
 
 /// Extracts the fix or hazard expression following the `FIR` designator.
 fn extract_fixes_after_fir(compact: &str, is_cancellation: bool) -> Option<String> {
+    // Locate the FIR designator without changing the preserved source casing.
     let upper = compact.to_ascii_uppercase();
     let position = upper.find(" FIR")?;
+    // Drop punctuation separating the header from its fix expression.
     let rest = compact[position + 4..]
         .trim_start_matches(|ch: char| ch == '.' || ch == ',' || ch.is_whitespace());
+    // Remove the sentence terminator before exposing the fix text.
     let trimmed = rest.trim_end_matches('.').trim();
     if trimmed.is_empty()
         || (is_cancellation
@@ -324,11 +335,13 @@ fn extract_fixes_after_fir(compact: &str, is_cancellation: bool) -> Option<Strin
 
 /// Builds a polygon only from coordinates explicitly written in the section.
 fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
+    // Strip punctuation so coordinate tokens can be parsed uniformly.
     let tokens = raw
         .split_whitespace()
         .map(|token| token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()))
         .filter(|token| !token.is_empty())
         .collect::<Vec<_>>();
+    // Only three or more explicitly written vertices become geometry.
     let mut points = Vec::new();
     let mut index = 0;
     while index < tokens.len() {
@@ -353,13 +366,16 @@ fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
         .flatten()
 }
 
+/// Parses a packed coordinate such as `N2220E14456` or `N12E156`.
 fn parse_combined_coordinate(token: &str) -> Option<(f64, f64)> {
+    // The latitude hemisphere is always the first byte.
     let first = *token.as_bytes().first()?;
     let lat_sign = match first {
         b'N' => 1.0,
         b'S' => -1.0,
         _ => return None,
     };
+    // Split on the longitude hemisphere after the latitude digits.
     let lon_offset = token[1..].find(['E', 'W'])? + 1;
     let lon_byte = *token.as_bytes().get(lon_offset)?;
     let lon_sign = match lon_byte {
@@ -367,11 +383,13 @@ fn parse_combined_coordinate(token: &str) -> Option<(f64, f64)> {
         b'W' => -1.0,
         _ => return None,
     };
+    // Convert each component before applying hemisphere signs.
     let lat = parse_latitude_component(&token[1..lon_offset])? * lat_sign;
     let lon = parse_longitude_component(&token[lon_offset + 1..])? * lon_sign;
     Some((lat, lon))
 }
 
+/// Parses a standalone hemisphere-prefixed latitude token.
 fn parse_sigmet_latitude(token: &str) -> Option<f64> {
     let first = *token.as_bytes().first()?;
     let sign = match first {
@@ -382,6 +400,7 @@ fn parse_sigmet_latitude(token: &str) -> Option<f64> {
     parse_latitude_component(&token[1..]).map(|value| value * sign)
 }
 
+/// Parses a standalone hemisphere-prefixed longitude token.
 fn parse_sigmet_longitude(token: &str) -> Option<f64> {
     let first = *token.as_bytes().first()?;
     let sign = match first {
@@ -392,10 +411,12 @@ fn parse_sigmet_longitude(token: &str) -> Option<f64> {
     parse_longitude_component(&token[1..]).map(|value| value * sign)
 }
 
+/// Converts latitude digits in degrees or degrees-minutes form.
 fn parse_latitude_component(digits: &str) -> Option<f64> {
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    // Two digits are whole degrees; four digits include minutes.
     let value = match digits.len() {
         2 => digits.parse::<f64>().ok()?,
         4 => {
@@ -411,10 +432,12 @@ fn parse_latitude_component(digits: &str) -> Option<f64> {
     (value <= 90.0).then_some(value)
 }
 
+/// Converts longitude digits in degrees or degrees-minutes form.
 fn parse_longitude_component(digits: &str) -> Option<f64> {
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
+    // Three digits are whole degrees; five digits include minutes.
     let value = match digits.len() {
         3 => digits.parse::<f64>().ok()?,
         5 => {

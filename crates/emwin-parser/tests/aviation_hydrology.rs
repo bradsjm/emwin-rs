@@ -221,3 +221,33 @@ fn hml_fixture_preserves_every_document_and_aamc1_tide_height() {
     assert_eq!(observed.rows[0].primary, Some(4.22));
     assert_eq!(observed.rows[0].secondary, None);
 }
+
+#[test]
+fn hml_enrichment_reports_rejected_document_and_row() {
+    let body = concat!(
+        "000 \nSRUS56 KMTR 100002\nHMLMTR\n",
+        "<?xml version=\"1.0\"?><site id=\"BROKEN\"><observed><datum></site>",
+        "<?xml version=\"1.0\"?>",
+        "<site id=\"GOOD\"><observed primaryName=\"Stage\" primaryUnits=\"ft\">",
+        "<datum><valid>2026-03-10T00:00:00Z</valid><primary>1.5</primary></datum>",
+        "<datum><primary>2.0</primary></datum>",
+        "</observed></site>"
+    );
+    let result = enrich_product("HMLMTR.TXT", body.as_bytes());
+
+    assert_eq!(result.family, Some("hml_bulletin"));
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_hml)
+        .expect("HML artifact");
+    assert_eq!(bulletin.documents.len(), 1);
+    assert_eq!(bulletin.documents[0].station_id, "GOOD");
+    let codes = result
+        .issues
+        .iter()
+        .map(|issue| issue.code)
+        .collect::<Vec<_>>();
+    assert!(codes.contains(&"invalid_hml_document"));
+    assert!(codes.contains(&"invalid_hml_row"));
+}

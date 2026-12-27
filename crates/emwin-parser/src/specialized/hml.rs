@@ -44,21 +44,20 @@ pub struct HmlDatum {
     pub secondary: Option<f64>,
 }
 
-pub(crate) fn parse_hml_bulletin(text: &str) -> Option<HmlBulletin> {
-    parse_hml_bulletin_with_issues(text).map(|(bulletin, _)| bulletin)
-}
-
 /// Parses an HML bulletin and returns diagnostics for rejected documents and rows.
 pub(crate) fn parse_hml_bulletin_with_issues(
     text: &str,
 ) -> Option<(HmlBulletin, Vec<ProductParseIssue>)> {
+    // Accepted documents remain available even when other documents fail.
     let mut documents = Vec::new();
+    // Diagnostics retain rejected document and row details for callers.
     let mut issues = Vec::new();
     for token in text
         .split("<?xml")
         .skip(1)
         .filter(|chunk| !chunk.trim().is_empty())
     {
+        // Restore the declaration removed by the split before XML parsing.
         let xml = format!("<?xml{token}");
         match parse_hml_document(&xml) {
             Ok((doc, row_issues)) => {
@@ -87,7 +86,9 @@ fn parse_hml_document(
         observed: None,
         forecast: None,
     };
+    // Row diagnostics are retained alongside the accepted document.
     let mut issues = Vec::new();
+    // Parser state tracks the active series, element text and datum number.
     let mut current_series: Option<HmlSeries> = None;
     let mut current_tag: Option<String> = None;
     let mut current_valid: Option<String> = None;
@@ -251,6 +252,7 @@ fn parse_hml_document(
     Ok((doc, issues))
 }
 
+/// Builds one datum row or reports why its required fields were rejected.
 fn build_hml_datum(
     valid: Option<String>,
     primary: Option<String>,
@@ -258,6 +260,7 @@ fn build_hml_datum(
     station: &str,
     row: usize,
 ) -> Result<HmlDatum, ProductParseIssue> {
+    // Every retained row needs an explicit valid instant.
     let Some(valid) = valid.filter(|value| !value.trim().is_empty()) else {
         return Err(hml_row_issue(
             station,
@@ -289,17 +292,22 @@ fn build_hml_datum(
     })
 }
 
+/// Parses one numeric HML value while preserving missing sentinels as `None`.
 fn parse_hml_value(value: Option<&str>) -> Result<Option<f64>, ()> {
+    // Missing elements and empty text represent an unavailable value.
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
+    // Published HydroXML missing sentinels are not numeric observations.
     if matches!(value, "-999" | "-9999") {
         return Ok(None);
     }
+    // Any other non-numeric or non-finite value rejects the row.
     let parsed = value.parse::<f64>().map_err(|_| ())?;
     parsed.is_finite().then_some(Some(parsed)).ok_or(())
 }
 
+/// Builds a document-level diagnostic with a bounded XML excerpt.
 fn hml_document_issue(message: impl Into<String>, xml: &str) -> ProductParseIssue {
     ProductParseIssue::new(
         "hml_parse",
@@ -309,12 +317,14 @@ fn hml_document_issue(message: impl Into<String>, xml: &str) -> ProductParseIssu
     )
 }
 
+/// Builds a row-level diagnostic identifying the station, row and instant.
 fn hml_row_issue(
     station: &str,
     row: usize,
     valid: Option<&str>,
     message: &'static str,
 ) -> ProductParseIssue {
+    // Keep the source line useful without copying the complete document.
     let line = match valid {
         Some(valid) => format!("station={station} row={row} valid={valid}"),
         None => format!("station={station} row={row}"),
@@ -324,6 +334,7 @@ fn hml_row_issue(
 
 /// Keeps a compact excerpt of rejected XML for issue diagnostics.
 fn source_excerpt(xml: &str) -> String {
+    // Collapse whitespace before truncating to a diagnostic-sized excerpt.
     let compact = xml.split_whitespace().collect::<Vec<_>>().join(" ");
     if compact.len() <= 160 {
         compact
@@ -338,7 +349,7 @@ fn source_excerpt(xml: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_hml_bulletin, parse_hml_bulletin_with_issues};
+    use super::parse_hml_bulletin_with_issues;
 
     #[test]
     fn parses_local_hml_document() {
@@ -351,7 +362,8 @@ mod tests {
     <datum><valid>2026-03-10T06:00:00Z</valid><primary>3.0</primary></datum>
   </forecast>
 </site>"#;
-        let bulletin = parse_hml_bulletin(text).expect("hml bulletin");
+        let (bulletin, issues) = parse_hml_bulletin_with_issues(text).expect("hml bulletin");
+        assert!(issues.is_empty());
         assert_eq!(bulletin.documents.len(), 1);
         assert_eq!(bulletin.documents[0].station_id, "AAMC1");
         assert!(bulletin.documents[0].observed.is_some());
