@@ -1,0 +1,188 @@
+//! Extraction quality must classify each parser family outcome from typed enrichment data.
+//! The class change adds new quality metrics; existing parser tests only asserted parser
+//! output and issue presence, so they did not cover the derived outcome or bounded counters.
+
+use emwin_parser::enrich_product;
+use emwin_parser::{ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics};
+
+const CLI_FIXTURE: &[u8] = include_bytes!("fixtures/products/specialized/cli/CLI-CLIDSM.txt");
+const CANCELLATION_FIXTURE: &[u8] =
+    include_bytes!("fixtures/products/generic/flood_warning/FLWCAE-1.txt");
+const UNKNOWN_UGC_FIXTURE: &[u8] =
+    include_bytes!("fixtures/products/generic/red_flag_warning/RFWBOI_fakeugc.txt");
+const ERO_UNRESOLVED_FIXTURE: &[u8] =
+    include_bytes!("fixtures/products/specialized/ero/202107132156-KWBC-FOUS30-RBG94E.txt");
+const UNSTRUCTURED_FIXTURE: &[u8] =
+    b"000\nNOUS61 KBOX 022101\nADWBOX\nAdministrative Message for NWWS\n";
+const UNSUPPORTED_FIXTURE: &[u8] = include_bytes!(
+    "fixtures/products/wmo/canadian_severe_thunderstorm_warning_bulletin/SVRW11CN.txt"
+);
+const MALFORMED_FIXTURE: &[u8] =
+    include_bytes!("fixtures/products/specialized/lsr/LSR-LSR_empty.txt");
+
+#[test]
+fn classifies_clean_parsed_fixture() {
+    let enrichment = enrich_product("CLIDSM.txt", CLI_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Parsed);
+    assert_eq!(quality.family, "cli_bulletin");
+    assert!(quality.expected_extraction);
+    assert_eq!(quality.required_geometry, 0);
+    assert_eq!(quality.missing_required_geometry, 0);
+    assert_eq!(quality.ugc_identifiers, 0);
+    assert_eq!(quality.unknown_ugc_identifiers, 0);
+    assert_eq!(quality.unresolved_stations, 0);
+}
+
+#[test]
+fn river_cancellation_needs_no_storm_polygon() {
+    let enrichment = enrich_product("FLWCAE-1.txt", CANCELLATION_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Partial);
+    assert_eq!(quality.family, "nws_text_product");
+    assert!(quality.expected_extraction);
+    assert_eq!(quality.required_geometry, 0);
+    assert_eq!(quality.missing_required_geometry, 0);
+    assert_eq!(quality.ugc_identifiers, 2);
+    assert_eq!(quality.unknown_ugc_identifiers, 0);
+    assert_eq!(quality.unresolved_stations, 1);
+}
+
+#[test]
+fn classifies_partial_unknown_ugc_fixture() {
+    let enrichment = enrich_product("RFWBOI.TXT", UNKNOWN_UGC_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Partial);
+    assert_eq!(quality.family, "nws_text_product");
+    assert!(quality.expected_extraction);
+    assert_eq!(quality.required_geometry, 0);
+    assert_eq!(quality.ugc_identifiers, 2);
+    assert_eq!(quality.unknown_ugc_identifiers, 2);
+}
+
+#[test]
+fn classifies_ero_unresolved_station_fixture() {
+    let enrichment = enrich_product("RBG94E.TXT", ERO_UNRESOLVED_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Partial);
+    assert_eq!(quality.family, "ero_bulletin");
+    assert!(quality.expected_extraction);
+    assert_eq!(quality.required_geometry, 1);
+    assert_eq!(quality.missing_required_geometry, 1);
+    assert_eq!(quality.unresolved_stations, 1);
+}
+
+#[test]
+fn classifies_unstructured_fixture_from_catalog_policy() {
+    let enrichment = enrich_product("ADWBOX.TXT", UNSTRUCTURED_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Unstructured);
+    assert_eq!(quality.family, "nws_text_product");
+    assert!(!quality.expected_extraction);
+}
+
+#[test]
+fn classifies_unsupported_fixture() {
+    let enrichment = enrich_product("SVRW11CN.TXT", UNSUPPORTED_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Unsupported);
+    assert_eq!(
+        quality.family,
+        "canadian_severe_thunderstorm_warning_bulletin"
+    );
+    assert!(!quality.expected_extraction);
+}
+
+#[test]
+fn classifies_malformed_supported_family_fixture() {
+    let enrichment = enrich_product("LSRMAF.TXT", MALFORMED_FIXTURE);
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Malformed);
+    assert_eq!(quality.family, "lsr_bulletin");
+    assert!(quality.expected_extraction);
+}
+
+#[test]
+fn classifies_unknown_payload() {
+    let enrichment = enrich_product("UNKNOWN.BIN", b"payload");
+    let quality = enrichment.extraction_quality();
+
+    assert_eq!(quality.outcome, ExtractionOutcome::Unknown);
+    assert_eq!(quality.family, "unknown");
+    assert!(!quality.expected_extraction);
+}
+
+#[test]
+fn metrics_group_outcomes_by_bounded_family_and_totals() {
+    let mut metrics = ExtractionMetrics::default();
+    let mut record = |filename: &str, bytes: &[u8]| {
+        let enrichment = enrich_product(filename, bytes);
+        metrics.record(&enrichment.extraction_quality());
+    };
+    record("CLIDSM.txt", CLI_FIXTURE);
+    record("FLWCAE-1.txt", CANCELLATION_FIXTURE);
+    record("RFWBOI.TXT", UNKNOWN_UGC_FIXTURE);
+    record("RBG94E.TXT", ERO_UNRESOLVED_FIXTURE);
+    record("ADWBOX.TXT", UNSTRUCTURED_FIXTURE);
+    record("SVRW11CN.TXT", UNSUPPORTED_FIXTURE);
+    record("LSRMAF.TXT", MALFORMED_FIXTURE);
+    record("UNKNOWN.BIN", b"payload");
+
+    let text = metrics.families["nws_text_product"].clone();
+    assert_eq!(
+        text,
+        FamilyExtractionMetrics {
+            partial: 2,
+            unstructured: 1,
+            expected_extraction_total: 2,
+
+            ugc_identifiers_total: 4,
+            unknown_ugc_identifiers_total: 2,
+            unresolved_stations_total: 1,
+            ..FamilyExtractionMetrics::default()
+        }
+    );
+    assert_eq!(metrics.families["cli_bulletin"].parsed, 1);
+    assert_eq!(metrics.families["ero_bulletin"].partial, 1);
+    assert_eq!(metrics.families["lsr_bulletin"].malformed, 1);
+    assert_eq!(
+        metrics
+            .families
+            .get("canadian_severe_thunderstorm_warning_bulletin")
+            .map(|family| family.unsupported),
+        Some(1)
+    );
+    assert_eq!(metrics.families["unknown"].unknown, 1);
+    assert_eq!(metrics.totals.parsed, 1);
+    assert_eq!(metrics.totals.partial, 3);
+    assert_eq!(metrics.totals.unstructured, 1);
+    assert_eq!(metrics.totals.unsupported, 1);
+    assert_eq!(metrics.totals.malformed, 1);
+    assert_eq!(metrics.totals.unknown, 1);
+    assert_eq!(metrics.totals.expected_extraction_total, 5);
+    assert_eq!(metrics.totals.required_geometry_total, 1);
+    assert_eq!(metrics.totals.missing_required_geometry_total, 1);
+    assert_eq!(metrics.totals.unresolved_stations_total, 2);
+    assert_eq!(metrics.families.len(), 6);
+    assert!(
+        metrics
+            .families
+            .keys()
+            .all(|family| !family.contains("RFWBOI") && !family.contains("CLIDSM"))
+    );
+}
+
+#[test]
+fn active_storm_warnings_need_a_polygon_even_without_recognized_counties() {
+    let quality=enrich_product("SVROAX.TXT",b"000\nWUUS53 KOAX 051200\nSVROAX\n\nNEC001-051300-\n/O.NEW.KOAX.SV.W.0001.250305T1200Z-250305T1800Z/\n").extraction_quality();
+    assert_eq!(quality.required_geometry, 1);
+    assert_eq!(quality.missing_required_geometry, 1);
+    assert_eq!(quality.outcome, ExtractionOutcome::Partial);
+}

@@ -445,8 +445,8 @@ mod tests {
         assert_eq!(metrics.totals.parsed, 1);
         assert_eq!(metrics.totals.partial, 1);
         assert_eq!(metrics.totals.expected_extraction_total, 2);
-        assert_eq!(metrics.totals.required_geometry_total, 1);
-        assert_eq!(metrics.totals.missing_required_geometry_total, 1);
+        assert_eq!(metrics.totals.required_geometry_total, 0);
+        assert_eq!(metrics.totals.missing_required_geometry_total, 0);
         assert_eq!(metrics.families["metar_collective"].parsed, 1);
         assert_eq!(metrics.families["nws_text_product"].partial, 1);
     }
