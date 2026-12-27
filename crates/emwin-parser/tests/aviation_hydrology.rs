@@ -193,6 +193,36 @@ fn negative_convective_bulletin_requires_no_geometry() {
 }
 
 #[test]
+fn legacy_domestic_aviation_references_resolve_in_complete_chains() {
+    for (filename, bytes, expected) in [
+        (
+            "SIGE.txt",
+            include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGE.txt").as_slice(),
+            6,
+        ),
+        (
+            "SIGE3.txt",
+            include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGE3.txt").as_slice(),
+            1,
+        ),
+        (
+            "SIGC.txt",
+            include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGC.txt").as_slice(),
+            2,
+        ),
+    ] {
+        let p = enrich_product(filename, bytes);
+        let s = &p.parsed.as_ref().unwrap().as_sigmet().unwrap().sections;
+        assert_eq!(s.len(), expected);
+        assert!(s.iter().all(|x| x.geometry.is_some()), "{filename}");
+        if filename == "SIGC.txt" {
+            let (lat, lon) = s[1].geometry.as_ref().unwrap().points[0];
+            assert!((lat - 30.48).abs() < 0.02 && (lon + 91.30).abs() < 0.02);
+        }
+    }
+}
+
+#[test]
 fn sigmet_fixture_preserves_cancellation_header_and_explicit_geometry() {
     let result = enrich_product(
         "SIGA0A.txt",
