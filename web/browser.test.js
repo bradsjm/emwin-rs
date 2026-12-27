@@ -7,6 +7,10 @@ let server,
   upstream,
   browser,
   origin,
+  unmapped = false,
+  dense = false,
+  html = false,
+  stall = false,
   archiveError = false
 const enc = new TextEncoder(),
   feeds = {},
@@ -80,7 +84,24 @@ beforeAll(async () => {
             product_id: 3,
             filename: 'Second.txt',
             source_timestamp_utc: 1750000000,
-            product_json: { issues: [{ message: 'Check source', code: 'partial' }] },
+            product_json: {
+              body: {
+                segments: [
+                  {
+                    vtec: [{ ...key, status: 'O' }],
+                    time_mot_loc: [
+                      {
+                        points: [[35.2, -97.5]],
+                        direction_degrees: 250,
+                        speed_kt: 18,
+                        time_utc: '2025-06-15T15:06:40Z',
+                      },
+                    ],
+                  },
+                ],
+              },
+              issues: [{ message: 'Check source', code: 'partial' }],
+            },
           },
         })
       if (route === '/v1/products')
@@ -99,7 +120,10 @@ beforeAll(async () => {
             },
           },
         })
-      if (route === '/v1/products/3/raw') return new Response(new Uint8Array([0xff, 0xfe]))
+      if (route === '/v1/products/3/raw')
+        return html
+          ? new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html' } })
+          : new Response(new Uint8Array([0xff, 0xfe]))
       if (route === '/v1/products/4/raw') return new Response(null, { status: 404 })
       const selectors = {
         summary: 'end window_minutes',
@@ -117,8 +141,10 @@ beforeAll(async () => {
       )
         return new Response(null, { status: 404 })
       const expected = selectors[path].split(' ')
-      if (query.has('min_lat') || ['summary', 'hotspots'].includes(path))
-        expected.push('min_lat', 'max_lat', 'min_lon', 'max_lon')
+      const offscreen = ['warnings', 'watches'].includes(path) && query.get('limit') === '2000'
+      if (!offscreen) expected.push('min_lat', 'max_lat', 'min_lon', 'max_lon')
+      if (!offscreen && !['summary', 'hotspots'].includes(path) && query.get('limit') !== '1001')
+        errors.push('Layer cap: ' + url.href)
       if ([...query.keys()].sort().join() !== expected.sort().join()) {
         errors.push('Selectors: ' + url.href)
         return new Response(null, { status: 400 })
@@ -130,13 +156,39 @@ beforeAll(async () => {
           top_offices: [],
           top_states: [],
         })
+      if (path === 'lsr' && stall)
+        return new Promise((resolve) =>
+          req.signal.addEventListener('abort', () => resolve(new Response(null, { status: 499 })), {
+            once: true,
+          }),
+        )
+      if (path === 'lsr' && dense)
+        return Response.json({
+          features: Array.from({ length: 1001 }, (_, i) => ({
+            type: 'Feature',
+            id: 'lsr_bulletin:' + i + ':0',
+            geometry: { type: 'Point', coordinates: [-98 + (i % 20) / 50, 35.2 + Math.floor(i / 20) / 50] },
+            properties: {
+              product_id: i + 1,
+              office: 'OUN',
+              source_timestamp_utc: 1750000000,
+              weather: {
+                event_text: 'Hail',
+                magnitude_units: i % 2 ? 'INCH' : 'INCHES',
+                magnitude_value: 2.25,
+                city: 'Norman',
+                state: 'OK',
+              },
+            },
+          })),
+        })
       const covers =
-        !query.has('min_lat') ||
+        offscreen ||
         (+query.get('min_lat') < 36 &&
           +query.get('max_lat') > 35 &&
           +query.get('min_lon') < -96 &&
           +query.get('max_lon') > -98)
-      return Response.json({ features: path === 'warnings' && covers ? [sampleFeature] : [] })
+      return Response.json({ features: path === 'warnings' && covers && !unmapped ? [sampleFeature] : [] })
     },
   })
   server = Bun.spawn(['bun', 'server.js'], {
@@ -206,6 +258,11 @@ test('geometry uses lat-lon, closes rings and never invents a county position', 
 test('map, partial cancellation, issue line, raw source, download and deep link', async () => {
   const p = await open()
   await p.locator('.item').first().click()
+  await click(p, 'Reports')
+  await p.locator('#workspace .item').first().click()
+  await click(p, 'Incident')
+  await see(p, 'active footprint')
+  await click(p, 'Timeline')
   await click(p, 'Earlier bulletin')
   await see(p, 'CAN cancelled')
   await click(p, 'Areas')
@@ -305,7 +362,7 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'Tornado warning')
   await click(p, 'Products')
   await click(p, 'Search')
-  await p.locator('[name=office]').fill('oun')
+  await p.locator('[name=office]').fill('koun')
   await p.getByLabel('Within a radius').check()
   for (const [name, v] of Object.entries({ lat: '35', lon: '-97', distance_miles: '10' }))
     await p.locator('[name=' + name + ']').fill(v)
@@ -346,6 +403,69 @@ test('year-qualified timeline cursor, historical cutoff, binary source and keybo
   await see(p, 'Product issued after')
   expect(await p.getByRole('link', { name: /Download/ }).count()).toBe(0)
   await p.close()
+}, 20000)
+test('a single reported position requests a positive-area report envelope', async () => {
+  unmapped = true
+  const p = await open('?at=1750000100000&incident=' + identity(key))
+  try {
+    await see(p, 'Bulletin #3 geometry')
+    const read = p.waitForRequest(
+      (r) => r.url().includes('/layers/lsr?') && new URL(r.url()).searchParams.get('max_lon') === '-97.49',
+    )
+    await click(p, 'Reports')
+    const query = new URL((await read).url()).searchParams
+    expect(Number(query.get('max_lat')) - Number(query.get('min_lat'))).toBeCloseTo(0.02, 6)
+    expect(Number(query.get('min_lon'))).toBeCloseTo(-97.51, 6)
+    await see(p, 'No matching features')
+  } finally {
+    unmapped = false
+    await p.close()
+  }
+}, 10000)
+test('truncated links, bounded dense reports, request timeouts and HTML gateway fallbacks', async () => {
+  const p = await open('?mode=demo&cell=abc')
+  await see(p, 'Ranked cells')
+  dense = true
+  try {
+    await p.goto(origin + '?at=1750000100000&view=35.5,-97.8,6')
+    await see(p, 'Limit reached: Storm reports')
+    await p.locator('.ribbon button').last().click()
+    await see(p, '1-30 of 1000')
+    expect(await p.locator('.item').count()).toBe(30)
+    const points = p.locator('.lsr.mark')
+    const centers = await points.evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const r = node.getBoundingClientRect()
+        return [r.x + r.width / 2, r.y + r.height / 2]
+      }),
+    )
+    expect(centers.length).toBeGreaterThan(0)
+    expect(centers.length).toBeLessThan(1000)
+    expect(
+      centers.every(([x, y], i) => centers.slice(0, i).every(([a, b]) => Math.hypot(x - a, y - b) >= 26)),
+    ).toBe(true)
+    await points.first().click()
+    await see(p, 'Storm reports ·')
+    await p.locator('.item').first().click()
+    await click(p, 'Back')
+    await see(p, 'Storm reports ·')
+    stall = true
+    await p.evaluate(() => {
+      const timeout = AbortSignal.timeout.bind(AbortSignal)
+      AbortSignal.timeout = (n) => timeout(n === 30000 ? 300 : n)
+    })
+    await click(p, 'Refresh')
+    await see(p, 'Request timed out')
+    await see(p, 'Stale data')
+    stall = false
+    html = true
+    await p.goto(origin + '?at=1750000100000&product=3&tab=raw')
+    await see(p, 'Check the API proxy')
+    expect(await p.getByRole('link', { name: /Download/ }).count()).toBe(0)
+  } finally {
+    dense = stall = html = false
+    await p.close()
+  }
 }, 20000)
 async function waitForLive(p) {
   await p.locator('.status.ok').waitFor({ timeout: 9000 })

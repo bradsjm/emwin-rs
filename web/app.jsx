@@ -6,7 +6,7 @@ import { connect } from './live.js'
 import { demo, demoTime, snapshot } from './api.js'
 import { layers, matches, boundsOf, utc } from './weather.js'
 import { Icon, Tool } from './ui.jsx'
-import { Activity, Ribbon, Tray } from './overview.jsx'
+import { Activity, Ribbon, Tray, switchSource } from './overview.jsx'
 import { WeatherMap, fit } from './map.jsx'
 import { Archive, Incident, Inspector } from './workspace.jsx'
 import 'leaflet/dist/leaflet.css'
@@ -15,7 +15,30 @@ import './style.css'
 // Never mix an exercise timestamp with a live snapshot.
 const now = () => (demo ? demoTime : Date.now())
 // Keep the workspace identity and all filters in shareable URLs.
-const readQuery = () => Object.fromEntries(new URLSearchParams(location.search))
+function readQuery() {
+  // A partial hotspot link opens the rankings instead of an unresolvable detail.
+  const query = Object.fromEntries(new URLSearchParams(location.search))
+  if (query.cell) {
+    // Accept only the four ordered coordinates written by the map.
+    const values = (query.cellBox || '').split(',').map((x) => (x.trim() ? Number(x) : NaN))
+    // Reject reversed or empty ranges before sending viewport queries.
+    const [west, east, south, north] = values
+    if (!(
+      values.length === 4 &&
+      -180 <= west &&
+      west < east &&
+      east <= 180 &&
+      -90 <= south &&
+      south < north &&
+      north <= 90
+    )) {
+      delete query.cell
+      delete query.cellBox
+      query.feed = 'hotspots'
+    }
+  }
+  return query
+}
 // Store only valid menu choices and numeric bounds.
 const windows = [15, 60, 180, 720, 1440]
 // Clear drill-down parameters together, while retaining filters and map position.
@@ -93,11 +116,18 @@ function TimeBar({ lead, minutes, change, end, q }) {
           <input
             type="datetime-local"
             aria-label="Data cutoff in UTC"
-            value={new Date(end).toISOString().slice(0, 16)}
+            key={q.at || 'live'}
+            defaultValue={new Date(end).toISOString().slice(0, 16)}
             max={new Date(now()).toISOString().slice(0, 16)}
-            onChange={(e) => {
-              if (e.target.value && e.target.validity.valid)
-                change({ at: String(Date.parse(e.target.value + 'Z')) })
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+            onBlur={(e) => {
+              // Leave the live clock running if the operator made no edit.
+              const field = e.currentTarget
+              if (field.value && field.validity.valid && field.value !== field.defaultValue)
+                change({ at: String(Date.parse(field.value + 'Z')) })
+              else field.value = field.defaultValue
             }}
           />
           <input
@@ -115,12 +145,8 @@ function TimeBar({ lead, minutes, change, end, q }) {
             }
           />
           <div class="row">
-            <label>Forecast valid</label>
-            <select
-              aria-label="Forecast lead time"
-              value={String(lead)}
-              onChange={(e) => change({ lead: e.target.value })}
-            >
+            <label for="lead-time">Forecast lead time</label>
+            <select id="lead-time" value={String(lead)} onChange={(e) => change({ lead: e.target.value })}>
               {[0, 1, 3, 6, 12, 24, 48, 72].map((h) => (
                 <option value={h}>{h ? '+' + h + 'h' : 'At cutoff'}</option>
               ))}
@@ -188,7 +214,10 @@ function App() {
   const minutes = windows.includes(+q.minutes) ? +q.minutes : 60,
     lead = [1, 3, 6, 12, 24, 48, 72].includes(+q.lead) ? +q.lead : 0
   // Suppress the old snapshot while the requested clock or forecast period changes.
-  const data = response.at === at && response.minutes === minutes && response.lead === lead ? response : empty
+  const data =
+    (response.at === at || response.end === at) && response.minutes === minutes && response.lead === lead
+      ? response
+      : empty
   // Align relative ages and timelines with the last completed request.
   const end = at || data.end || now()
   // An explicit empty layer selection is distinct from the default view.
@@ -262,7 +291,7 @@ function App() {
           lead,
           box.max_lon - box.min_lon > 25 ? 2 : box.max_lon - box.min_lon > 4 ? 3 : 4,
           c.signal,
-          data.at === at ? data : null,
+          data === empty ? null : data,
         )
         if (!c.signal.aborted) {
           setData({ ...result, at, minutes, lead })
@@ -334,18 +363,18 @@ function App() {
     else reset()
   }
   // Restore the incident evidence tab on return from the product inspector.
-  function openProduct(id) {
+  function openProduct(id, feature = null) {
     change({
       product: String(id),
       returnTab: q.incident && !q.product ? q.tab : q.returnTab,
       tab: null,
-      feature: null,
+      feature,
       collapsed: null,
     })
   }
   // Route cells, incidents and products to the matching panels.
   function open(f) {
-    setCluster(null)
+    if (!f.layer || f.properties.incident) setCluster(null)
     if (!f.layer) {
       // Keep cell bounds in the URL as ranked cells can change during zoom.
       const extent = boundsOf(L.geoJSON(f).getBounds())
@@ -354,6 +383,7 @@ function App() {
     } else {
       pin({ f, end: data.end })
       change({
+        returnTab: null,
         incident: f.properties.incident ? f.id : null,
         product: f.properties.incident ? null : String(f.properties.product_id),
         feature: f.id,
@@ -365,28 +395,27 @@ function App() {
     }
   }
   // Requery the exact selected cell independently from the main map zoom.
-  const [region, setRegion] = useState(null)
+  const [cellData, setRegion] = useState(null)
+  // Suppress a previous window while the cell refreshes.
+  const region =
+    q.cell &&
+    cellData?.box === q.cellBox &&
+    cellData?.at === at &&
+    cellData.minutes === minutes &&
+    cellData.lead === lead
+      ? cellData
+      : null
   useEffect(() => {
-    if (!q.cell || !q.cellBox) {
-      setRegion(null)
-      return
-    }
-    if (region?.box !== q.cellBox || region?.at !== at) setRegion(null)
+    if (!q.cell || !q.cellBox || !data.end) return
     // Parse the selected box in the same order used when serializing.
     const [min_lon, max_lon, min_lat, max_lat] = q.cellBox.split(',').map(Number)
     // Discard superseded cell results when returning to the national view.
     const c = new AbortController()
-    snapshot(
-      { min_lon, max_lon, min_lat, max_lat },
-      at || data.end || now(),
-      minutes,
-      lead,
-      4,
-      c.signal,
-      region?.at === at ? region : null,
-    ).then((r) => {
-      if (!c.signal.aborted) setRegion({ ...r, box: q.cellBox, at })
-    })
+    snapshot({ min_lon, max_lon, min_lat, max_lat }, data.end, minutes, lead, 4, c.signal, region).then(
+      (r) => {
+        if (!c.signal.aborted) setRegion({ ...r, box: q.cellBox, at, minutes, lead })
+      },
+    )
     return () => c.abort()
   }, [q.cell, q.cellBox, data, minutes, lead, at])
   useEffect(() => {
@@ -419,6 +448,11 @@ function App() {
   // Return the keyboard to the map control when a tray closes.
   const previousTray = useRef(null)
   useLayoutEffect(() => {
+    if (q.tray === 'key') document.getElementById('map-key')?.focus()
+    if (q.tray === 'clock') document.querySelector('.clockmenu button')?.focus({ preventScroll: true })
+    if (['filters', 'layers'].includes(q.tray))
+      document.querySelector('.tray button')?.focus({ preventScroll: true })
+    if (!q.tray && previousTray.current === 'key') document.querySelector('.legend')?.focus()
     if (!q.tray && ['filters', 'layers', 'clock'].includes(previousTray.current)) {
       document
         .querySelector(previousTray.current === 'clock' ? '.clock' : '#' + previousTray.current)
@@ -451,7 +485,7 @@ function App() {
     change({ ...clear, screen: 'map', feed })
     setCluster(null)
   }
-  // De-duplicate upstream errors without removing the affected layer names.
+  // Keep the affected layer names visible on partial outages.
   const errors = [...data.errors, ...(q.cell ? region?.errors || [] : [])]
   return (
     <>
@@ -518,9 +552,10 @@ function App() {
                       )
                       .join(', ') + ': '}
                   {errors[0][1]} <button onClick={reload}>Retry</button>
+                  {!demo && <button onClick={switchSource}>Switch to demo</button>}
                 </div>
               )}
-              {!!region?.caps.length && <div>Cell results truncated: {region.caps.join(', ')}.</div>}
+              {!!region?.caps.length && <div>Cell limit reached: {region.caps.join(', ')}.</div>}
               {!!data.caps.length && <div>Limit reached: {data.caps.join(', ')}. Zoom in.</div>}
             </div>
           )}
@@ -535,7 +570,7 @@ function App() {
               })
             }
           />
-          <button class="legend" aria-label="View map legend" onClick={() => change({ tray: 'layers' })}>
+          <button class="legend" aria-label="Key: map legend" onClick={() => change({ tray: 'key' })}>
             {[
               ['warnings', 'Warning'],
               ['watches', 'Watch'],
@@ -559,7 +594,11 @@ function App() {
             {q.product ? (
               <Inspector key={q.product} {...shared} />
             ) : q.incident ? (
-              <Incident key={q.incident} {...shared} />
+              <Incident
+                key={q.incident}
+                {...shared}
+                open={(f) => openProduct(f.properties.product_id, f.id)}
+              />
             ) : ['products', 'incidents'].includes(q.screen) ? (
               <Archive key={q.screen} {...shared} box={box} />
             ) : (

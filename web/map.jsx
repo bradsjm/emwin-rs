@@ -168,13 +168,15 @@ function symbol(f, count) {
 function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) {
   // Separate event geometry, clustered observations and hotspot markers.
   const group = L.layerGroup().addTo(map),
-    clusters = new Map()
-  // Higher thresholds and selected geometry draw last.
+    clusters = []
+  // A selected report anchors its cluster. Draw selected polygons last.
+  const priority = (f) => (f !== selected ? 0 : f.layer === 'lsr' ? -1 : 1)
+  // Within each layer, draw higher thresholds on top.
   const sorted = features
     .slice()
     .sort(
       (a, b) =>
-        Number(a === selected) - Number(b === selected) ||
+        priority(a) - priority(b) ||
         Object.keys(layers).indexOf(a.layer) - Object.keys(layers).indexOf(b.layer) ||
         rank(a) - rank(b),
     )
@@ -194,11 +196,12 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
     if (f.layer === 'lsr') {
       // Project longitude-first GeoJSON into the current view.
       const pos = L.GeoJSON.coordsToLatLng(f.geometry.coordinates)
-      // Stable world pixels avoid churn during pans.
-      const p = map.project(pos),
-        key = Math.floor(p.x / 34) + ':' + Math.floor(p.y / 34)
-      if (!clusters.has(key)) clusters.set(key, [])
-      clusters.get(key).push(f)
+      // Anchor each group to a report. Adjacent grid cells can have overlapping centers.
+      const point = map.project(pos)
+      // Group markers within one symbol width, including across grid boundaries.
+      const neighbor = clusters.find((c) => c.point.distanceTo(point) < 30)
+      if (neighbor) neighbor.rows.push(f)
+      else clusters.push({ point, pos, rows: [f] })
       continue
     }
     // Guidance fills are deliberately quieter than warning polygons.
@@ -248,22 +251,17 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
         }
   }
   // Represent colocated observations by a single target.
-  for (const rows of clusters.values()) {
+  for (const { pos, rows } of clusters) {
     // Open a list even when coincident reports cannot be separated by zoom.
-    const f = rows.includes(selected) ? selected : rows[0],
+    const f = rows[0],
       n = rows.length
     // Make report dots distinguishable from forecast shapes.
-    const marker = L.marker(
-      f === selected
-        ? L.GeoJSON.coordsToLatLng(f.geometry.coordinates)
-        : L.geoJSON(rows).getBounds().getCenter(),
-      {
-        opacity: selected && f !== selected ? 0.55 : 1,
-        zIndexOffset: f === selected ? 500 : 0,
-        title: n === 1 ? title(f) : n + ' storm reports',
-        icon: symbol(f, n),
-      },
-    ).addTo(group)
+    const marker = L.marker(pos, {
+      opacity: selected && f !== selected ? 0.55 : 1,
+      zIndexOffset: f === selected ? 500 : 0,
+      title: n === 1 ? title(f) : n + ' storm reports',
+      icon: symbol(f, n),
+    }).addTo(group)
     marker.getElement().dataset.feature = f.id
     if (f === selected) marker.getElement().classList.add('picked')
     if (n === 1) bind(marker, f)
@@ -328,7 +326,10 @@ export function WeatherMap({
     if (Math.abs(lat) <= 85 && Math.abs(lon) <= 180 && zoom >= 2 && zoom <= 12) map.setView([lat, lon], zoom)
     else map.setView(home.slice(0, 2), home[2] + adjust)
     // Keep zoom helpers outside Leaflet's shadow controls.
-    const locate = () => events.current.move(map, boundsOf(map.getBounds()))
+    const locate = () => {
+      if (node.current?.clientWidth && node.current.clientHeight)
+        events.current.move(map, boundsOf(map.getBounds()))
+    }
     map.on('moveend', locate)
     // Recalculate the geographic box when opening or resizing a dock.
     const size = new ResizeObserver(() => map.invalidateSize({ animate: false }))

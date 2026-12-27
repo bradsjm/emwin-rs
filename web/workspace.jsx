@@ -92,9 +92,9 @@ function SearchForm({ product, values, onApply, at }) {
             name="office"
             onInput={caps}
             placeholder={product ? 'OUN' : 'KOUN'}
-            maxLength={product ? 3 : 4}
-            pattern={product ? '[A-Z0-9]{3}' : '[A-Z0-9]{4}'}
-            title={product ? 'Three-letter product office, e.g. OUN' : 'Four-letter VTEC office, e.g. KOUN'}
+            maxLength={4}
+            pattern={product ? '[A-Z0-9]{3,4}' : '[A-Z0-9]{4}'}
+            title={product ? 'Product office, e.g. OUN or KOUN' : 'Four-letter VTEC office, e.g. KOUN'}
             defaultValue={values.office}
           />
         </label>
@@ -271,6 +271,7 @@ export function Archive({ pages, q, change, box, openProduct, rows, at, end, rev
   // Translate UI selectors into the narrow endpoint grammar.
   const { local, hours, ...params } = values
   if (product) {
+    if (params.office?.length === 4) params.office = params.office.slice(-3)
     if (local) Object.assign(params, box)
     if (hours)
       params.source_timestamp_after =
@@ -498,9 +499,32 @@ export function Incident({
   )
   // Search the coverage envelope, independently of hidden layers and map filters.
   const envelope = shapes.length && L.geoJSON(shapes).getBounds()
+  // Require a positive report envelope for single stations and axis-aligned tracks.
+  const box = envelope && boundsOf(envelope)
+  // Point and axis-aligned bounds otherwise fail the archive's range check.
+  const expanded = box && (box.min_lat === box.max_lat || box.min_lon === box.max_lon)
+  if (box && box.min_lat === box.max_lat) {
+    box.min_lat = Math.max(-90, box.min_lat - 0.01)
+    box.max_lat = Math.min(90, box.max_lat + 0.01)
+  }
+  if (box && box.min_lon === box.max_lon) {
+    box.min_lon = Math.max(-180, box.min_lon - 0.01)
+    box.max_lon = Math.min(180, box.max_lon + 0.01)
+  }
+  // A pending footprint cannot establish the absence of reports or motion.
+  const waiting =
+    !mapped &&
+    (needsLayer && !offscreen.data && !offscreen.error
+      ? offscreen
+      : !timeline.data
+        ? timeline
+        : selectedId && !source.data
+          ? source
+          : null)
+  // Refresh reports independently of the active bulletin.
   const reports = useRequest(
     tab === 'reports' && envelope ? 'situation/layers/lsr' : null,
-    envelope ? queries(boundsOf(envelope), end, minutes, 0, 4)['layers/lsr'] : {},
+    box ? queries(box, end, minutes, 0, 4)['layers/lsr'] : {},
   )
   // Keep source motion and active motion explicitly separate.
   const motion = mapped ? w?.motion : segments.flatMap((s) => s.time_mot_loc || [])
@@ -547,11 +571,15 @@ export function Incident({
             {!mapped && shapes.length > 0 && (
               <p class="notice">Bulletin #{selectedId} geometry, not current coverage.</p>
             )}
-            <Inset features={shapes} atlas={atlas} locate={locate} />
+            {waiting ? (
+              <Pending state={waiting} />
+            ) : (
+              <Inset features={shapes} atlas={atlas} locate={locate} />
+            )}
             {offscreen.error && <Pending state={offscreen} />}
             <Sources weather={w} openProduct={openProduct} />
 
-            {source.error && <Pending state={source} />}
+            {source.error && waiting !== source && tab !== 'issues' && <Pending state={source} />}
             {current?.issue_count > 0 && (
               <button class="warn" onClick={() => change({ tab: 'issues' })}>
                 <Icon icon={TriangleAlert} />
@@ -592,7 +620,7 @@ export function Incident({
                     disabled={index <= 0}
                     onClick={() => change({ step: items[index - 1].product_id })}
                   />
-                  {current ? 'Bulletin ' + (index + 1) + ' of ' + items.length : 'No bulletin on this page'}
+                  {current ? 'Bulletin ' + (index + 1) + ' of ' + items.length : 'No linked bulletins.'}
                   <Tool
                     label="Later bulletin"
                     icon={ArrowRight}
@@ -617,21 +645,29 @@ export function Incident({
                 ))}
               </>
             ))}
-          {tab === 'areas' && (
+          {tab === 'areas' && (!waiting || current) && (
             <div class="pad">
-              <h3>{mapped ? 'Active coverage on the map' : 'Area changes in bulletin #' + selectedId}</h3>
+              <h3>
+                {mapped
+                  ? 'Active coverage on the map'
+                  : selectedId
+                    ? 'Area changes in bulletin #' + selectedId
+                    : 'Area changes'}
+              </h3>
               <Areas rows={mapped ? w?.areas : current?.area_changes} areas={areas} />
             </div>
           )}
-          {tab === 'motion' && (
+          {tab === 'motion' && !waiting && (
             <div class="pad">
               {motion?.length ? <Evidence weather={{ motion }} /> : <p>No mapped motion.</p>}
             </div>
           )}
-          {tab === 'reports' && (
+          {tab === 'reports' && !waiting && (
             <>
               <p class="pad">
                 Reports in the {mapped ? 'active' : 'source'} footprint's bounding box and time window.
+                {expanded &&
+                  ' For a point or line, the search extends 0.01° in each direction where the box has no width or height.'}
               </p>
               {!envelope ? (
                 <p class="notice">No footprint for a report search.</p>
@@ -650,7 +686,7 @@ export function Incident({
           )}
           {tab === 'issues' && (
             <div class="pad">
-              <h3>Product #{selectedId}</h3>
+              {selectedId && <h3>Product #{selectedId}</h3>}
               {!selectedId ? (
                 timeline.data ? (
                   <p>No linked bulletin.</p>
@@ -727,7 +763,9 @@ function Scalars({ data }) {
         Object.entries(data || {})
           .filter(([k, v]) => k !== 'raw' && v != null && typeof v !== 'object')
           .map(([k, v]) => [
-            human(k).replace(/\butc\b/g, 'UTC'),
+            human(k)
+              .replace(/^./, (c) => c.toUpperCase())
+              .replace(/\butc\b/gi, 'UTC'),
             typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? utc(v) : String(v),
           ]),
       )}
@@ -886,7 +924,7 @@ export function Inspector({ q, at, change, focus, atlas, back, close, locate, op
             <div class="pad">
               {report && (
                 <section class="stat">
-                  <h3>Selected report · {report.event_text}</h3>
+                  <h3>{['Selected report', report.event_text].filter(Boolean).join(' · ')}</h3>
                   <Scalars data={report} />
                 </section>
               )}

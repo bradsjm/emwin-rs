@@ -25,8 +25,11 @@ export async function request(path, params, signal) {
         503: 'Archive unavailable. Check database configuration.',
       }[response.status] || 'Request failed (HTTP ' + response.status + ').',
     )
-  if (path.endsWith('/raw')) return response.blob()
-  if (!response.headers.get('Content-Type')?.includes('json'))
+  // A gateway can return an HTML sign-in page with HTTP 200 instead of archive bytes.
+  const media = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()
+  if (path.endsWith('/raw') && media !== 'text/html' && media !== 'application/xhtml+xml')
+    return response.blob()
+  if (!media?.includes('json'))
     throw Error('No EMWIN API on this host. Check the API proxy or switch to demo.')
   return response.json()
 }

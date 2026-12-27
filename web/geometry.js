@@ -52,7 +52,11 @@ export function productShapes(p) {
       shape('Polygon', section.geometry.points, section.hazard || 'Aviation advisory')
   // Preserve individual observed report locations.
   for (const r of a?.reports || [])
-    shape('Point', r.location ? [r.location] : [[r.latitude, r.longitude]], r.event_text || 'Pilot report')
+    shape(
+      'Point',
+      r.location ? [r.location] : [[r.latitude, r.longitude]],
+      r.event_text || (d.artifact.kind === 'pirep' ? 'Pilot report' : 'Storm report'),
+    )
   // Rainfall guidance has one day while SPC can supply several.
   for (const day of a?.days || (a ? [a] : []))
     for (const o of day.outlooks || [day]) {

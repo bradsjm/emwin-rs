@@ -66,40 +66,42 @@ export function Layers({ enabled, toggle }) {
     </div>
   )
 }
+// Preserve the viewport but do not carry product IDs into a different archive.
+export function switchSource() {
+  // Keep the current office, year and geographic filters.
+  const next = new URL(location.href)
+  for (const field of [
+    'product',
+    'feature',
+    'step',
+    'tab',
+    'returnTab',
+    'cell',
+    'cellBox',
+    'tray',
+    'p_anchor',
+  ])
+    next.searchParams.delete(field)
+  next.searchParams.set('mode', demo ? 'live' : 'demo')
+  location.assign(next)
+}
 // Apply only properties explicitly provided by situation features.
 export function Tray({ q, change, enabled, toggle, rows }) {
-  if (!['filters', 'layers'].includes(q.tray)) return null
-  // Preserve the viewport but do not carry product IDs into a different archive.
-  function switchSource() {
-    // Keep the current office, year and geographic filters.
-    const next = new URL(location.href)
-    for (const field of [
-      'product',
-      'feature',
-      'step',
-      'tab',
-      'returnTab',
-      'cell',
-      'cellBox',
-      'tray',
-      'p_anchor',
-    ])
-      next.searchParams.delete(field)
-    next.searchParams.set('mode', demo ? 'live' : 'demo')
-    location.assign(next)
-  }
+  if (!['filters', 'layers', 'key'].includes(q.tray)) return null
   // Dismiss the tray without altering the active map selection.
   const close = () => change({ tray: null })
   return (
     <aside class="tray">
       <div class="row">
-        <h2>{q.tray === 'layers' ? 'Map layers' : 'Map filters'}</h2>
+        <h2>{q.tray === 'filters' ? 'Map filters' : 'Map layers'}</h2>
         <Tool label="Close controls" icon={X} onClick={close} />
       </div>
-      {q.tray === 'layers' ? (
+      {q.tray !== 'filters' ? (
         <>
           <Layers enabled={enabled} toggle={toggle} />
-          <h3>Map legend</h3>
+          <h3 id="map-key" tabIndex="-1">
+            Map legend
+          </h3>
           {[
             ...new Map(
               rows.filter((f) => f.layer !== 'lsr' && f.layer !== 'mcd').map((f) => [title(f), color(f)]),
@@ -307,8 +309,7 @@ export function Activity({
         Loading weather...
       </p>
     )
-  if (snapshot.errors.length && !snapshot.features.length && tab !== 'hotspots')
-    return <p class="notice">Weather layers unavailable.</p>
+
   if (cluster)
     return (
       <>
@@ -353,7 +354,7 @@ export function Activity({
       (tab === 'guidance' && !f.properties.incident && f.layer !== 'lsr') ||
       (tab === 'severe' &&
         f.layer === 'lsr' &&
-        ((f.properties.weather.magnitude_units === 'IN' &&
+        ((['IN', 'INCH', 'INCHES'].includes(f.properties.weather.magnitude_units) &&
           /hail/i.test(f.properties.weather.event_text) &&
           f.properties.weather.magnitude_value >= 2) ||
           (f.properties.weather.magnitude_units === 'MPH' &&
@@ -363,7 +364,7 @@ export function Activity({
         f.properties.weather?.measurements?.some(
           (m) =>
             m.comparison !== '<' &&
-            (m.units === 'IN'
+            (['IN', 'INCH', 'INCHES'].includes(m.units)
               ? m.value >= 2
               : m.units === 'MPH'
                 ? m.value >= 70

@@ -129,7 +129,7 @@ export function Pending({ state }) {
     )
   return (
     <div class="empty" role="status">
-      <Icon icon={LoaderCircle} /> Loading…
+      <Icon icon={LoaderCircle} /> Loading...
     </div>
   )
 }

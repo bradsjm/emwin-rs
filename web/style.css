@@ -337,6 +337,17 @@ main.collapsed {
   background: #c9e2ed;
   font-family: inherit;
 }
+.map:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  box-shadow: inset 0 0 0 3px var(--teal);
+  pointer-events: none;
+  z-index: 1100;
+}
+.zoom button:focus-visible {
+  outline-offset: -3px;
+}
 .leaflet-interactive {
   outline-offset: -2px;
 }
@@ -844,7 +855,6 @@ dl div {
 }
 dt {
   color: var(--muted);
-  text-transform: capitalize;
 }
 dd {
   font-weight: 550;
@@ -967,7 +977,7 @@ pre {
     font-size: 12px;
   }
 }
-@media (max-width: 1020px) {
+@media (max-width: 1080px) {
   .mapbar > button span,
   .connection time:not(.frozen) span {
     display: none;
@@ -1203,10 +1213,21 @@ pre {
     font-size: 9px;
   }
 }
-@media (max-height: 600px) and (max-width: 780px) {
-  main.deep {
-    grid-template-rows: 0 100%;
+@media (max-height: 720px) and (max-width: 780px) {
+  main:not(.collapsed) .zoom button:nth-last-child(-n + 2) {
+    display: none;
   }
+  main.deep,
+  main.archive {
+    grid-template-rows: minmax(176px, 1fr) minmax(0, 1.3fr);
+  }
+}
+@media (max-height: 600px) and (max-width: 780px) {
+  main.deep,
+  main.archive {
+    grid-template-rows: minmax(0, 1fr) 54%;
+  }
+
   .legend,
   .ribbon,
   .zoom button:nth-last-child(-n + 2) {

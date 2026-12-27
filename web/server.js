@@ -31,9 +31,8 @@ const server = Bun.serve({
       return new Response(upstream.body, {
         status: upstream.status,
         headers: {
-          'Content-Type': url.pathname.endsWith('/raw')
-            ? 'application/octet-stream'
-            : upstream.headers.get('Content-Type') || 'application/json',
+          'Content-Type': upstream.headers.get('Content-Type') || 'application/octet-stream',
+          ...(url.pathname.endsWith('/raw')?{'Content-Disposition':'attachment'}:{}),
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-store',
         },

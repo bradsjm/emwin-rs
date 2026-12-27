@@ -97,7 +97,7 @@ export function title(f) {
   const { incident, weather: w, title } = f.properties
   if (incident) return hazard(incident)
   if (f.layer === 'lsr') return w?.event_text || 'Storm report'
-  if (f.layer === 'mcd') return 'Mesoscale discussion ' + (w?.discussion_number || '')
+  if (f.layer === 'mcd') return ['Mesoscale discussion', w?.discussion_number].filter(Boolean).join(' ')
   return (
     [
       f.layer === 'ero' ? 'Rainfall outlook' : 'SPC outlook',
