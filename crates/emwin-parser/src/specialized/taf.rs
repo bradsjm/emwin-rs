@@ -171,18 +171,13 @@ impl TafClock {
         (1..=31).contains(&day).then_some(Self { day, hour })
     }
 
-    /// Chooses the issue-day or next-day occurrence of an hour of day.
-    fn next_day(self) -> u32 {
-        if self.day >= 31 { 1 } else { self.day + 1 }
-    }
-
     /// Resolves a legacy hour to its day relative to the issue hour.
     fn resolve_hour(self, hour: u32) -> (u32, u32) {
         // Hours before the issue hour belong to the following day.
         let day = if hour >= self.hour {
             self.day
         } else {
-            self.next_day()
+            next_day(self.day)
         };
         (day, hour)
     }
@@ -571,18 +566,21 @@ fn parse_group_validity(token: &str, clock: Option<TafClock>) -> Option<(String,
     // The issue clock anchors both days for compact hour-only groups.
     let clock = clock?;
     let (start_day, start_hour) = clock.resolve_hour(start_hour);
-    // End hours wrap to the next day when they do not move forward.
-    let (end_day, end_hour) = if end_hour >= 24 {
-        (next_day(start_day), end_hour - 24)
-    } else if end_hour <= start_hour {
-        (next_day(start_day), end_hour)
+    Some(legacy_hours(start_day, start_hour, end_hour))
+}
+
+/// Convert compact forecast hours to day/hour pairs, rolling midnight to the next day.
+fn legacy_hours(start_day: u32, start_hour: u32, end_hour: u32) -> (String, String) {
+    // An explicit hour of 24 denotes midnight.
+    let end_day = if end_hour == 24 || end_hour <= start_hour {
+        next_day(start_day)
     } else {
-        (start_day, end_hour)
+        start_day
     };
-    Some((
+    (
         format!("{start_day:02}{start_hour:02}"),
-        format!("{end_day:02}{end_hour:02}"),
-    ))
+        format!("{end_day:02}{:02}", end_hour % 24),
+    )
 }
 
 /// Advances a day-of-month value to the next day without a calendar month.
@@ -862,17 +860,7 @@ fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
     if !(1..=31).contains(&start_day) || start_hour > 23 || end_hour > 24 {
         return None;
     }
-    let (end_day, end_hour) = if end_hour >= 24 {
-        (next_day(start_day), end_hour - 24)
-    } else if end_hour <= start_hour {
-        (next_day(start_day), end_hour)
-    } else {
-        (start_day, end_hour)
-    };
-    Some((
-        format!("{start_day:02}{start_hour:02}"),
-        format!("{end_day:02}{end_hour:02}"),
-    ))
+    Some(legacy_hours(start_day, start_hour, end_hour))
 }
 
 #[cfg(test)]
