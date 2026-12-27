@@ -772,7 +772,12 @@ IAC001-\n\
         let sections = parse_ugc_sections("GMZ751-752-755-281000-", test_valid_time());
         let first = &sections[0].marine_zones["GM"][0];
         assert_eq!(first.id, 751);
-        assert!(first.name.as_deref().unwrap().contains("Mexico Beach"));
+        assert!(
+            first
+                .name
+                .expect("known GMZ751 name")
+                .contains("Mexico Beach")
+        );
         assert!(first.lat.unwrap() > 29. && first.lon.unwrap() < -85.);
     }
 
