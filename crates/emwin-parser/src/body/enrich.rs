@@ -5,6 +5,7 @@
 //! products now emit an event-oriented body model, while non-VTEC generic
 //! products continue to emit a simpler generic body shape.
 
+use crate::body::CapMetadata;
 use crate::body::cap::parse_cap_body_with_issues;
 use crate::body::latlon::parse_latlon_polygons_for_office_with_issues;
 use crate::body::time_mot_loc::parse_time_mot_loc_entries_for_office_with_issues;
@@ -55,6 +56,9 @@ impl Serialize for ProductBody {
                 if body.wind_hail.is_some() {
                     len += 1;
                 }
+                if body.cap.is_some() {
+                    len += 1;
+                }
                 let mut map = serializer.serialize_map(Some(len))?;
                 map.serialize_entry("kind", "generic")?;
                 if let Some(ugc) = &body.ugc {
@@ -68,6 +72,9 @@ impl Serialize for ProductBody {
                 }
                 if let Some(wind_hail) = &body.wind_hail {
                     map.serialize_entry("wind_hail", wind_hail)?;
+                }
+                if let Some(cap) = &body.cap {
+                    map.serialize_entry("cap", cap)?;
                 }
                 map.end()
             }
@@ -120,6 +127,9 @@ pub struct GenericBody {
     pub time_mot_loc: Option<Vec<TimeMotLocEntry>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wind_hail: Option<Vec<WindHailEntry>>,
+    /// Retained CAP envelope metadata when the source body was CAP XML.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cap: Option<CapMetadata>,
 }
 
 fn generic_body_iter_location_points(body: &GenericBody) -> impl Iterator<Item = GeoPoint> + '_ {

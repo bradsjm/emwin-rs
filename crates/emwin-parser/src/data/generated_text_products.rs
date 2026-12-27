@@ -3,12 +3,10 @@
 // - crates/emwin-parser/data/text_product_catalog.json
 // Do not edit manually.
 
-#![allow(missing_docs)]
-
 use super::{TextProductBodyBehavior, TextProductCatalogEntry, TextProductRouting};
 use crate::body::BodyExtractorId;
 
-pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-03-17T21:13:48Z";
+pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-12-27T16:52:26Z";
 pub const TEXT_PRODUCT_ENTRY_COUNT: usize = 512;
 
 pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_COUNT] = [
@@ -3384,6 +3382,7 @@ pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_CO
             BodyExtractorId::Ugc,
             BodyExtractorId::LatLon,
             BodyExtractorId::TimeMotLoc,
+            BodyExtractorId::WindHail,
         ],
     },
     TextProductCatalogEntry {

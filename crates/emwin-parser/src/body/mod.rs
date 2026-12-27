@@ -16,6 +16,8 @@ mod vtec;
 mod vtec_events;
 mod wind_hail;
 
+#[allow(unused_imports)]
+pub use cap::{CapAreaMetadata, CapInfoMetadata, CapMetadata};
 pub(crate) use enrich::{
     BodyExtractionPlan, BodyInputFormat, body_extraction_plan, enrich_body_from_plan,
     enrich_body_from_plan_with_format,
@@ -35,5 +37,6 @@ pub use ugc::{
 pub use vtec::{VtecCode, parse_vtec_codes, parse_vtec_codes_with_issues};
 pub use vtec_events::{VtecEventBody, VtecEventSegment};
 pub use wind_hail::{
-    WindHailEntry, WindHailKind, parse_wind_hail_entries, parse_wind_hail_entries_with_issues,
+    WindHailEntry, WindHailKind, WindHailThreat, parse_wind_hail_entries,
+    parse_wind_hail_entries_with_issues,
 };
