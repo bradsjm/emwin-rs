@@ -313,8 +313,14 @@ fn parse_ov_latlon(value: &str) -> Option<GeoPoint> {
         .name("lon_min")
         .and_then(|value| value.as_str().parse::<f64>().ok())
         .unwrap_or(0.0);
-    // Reject coordinates whose degrees or minutes cannot exist.
-    if lat_degrees > 90.0 || lat_minutes >= 60.0 || lon_degrees > 180.0 || lon_minutes >= 60.0 {
+    // Reject coordinates whose degrees or minutes cannot exist, including boundary minutes.
+    if lat_degrees > 90.0
+        || (lat_degrees == 90.0 && lat_minutes > 0.0)
+        || lat_minutes >= 60.0
+        || lon_degrees > 180.0
+        || (lon_degrees == 180.0 && lon_minutes > 0.0)
+        || lon_minutes >= 60.0
+    {
         return None;
     }
     let mut lat = lat_degrees + lat_minutes / 60.0;
@@ -490,5 +496,26 @@ mod tests {
             Some("DDY170015")
         );
         assert!(bulletin.reports[0].location.is_none());
+    }
+
+    #[test]
+    fn rejects_minutes_at_coordinate_degree_limits() {
+        for coordinate in ["9030N10450W", "3905N18030E"] {
+            let text = format!("DEN UA /OV {coordinate} /TM 1925 /FL050=");
+            let bulletin = parse_pirep_bulletin(&text).expect("pirep should parse");
+
+            assert_eq!(
+                bulletin.reports[0].location_raw.as_deref(),
+                Some(coordinate)
+            );
+            assert!(
+                bulletin.reports[0].location.is_none(),
+                "coordinate `{coordinate}` must be rejected"
+            );
+        }
+        let text = "DEN UA /OV 9000N18000E /TM 1925 /FL050=";
+        let bulletin = parse_pirep_bulletin(text).expect("boundary coordinate pirep should parse");
+
+        assert!(bulletin.reports[0].location.is_some());
     }
 }

@@ -333,7 +333,7 @@ fn extract_fixes_after_fir(compact: &str, is_cancellation: bool) -> Option<Strin
     Some(trimmed.to_string())
 }
 
-/// Builds a polygon only from coordinates explicitly written in the section.
+/// Builds a polygon only from coordinates explicitly written after the `WI` marker.
 fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
     // Strip punctuation so coordinate tokens can be parsed uniformly.
     let tokens = raw
@@ -341,9 +341,12 @@ fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
         .map(|token| token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()))
         .filter(|token| !token.is_empty())
         .collect::<Vec<_>>();
+    // Explicit polygons start after the standalone `WI` token, excluding hazard positions.
+    let marker = tokens.iter().position(|token| *token == "WI")?;
     // Only three or more explicitly written vertices become geometry.
     let mut points = Vec::new();
-    let mut index = 0;
+    // Start coordinate scanning immediately after the `WI` marker.
+    let mut index = marker + 1;
     while index < tokens.len() {
         if let Some(point) = parse_combined_coordinate(tokens[index]) {
             points.push(point);
@@ -584,5 +587,20 @@ mod tests {
         let section = &bulletin.sections[0];
         assert_eq!(section.fixes_raw.as_deref(), Some("30ESE FTI"));
         assert!(section.geometry.is_none());
+    }
+
+    #[test]
+    fn explicit_sigmet_polygon_starts_at_wi_marker() {
+        let text = "WAAF SIGMET 05 VALID 090100/090700 WAAA-\nWAAF UJUNG PANDANG FIR VA ERUPTION MT IBU PSN N0129 E12738 VA CLD\nOBS AT 0040Z WI N0129 E12737 - N0131 E12738 - N0129 E12751 - N0117\nE12744 - N0129 E12737 SFC/FL070 MOV SE 10KT NC=\n";
+        let bulletin = parse_sigmet_bulletin(text).expect("sigmet bulletin should parse");
+
+        let geometry = bulletin.sections[0]
+            .geometry
+            .as_ref()
+            .expect("explicit SIGMET polygon");
+        assert_eq!(geometry.points.len(), 5);
+        assert_eq!(geometry.points.first(), geometry.points.last());
+        let (_, first_lon) = geometry.points[0];
+        assert!((first_lon - (127.0 + 37.0 / 60.0)).abs() < 1e-9);
     }
 }

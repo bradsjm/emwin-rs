@@ -1,5 +1,6 @@
 //! Structured TAF bulletin parsing for WMO bulletins without AFOS PIL lines.
 
+use crate::ProductParseIssue;
 use serde::Serialize;
 use winnow::Parser;
 use winnow::combinator::alt;
@@ -187,13 +188,15 @@ impl TafClock {
     }
 }
 
-/// Parses a TAF bulletin from text content.
-pub(crate) fn parse_taf_bulletin(text: &str) -> Option<TafBulletin> {
+/// Parses a TAF bulletin and any dropped-report diagnostics from text content.
+pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<ProductParseIssue>)> {
     // Normalize separators once so report chunks share identical spacing.
     let compact = compact_ascii_whitespace(text);
     let compact = compact.trim().trim_end_matches('=');
     // Collect every completed report before mirroring the first into the bulletin fields.
     let mut reports = Vec::new();
+    // Retain rejected chunks as diagnostics alongside accepted reports.
+    let mut issues = Vec::new();
     let mut inherited_preamble = None;
 
     for chunk in compact
@@ -201,12 +204,20 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<TafBulletin> {
         .map(str::trim)
         .filter(|chunk| !chunk.is_empty())
     {
-        if let Some((report, preamble)) = parse_taf_report(chunk, inherited_preamble) {
-            // The first accepted report supplies the bulletin-wide pre-amble.
-            if inherited_preamble.is_none() {
-                inherited_preamble = Some(preamble);
+        match parse_taf_report(chunk, inherited_preamble) {
+            Some((report, preamble)) => {
+                // The first accepted report supplies the bulletin-wide pre-amble.
+                if inherited_preamble.is_none() {
+                    inherited_preamble = Some(preamble);
+                }
+                reports.push(report);
             }
-            reports.push(report);
+            None => issues.push(ProductParseIssue::new(
+                "taf_parse",
+                "invalid_taf_report",
+                "could not parse TAF report from bulletin chunk",
+                Some(chunk.to_string()),
+            )),
         }
     }
 
@@ -218,18 +229,21 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<TafBulletin> {
     } else {
         compact.to_string()
     };
-    Some(TafBulletin {
-        station: first.station,
-        issue_time: first.issue_time,
-        valid_from: first.valid_from,
-        valid_to: first.valid_to,
-        amendment: first.amendment,
-        correction: first.correction,
-        initial_conditions: first.initial_conditions,
-        groups: first.groups,
-        raw,
-        reports,
-    })
+    Some((
+        TafBulletin {
+            station: first.station,
+            issue_time: first.issue_time,
+            valid_from: first.valid_from,
+            valid_to: first.valid_to,
+            amendment: first.amendment,
+            correction: first.correction,
+            initial_conditions: first.initial_conditions,
+            groups: first.groups,
+            raw,
+            reports,
+        },
+        issues,
+    ))
 }
 
 /// Parses one completed TAF report chunk and returns its effective preamble.
@@ -868,7 +882,7 @@ mod tests {
     #[test]
     fn parses_amended_taf_bulletin() {
         let text = "TAF AMD\nWBCF 070244Z 0703/0803 18012KT P6SM SCT050\n";
-        let taf = parse_taf_bulletin(text).expect("expected TAF bulletin parsing to succeed");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected TAF bulletin parsing to succeed");
 
         assert_eq!(taf.station, "WBCF");
         assert_eq!(taf.issue_time, "070244Z");
@@ -888,7 +902,7 @@ mod tests {
     #[test]
     fn parses_corrected_taf_bulletin() {
         let text = "TAF COR KBOS 090520Z 0906/1012 28012KT P6SM FEW250\n";
-        let taf = parse_taf_bulletin(text).expect("expected TAF COR parsing to succeed");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected TAF COR parsing to succeed");
 
         assert_eq!(taf.station, "KBOS");
         assert_eq!(taf.issue_time, "090520Z");
@@ -899,7 +913,7 @@ mod tests {
     #[test]
     fn parses_bulletin_with_marker_line_before_taf_report() {
         let text = "TAF\nTAF SVJC 070400Z 0706/0806 07005KT 9999 FEW013 TX33/0718Z\n      TN23/0708Z\n      TEMPO 0706/0710 08004KT CAVOK\n     FM071100 09006KT 9999 FEW013=\n";
-        let taf = parse_taf_bulletin(text).expect("expected TAF bulletin parsing to succeed");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected TAF bulletin parsing to succeed");
 
         assert_eq!(taf.station, "SVJC");
         assert_eq!(taf.issue_time, "070400Z");
@@ -920,7 +934,7 @@ mod tests {
     fn parses_probability_group() {
         let text =
             "TAF KDSM 090520Z 0906/1012 28012KT P6SM FEW250 PROB30 0910/0914 2SM TSRA BKN040CB";
-        let taf = parse_taf_bulletin(text).expect("expected probability taf");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected probability taf");
 
         assert_eq!(taf.groups.len(), 1);
         assert_eq!(taf.groups[0].change_kind, TafForecastGroupKind::Prob);
@@ -936,7 +950,8 @@ mod tests {
     #[test]
     fn parses_duplicated_amended_taf_prefix() {
         let text = "TAF AMD\nTAF AMD MMAS 090101Z 0901/0918 23008KT P6SM SCT100 BKN200\n";
-        let taf = parse_taf_bulletin(text).expect("expected duplicated TAF AMD parsing to succeed");
+        let (taf, _) =
+            parse_taf_bulletin(text).expect("expected duplicated TAF AMD parsing to succeed");
 
         assert_eq!(taf.station, "MMAS");
         assert_eq!(taf.issue_time, "090101Z");
@@ -950,7 +965,8 @@ mod tests {
     #[test]
     fn parses_station_led_taf_without_explicit_taf_prefix() {
         let text = "KPAM 061900Z 0619/0801 36009KT 9999 SCT030 QNH3007INS";
-        let taf = parse_taf_bulletin(text).expect("expected station-led TAF parsing to succeed");
+        let (taf, _) =
+            parse_taf_bulletin(text).expect("expected station-led TAF parsing to succeed");
 
         assert_eq!(taf.station, "KPAM");
         assert_eq!(taf.issue_time, "061900Z");
@@ -961,7 +977,7 @@ mod tests {
     #[test]
     fn parses_inter_group_and_trailing_probability_tempo() {
         let text = "TAF\nTAF YWLM 172013Z 1721/1818 17006KT 9999 -SHRA SCT010 BKN020\n     FM180200 15012KT 9999 -SHRA SCT012 BKN025\n      INTER 1721/1807 3000 SHRA BKN008 FEW025TCU\n      TEMPO 1807/1818 3000 SHRA BKN008 FEW025TCU PROB30=\n";
-        let taf = parse_taf_bulletin(text).expect("expected INTER TAF parsing to succeed");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected INTER TAF parsing to succeed");
 
         assert_eq!(taf.station, "YWLM");
         assert_eq!(taf.groups.len(), 3);
@@ -982,7 +998,7 @@ mod tests {
     #[test]
     fn parses_probability_prefixed_tempo_group() {
         let text = "TAF EGDG 011206Z 0112/0212 04012KT 9999 FEW015 BKN040 PROB30 TEMPO 0200/0206 7000 HZ SCT010=";
-        let taf = parse_taf_bulletin(text)
+        let (taf, _) = parse_taf_bulletin(text)
             .expect("expected probability-prefixed TEMPO parsing to succeed");
 
         assert_eq!(taf.groups.len(), 1);
@@ -995,7 +1011,7 @@ mod tests {
     #[test]
     fn preserves_fm_group_minute_precision() {
         let text = "TAF AMD\nKHPN 200931Z 2010/2106 16005KT 6SM BR VCSH SCT008 OVC010\n     FM201030 13005KT 2SM BR VCSH OVC004 WS020/23030KT\n       TEMPO 2011/2012 1/2SM FG VV002=";
-        let taf = parse_taf_bulletin(text).expect("expected minute-precision TAF parsing");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected minute-precision TAF parsing");
 
         assert_eq!(taf.groups[0].change_kind, TafForecastGroupKind::Fm);
         assert_eq!(taf.groups[0].valid_from.as_deref(), Some("201030"));
@@ -1010,7 +1026,7 @@ mod tests {
     #[test]
     fn resolves_legacy_compact_time_groups_against_issue_time() {
         let text = "TAF AMD\nPAGK 061909Z 061918 01006KT P6SM SCT020 BKN040 TEMPO 1904 5SM\n      -SHSN BKN020\n     FM0400 01006KT P6SM SCT035 BKN070 TEMPO 0409 BKN035\n     FM0900 VRB03KT P6SM SCT020 BKN040 TEMPO 0918 3SM -SHSN BR\n      SCT010 BKN020=";
-        let taf = parse_taf_bulletin(text).expect("expected legacy TAF parsing");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected legacy TAF parsing");
 
         assert_eq!(taf.valid_from.as_deref(), Some("0619"));
         assert_eq!(taf.valid_to.as_deref(), Some("0718"));
@@ -1025,7 +1041,7 @@ mod tests {
     #[test]
     fn preserves_independent_complete_reports_with_nil() {
         let text = "TAF\nTTPP 281600Z 2818/2918 10005KT 8000 SCT016\n      TEMPO 2818/2912 5000 SHRA SCT015 SCT036=\nTAF\nTTCP 281600Z 2818/2918 10008KT 9999 FEW016\n      TEMPO 2818/2912 5000 SHRA SCT015 SCT036=\nTAF TGPY 281600Z NIL=\n";
-        let taf = parse_taf_bulletin(text).expect("expected collective TAF parsing");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected collective TAF parsing");
 
         assert_eq!(taf.reports.len(), 3);
         assert_eq!(taf.station, "TTPP");
@@ -1036,9 +1052,28 @@ mod tests {
     }
 
     #[test]
+    fn reports_dropped_collective_report_as_issue() {
+        let text = "TAF\nTTPP 281600Z 2818/2918 10005KT 8000 SCT016=\nTAF BAD=\nTAF\nTTCP 281600Z 2818/2918 10008KT 9999 FEW016=\n";
+        let (taf, issues) = parse_taf_bulletin(text).expect("expected collective TAF parsing");
+
+        assert_eq!(taf.reports.len(), 2);
+        assert_eq!(
+            taf.reports
+                .iter()
+                .map(|report| report.station.as_str())
+                .collect::<Vec<_>>(),
+            ["TTPP", "TTCP"]
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].kind, "taf_parse");
+        assert_eq!(issues[0].code, "invalid_taf_report");
+        assert_eq!(issues[0].line.as_deref(), Some("TAF BAD"));
+    }
+
+    #[test]
     fn preserves_station_level_amendment_marker() {
         let text = "TAF AMD\nPAED AMD 010021 VRB04KT 0400 SN SCT015 BKN025\n      BECMG 0405 03008KT 4800 -SN BR=";
-        let taf = parse_taf_bulletin(text).expect("expected amended station TAF parsing");
+        let (taf, _) = parse_taf_bulletin(text).expect("expected amended station TAF parsing");
 
         assert_eq!(taf.station, "PAED");
         assert_eq!(taf.issue_time, "010021");

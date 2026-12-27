@@ -713,8 +713,9 @@ fn assembles_metar_candidate_shape() {
 
 #[test]
 fn assembles_taf_candidate_shape() {
-    let bulletin = parse_taf_bulletin("TAF AMD\nWBCF 070244Z 0703/0803 18012KT P6SM SCT050\n")
-        .expect("taf bulletin should parse");
+    let (bulletin, issues) =
+        parse_taf_bulletin("TAF AMD\nWBCF 070244Z 0703/0803 18012KT P6SM SCT050\n")
+            .expect("taf bulletin should parse");
     let candidate = ClassificationCandidate::Taf(TafCandidate {
         source: ProductEnrichmentSource::WmoBulletin,
         header: None,
@@ -723,6 +724,7 @@ fn assembles_taf_candidate_shape() {
         bbb_kind: None,
         body_request: None,
         bulletin,
+        issues,
     });
 
     let enrichment = assemble_product_enrichment(candidate, "TAFWBCFJ.TXT", "raw");
