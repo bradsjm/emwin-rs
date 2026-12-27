@@ -677,7 +677,20 @@ fn parse_b_header(
         return (parameters, state);
     }
     for element in control_string.split('/') {
+        // Some Hawaii headers separate the DH designator and its hour with whitespace.
         let element = element.trim();
+        // Normalize only the two-part control, not arbitrary parameter strings.
+        let joined;
+        // Preserve the unmodified source in the bulletin diagnostics.
+        let element = if let Some((control, time)) = element.split_once(char::is_whitespace)
+            && control.eq_ignore_ascii_case("DH")
+            && time.trim().bytes().all(|b| b.is_ascii_digit())
+        {
+            joined = format!("DH{}", time.trim());
+            joined.as_str()
+        } else {
+            element
+        };
         if element.is_empty() {
             continue;
         }
@@ -774,6 +787,25 @@ fn parse_b_group(
         }
     }
     if rest.is_empty() {
+        // A station with an explicit unavailability notice has no transmitted values.
+        if group == station_token
+            && !raw_line.contains(',')
+            && raw_line.to_ascii_lowercase().contains("see note at bottom")
+        {
+            for parameter in parameters {
+                observations.push(build_observation(
+                    &station,
+                    ShefFormat::B,
+                    &parameter.state,
+                    &parameter.code,
+                    ShefValue::Missing,
+                    "",
+                    None,
+                    raw_line,
+                ));
+            }
+            return Ok(());
+        }
         return Err("SHEF `.B` row is missing data values".to_string());
     }
     let mut tokens: Vec<&str> = rest.split('/').map(str::trim).collect();
@@ -1524,6 +1556,23 @@ PLRH1 DRH-06 1/2
                 Some(&format!("2026-12-27T{hour}:00:00+00:00"))
             );
         }
+    }
+
+    #[test]
+    fn spaced_clock_and_airport_outage_preserve_times_without_rainfall() {
+        let text = ".B HFO 1227 H DH 10 /DRH-01/PPH\nMKAH1 0.00\nHNL : Honolulu Airport See note at bottom  :\nHJR\n.END";
+        let (bulletin, issues) =
+            parse_shef_bulletin(text, Utc.with_ymd_and_hms(2026, 12, 27, 20, 32, 0).unwrap());
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].line.as_deref(), Some("HJR"));
+        let rows = bulletin.unwrap().observations;
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[1].observed_at.as_deref(),
+            Some("2026-12-27T19:00:00+00:00")
+        );
+        assert_eq!(rows[1].value, ShefValue::Missing);
+        assert!(rows[1].raw_value.is_empty());
     }
 
     #[test]
