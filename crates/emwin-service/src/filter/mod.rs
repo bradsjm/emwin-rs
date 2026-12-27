@@ -89,7 +89,7 @@ impl FileEventFilter {
                 bbb: csv_values(input.bbb.as_deref(), normalize_upper),
             },
             issues: IssueFilter {
-                has_issues: parse_optional_bool(input.has_issues.as_deref()),
+                has_issues: parse_optional_bool("has_issues", input.has_issues.as_deref())?,
                 kinds: csv_values(input.issue_kind.as_deref(), normalize_lower),
                 codes: csv_values(input.issue_code.as_deref(), normalize_lower),
             },
@@ -106,7 +106,7 @@ impl FileEventFilter {
                 significance: csv_values(input.vtec_significance.as_deref(), normalize_upper),
                 action: csv_values(input.vtec_action.as_deref(), normalize_upper),
                 office: csv_values(input.vtec_office.as_deref(), normalize_upper),
-                etn: csv_numbers(input.etn.as_deref()),
+                etn: csv_numbers(input.etn.as_deref())?,
             },
             hvtec: HvtecFilter {
                 nwslid: csv_values(input.hvtec_nwslid.as_deref(), normalize_upper),
@@ -121,12 +121,18 @@ impl FileEventFilter {
             },
             location,
             presence: BodyPresenceFilter {
-                has_vtec: parse_optional_bool(input.has_vtec.as_deref()),
-                has_ugc: parse_optional_bool(input.has_ugc.as_deref()),
-                has_hvtec: parse_optional_bool(input.has_hvtec.as_deref()),
-                has_latlon: parse_optional_bool(input.has_latlon.as_deref()),
-                has_time_mot_loc: parse_optional_bool(input.has_time_mot_loc.as_deref()),
-                has_wind_hail: parse_optional_bool(input.has_wind_hail.as_deref()),
+                has_vtec: parse_optional_bool("has_vtec", input.has_vtec.as_deref())?,
+                has_ugc: parse_optional_bool("has_ugc", input.has_ugc.as_deref())?,
+                has_hvtec: parse_optional_bool("has_hvtec", input.has_hvtec.as_deref())?,
+                has_latlon: parse_optional_bool("has_latlon", input.has_latlon.as_deref())?,
+                has_time_mot_loc: parse_optional_bool(
+                    "has_time_mot_loc",
+                    input.has_time_mot_loc.as_deref(),
+                )?,
+                has_wind_hail: parse_optional_bool(
+                    "has_wind_hail",
+                    input.has_wind_hail.as_deref(),
+                )?,
             },
         })
     }
