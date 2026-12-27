@@ -283,7 +283,7 @@ pub struct SituationHotspot {
     pub updated_incident_count: i64,
     /// Operational warning bulletins.
     pub warning_product_count: i64,
-    /// Local storm report bulletins.
+    /// Individual local storm reports in this cell.
     pub lsr_count: i64,
     /// Products meeting the hail or wind threshold.
     pub severe_threshold_count: i64,
@@ -304,7 +304,7 @@ pub struct SituationSummary {
     pub updated_incident_count: i64,
     /// Active keys with watch significance.
     pub active_watch_count: i64,
-    /// Distinct local storm report bulletins.
+    /// Individual local storm reports in the selected region.
     pub lsr_count: i64,
     /// Distinct products above either inclusive threshold.
     pub severe_threshold_count: i64,

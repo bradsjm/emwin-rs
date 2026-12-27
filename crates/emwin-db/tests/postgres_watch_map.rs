@@ -59,7 +59,12 @@ async fn national_watch_context_requires_type_validity_and_no_later_cancellation
     let Some(sink) = connect_test_sink().await else {
         return;
     };
-    let names = ["SAW2.TXT", "WCNCTP.TXT", "CANSAW2.TXT"];
+    let names = [
+        "SAW2.TXT",
+        "WCNCTP.TXT",
+        "CANSAW2.TXT",
+        "WCN-NO-BOUNDARY.TXT",
+    ];
     cleanup_rows(&sink, &names, &[]).await;
     let at = 1753465500;
     let saw=persist_metadata(&sink,build_completed_file_metadata(names[0],at-300,SourceKind::Qbt,
@@ -76,11 +81,38 @@ async fn national_watch_context_requires_type_validity_and_no_later_cancellation
     .await;
     persist_metadata(&sink,build_completed_file_metadata(names[2],at+60,SourceKind::Qbt,
         b"000\nWWUS30 KWNS 251746\nSAW2\n\nSPC AWW 251746\nWW 542 SEVERE THUNDERSTORM CANCELLED\n")).await;
+    // This event has no matching boundary. Only the national outline can locate it.
+    let unknown = persist_metadata(
+        &sink,
+        build_vtec_metadata(
+            names[3],
+            at,
+            "PAC999-260100-",
+            &["/O.NEW.KPHI.SV.A.0542.250725T1745Z-250726T0100Z/".into()],
+        ),
+    )
+    .await;
     for (cutoff, expected) in [(at, json!(saw)), (at + 60, json!(null))] {
         let features = sink
             .list_situation_layer(watches(cutoff, None))
             .await
             .unwrap();
+        let outline = features.iter().find(|f| f.product_id == unknown);
+        if cutoff == at {
+            let fallback = outline.expect("matching SAW watch geometry");
+            assert_eq!(fallback.weather["watch_product_id"], saw);
+            assert_eq!(
+                fallback.weather["geometry_sources"],
+                json!(["approximate_watch"])
+            );
+            assert_eq!(fallback.geometry["type"], "Polygon");
+            assert_eq!(
+                fallback.geometry["coordinates"][0][0],
+                json!([-70.82, 41.08])
+            );
+        } else {
+            assert!(outline.is_none());
+        }
         let feature = features.iter().find(|f| f.product_id == event).unwrap();
         assert_eq!(feature.weather["watch_product_id"], expected);
         assert_eq!(
