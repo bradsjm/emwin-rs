@@ -1200,8 +1200,15 @@ fn default_units(physical_element: &str, units_code: Option<&str>) -> Option<&'s
     let si = units_code.is_some_and(|code| code.eq_ignore_ascii_case("S"));
     match physical_element {
         "PP" | "PC" | "PY" => Some(if si { "mm" } else { "in" }),
-        "HG" | "HF" | "HP" | "HN" | "HD" => Some(if si { "m" } else { "ft" }),
-        "QR" | "QI" | "QD" | "QF" | "QS" => Some(if si { "m3/s" } else { "cfs" }),
+        "HA" | "HG" | "HF" | "HP" | "HN" | "HD" => Some(if si { "m" } else { "ft" }),
+        // SHEF Table 1 encodes English flow in thousands of cubic feet per second.
+        "QR" | "QI" | "QD" | "QS" => Some(if si { "m3/s" } else { "kcfs" }),
+        "QF" => Some(if si { "km/h" } else { "mph" }),
+        "US" => Some(if si { "m/s" } else { "mph" }),
+        "UP" if !si => Some("mph"),
+        "UD" => Some("deg"),
+        "XR" => Some("%"),
+        "RW" => Some("W/m2"),
         "TA" | "TX" | "TN" | "TW" | "TD" | "SE" => Some(if si { "C" } else { "F" }),
         "SD" | "SF" => Some(if si { "cm" } else { "in" }),
         "SW" | "SB" | "SM" | "SP" | "SU" => Some(if si { "mm" } else { "in" }),
@@ -1727,6 +1734,27 @@ STN1 6.5
                 .iter()
                 .all(|issue| issue.code == "unsupported_shef_time_zone"),
             "unexpected issues: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn units_match_the_shef_physical_element_table() {
+        // SHEF manual, Table 1: a river value of 0.926 kcfs means 926 cubic feet per second.
+        let text = ".A COOA2 20261227 DH1815/QRIRZZ 0.926000/QI 1.2/QD 1/QS 2/QF 7/US 4/UP 5/UD 267/XR 45/RW 200/HA 8/DUS/QR 15/QF 2/US 3/HA 4";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        assert!(issues.is_empty(), "{issues:?}");
+        let observations = bulletin.unwrap().observations;
+        assert_eq!(observations[0].value, ShefValue::Measured { value: 0.926 });
+        let units: Vec<_> = observations
+            .iter()
+            .map(|o| o.units.as_deref().unwrap_or(""))
+            .collect();
+        assert_eq!(
+            units,
+            [
+                "kcfs", "kcfs", "kcfs", "kcfs", "mph", "mph", "mph", "deg", "%", "W/m2", "ft",
+                "m3/s", "km/h", "m/s", "m"
+            ]
         );
     }
 

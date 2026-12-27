@@ -265,15 +265,15 @@ fn collect_ugc_candidate<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    // Advisory lists in discussions end with a period, not a purge time.
-    if let Some(list) = first_line.trim().strip_suffix('.')
-        && expand_ugc_block(list).is_some()
-    {
-        return None;
-    }
     let mut combined = compact_ugc_text(first_line);
 
     while !has_ugc_expiration_suffix(&combined) {
+        // An advisory reference can wrap and ends with a period instead of a purge time.
+        if let Some(list) = combined.strip_suffix('.')
+            && expand_ugc_block(list).is_some()
+        {
+            return None;
+        }
         let Some(next_line) = remaining_lines.peek().copied() else {
             break;
         };
@@ -778,7 +778,7 @@ IAC001-\n\
 
     #[test]
     fn discussion_lists_do_not_consume_headers() {
-        let text = "     MEZ011-015>017-029>032.\n     High Wind Watch for\n     ANZ050>052-080-081.\nGAZ005>009-013>016.\nMEZ011-272100-\n";
+        let text = "     MEZ011-015>017-029>032.\n     High Wind Watch for\n     ANZ050>052-080-081.\nGAZ005>009-013>016.\nMEZ011-015>017-\n    029>032.\nHigh Wind Watch for\nMEZ011-272100-\n";
         let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(sections.len(), 1);

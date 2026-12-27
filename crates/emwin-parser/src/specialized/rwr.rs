@@ -167,6 +167,8 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
             continue;
         }
         if is_table_header(trimmed) {
+            // A layout switch alone does not end the region or its UGC list.
+            let new_section = table.is_none() || pending_name.is_some();
             table = if trimmed.starts_with("STATION/POSITION") {
                 // Validate the labels and units before assigning any measurement.
                 let Some(layout) = lines
@@ -187,13 +189,15 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
             } else {
                 Some(Table::City)
             };
-            bulletin.sections.push(RwrSection {
-                name: pending_name.take(),
-                ugc_header: pending_ugc_header.take(),
-                ugc_codes: std::mem::take(&mut pending_ugc_codes),
-                observations: Vec::new(),
-                marine_observations: Vec::new(),
-            });
+            if new_section {
+                bulletin.sections.push(RwrSection {
+                    name: pending_name.take(),
+                    ugc_header: pending_ugc_header.take(),
+                    ugc_codes: std::mem::take(&mut pending_ugc_codes),
+                    observations: Vec::new(),
+                    marine_observations: Vec::new(),
+                });
+            }
             continue;
         }
         // A title within a table requires a new header after any blank lines.
@@ -816,7 +820,8 @@ BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
         );
         assert!(issues.is_empty(), "{issues:?}");
         let sections = bulletin.unwrap().sections;
-        assert_eq!(sections.len(), 3);
+        assert_eq!(sections.len(), 2);
+        assert_eq!(sections[0].name.as_deref(), Some("PANHANDLE FLORIDA"));
         assert_eq!(
             sections[0].ugc_codes,
             ["FLZ001", "FLZ002", "FLZ003", "FLZ005"]
@@ -825,12 +830,12 @@ BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
         assert_eq!((wind.speed_mph, wind.gust_mph), (Some(18), Some(28)));
         assert!(sections[0].observations[1].wind.is_none());
         assert!(
-            serde_json::to_value(&sections[0])
+            serde_json::to_value(&sections[1])
                 .unwrap()
                 .get("marine_observations")
                 .is_none()
         );
-        let buoy = &sections[1].marine_observations[0];
+        let buoy = &sections[0].marine_observations[0];
         assert_eq!((buoy.air_f, buoy.sea_f), (Some(60), Some(66)));
         assert_eq!(
             (buoy.direction_degrees, buoy.speed_kt, buoy.gust_kt),
@@ -841,7 +846,7 @@ BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
             (buoy.wave_height_ft, buoy.wave_period_s),
             (Some(3), Some(5))
         );
-        assert_eq!(sections[2].name.as_deref(), Some("SOUTHEAST MONTANA"));
+        assert_eq!(sections[1].name.as_deref(), Some("SOUTHEAST MONTANA"));
     }
 
     #[test]
@@ -871,6 +876,31 @@ DUCK PIER        1848   57      90/ 15/ 16 1021.2";
                 .0
                 .is_none()
         );
+    }
+
+    #[test]
+    fn marine_fields_keep_visibility_tendency_and_missing_gusts() {
+        let (bulletin, issues) = parse_rwr_bulletin(
+            "STATION/POSITION TEMP    WIND        PRES    VSBY  WAVE   SWELL
+                 AIR SEA DIR/SP/G                  HT/PER HT/PER
+                 (F)     (DEG/KT/KT) (MB)    (MI)  (FT/S) (FT/S)
+ST PETE TPA BAY   71 63     CALM     1015.6
+MIDDLE TAMPA BAY  63      90/  1/  2 1016.2      6
+$$
+STATION/POSITION TIME  TEMP    WIND        PRES    VSBY  WAVE
+                       AIR SEA DIR/SP/G                  HT/PER
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (MI)  (FT/S)
+APALACHICOLA     1850   67 72  250/ 16/ 23 1017.4R         2/ 4
+Apalach East Bay 1800   53      20/  9     1019.0",
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        let sections = bulletin.unwrap().sections;
+        let first = &sections[0].marine_observations;
+        assert_eq!(first[0].speed_kt, Some(0));
+        assert_eq!(first[1].visibility_miles.as_deref(), Some("6"));
+        let second = &sections[1].marine_observations;
+        assert_eq!(second[0].pressure_tendency.as_deref(), Some("R"));
+        assert_eq!((second[1].speed_kt, second[1].gust_kt), (Some(9), None));
     }
 
     #[test]

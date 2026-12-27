@@ -452,12 +452,6 @@ The crate ships generated lookup tables for:
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-### Observation fields
-
-Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. City winds use miles per hour. The fields `speed_mph` and `gust_mph` replace the incorrectly labeled `speed_kt` and `gust_kt`. Marine tables specify knots and degrees. A missing reading is not a calm wind.
-
-In SHEF reports, `format: "ar"` identifies a revised single-station observation. The decoder retains the original row. It does not merge observations across bulletins.
-
 Relevant helpers include:
 
 - `pil_description`
@@ -469,6 +463,14 @@ Relevant helpers include:
 - `nwslid_entry`
 
 The generated PIL table also drives generic body extraction plans and header title lookup.
+
+## Observation Fields
+
+Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. City winds use miles per hour (`speed_mph` and `gust_mph`, replacing `speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
+
+In SHEF reports, `format: "ar"` identifies a revised single-station observation. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
+
+SHEF units follow [Table 1 of the NWS SHEF manual](https://www.weather.gov/media/mdl/SHEF_CodeManual_5July2012.pdf). For example, an English river discharge (`QR`) of `0.926` is in thousands of cubic feet per second (`kcfs`). It equals 926 cubic feet per second. Older records incorrectly label this value as `cfs`.
 
 ## Error Handling
 
