@@ -85,6 +85,10 @@ fn cap_xml_corpus_projects_expected_spot_checks() {
                 assert_eq!(cap.msg_type.as_deref(), Some("Update"));
                 assert_eq!(cap.scope.as_deref(), Some("Public"));
                 assert_eq!(cap.references.len(), 2);
+                let wire = serde_json::to_value(&enrichment.body).unwrap();
+                assert_eq!(wire["cap"]["status"], "Actual");
+                assert_eq!(wire["cap"]["references"].as_array().unwrap().len(), 2);
+                assert_eq!(wire["cap"]["infos"][0]["areas"][0]["segment_index"], 0);
                 assert!(
                     cap.infos[0]
                         .areas

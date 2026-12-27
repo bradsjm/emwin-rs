@@ -37,9 +37,14 @@ impl Serialize for ProductBody {
     {
         match self {
             ProductBody::VtecEvent(body) => {
-                let mut map = serializer.serialize_map(Some(2))?;
+                // The projected CAP envelope remains part of the VTEC body on every output path.
+                let mut map =
+                    serializer.serialize_map(Some(2 + usize::from(body.cap.is_some())))?;
                 map.serialize_entry("kind", "vtec_event")?;
                 map.serialize_entry("segments", &body.segments)?;
+                if let Some(cap) = &body.cap {
+                    map.serialize_entry("cap", cap)?;
+                }
                 map.end()
             }
             ProductBody::Generic(body) => {
