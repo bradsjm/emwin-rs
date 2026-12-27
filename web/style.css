@@ -70,8 +70,8 @@ summary:hover {
   background-color: #edf3f4;
 }
 :focus-visible {
-  outline: 3px solid #087876;
-  outline-offset: -2px;
+  outline: 3px solid #123344;
+  outline-offset: 1px;
 }
 button:disabled {
   cursor: default;
@@ -244,6 +244,9 @@ button[aria-current='page']:after {
   padding: 3px 13px 3px 2px;
 }
 .status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 12px;
   background: #fff2d5;
   color: #835004;
@@ -320,6 +323,7 @@ main.collapsed {
   position: relative;
 }
 .canvas {
+  container-type: size;
   isolation: isolate;
   overflow: hidden;
   background: #c9e2ed;
@@ -664,8 +668,9 @@ progress {
   overflow-wrap: anywhere;
   z-index: 3;
 }
-#workspace:focus {
-  outline: none;
+#workspace:focus-visible {
+  outline: 2px solid #063947;
+  outline-offset: -2px;
 }
 .docktitle,
 .subhead,
@@ -903,6 +908,45 @@ pre {
   padding: 13px;
   border-radius: 6px;
 }
+.swatch {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.swatch i {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+  flex: none;
+}
+.picked .mark {
+  box-shadow:
+    0 0 0 4px #173445,
+    0 0 0 7px white;
+}
+.times dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+.times dl div {
+  display: block;
+  font-size: 12px;
+}
+@media (min-width: 781px) and (max-width: 940px) {
+  .ribbon button {
+    gap: 4px;
+    font-size: 12px;
+    padding: 4px;
+  }
+  .ribbon svg {
+    width: 15px;
+  }
+  .ribbon strong {
+    font-size: 16px;
+  }
+}
 @media (max-width: 1200px) {
   .legend {
     max-width: 240px;
@@ -925,8 +969,7 @@ pre {
 }
 @media (max-width: 1020px) {
   .mapbar > button span,
-  .connection time span,
-  .totals {
+  .connection time:not(.frozen) span {
     display: none;
   }
   .legend {
@@ -970,6 +1013,9 @@ pre {
   .connection {
     font-size: 11px;
   }
+  .connection time.frozen span {
+    display: block;
+  }
   .connection time {
     border: none;
     padding: 2px;
@@ -983,8 +1029,29 @@ pre {
     padding: 4px 7px;
   }
   .ribbon {
-    height: 42px;
-    justify-content: flex-start;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    height: auto;
+    gap: 0;
+    padding: 2px 10px 4px;
+  }
+  .totals {
+    display: flex;
+    grid-column: span 2;
+    font-size: 11px;
+    margin: 0;
+    justify-content: center;
+  }
+  .ribbon button {
+    justify-content: start;
+    min-height: 30px;
+  }
+  main.archive {
+    grid-template-rows: minmax(0, 1fr) 56%;
+  }
+  .ribbon svg {
+    width: 16px;
+    height: 16px;
   }
   .ribbon strong {
     font-size: 16px;
@@ -1036,7 +1103,22 @@ pre {
     width: 35px;
   }
   .legend {
+    font-size: 0;
+    bottom: 19px;
+    right: 8px;
+    left: auto;
+    max-width: none;
+    gap: 0;
+    padding: 0;
+    width: 36px;
+    height: 36px;
+  }
+  .legend span {
     display: none;
+  }
+  .legend:before {
+    content: 'Key';
+    font-size: 11px;
   }
   .timebar {
     bottom: 19px;
@@ -1051,7 +1133,7 @@ pre {
   .clockmenu {
     left: 0;
     right: auto;
-    max-height: calc(100dvh - 230px);
+    max-height: calc(100cqh - 82px);
   }
   .tray {
     top: 55px;
@@ -1102,10 +1184,23 @@ pre {
     gap: 0;
   }
   .timebar button {
-    padding: 3px 6px;
+    padding: 3px 5px;
   }
   .clock svg:last-child {
     display: none;
+  }
+}
+@media (max-width: 370px) {
+  h1 span {
+    display: none;
+  }
+  .ribbon button {
+    font-size: 11px;
+    gap: 4px;
+    padding: 2px 3px;
+  }
+  .connection time.frozen {
+    font-size: 9px;
   }
 }
 @media (max-height: 600px) and (max-width: 780px) {

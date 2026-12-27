@@ -32,9 +32,14 @@ function add(layer, geometry, title, office, age, weather, incident, changes = [
   // Set the product classification before projecting its map feature.
   const family = incident ? 'nws_text_product' : layer + '_bulletin'
   // Use the same briefing text in the technical inspector.
-  const pil = { warnings: 'SVR', watches: 'WCN', lsr: 'LSR', mcd: 'SWO', ero: 'RBG', spc_outlook: 'PTS' }[
-    layer
-  ]
+  const pil = {
+    warnings: incident?.phenomena === 'TO' ? 'TOR' : incident?.phenomena === 'FF' ? 'FFW' : 'SVR',
+    watches: 'WCN',
+    lsr: 'LSR',
+    mcd: 'SWO',
+    ero: 'RBG',
+    spc_outlook: 'PTS',
+  }[layer]
   // Archive and situation share a small property projection.
   const common = { product_id, source_timestamp_utc, title, family, issue_count: issues.length }
   // Use the three-letter archive office convention.
@@ -62,7 +67,7 @@ function add(layer, geometry, title, office, age, weather, incident, changes = [
     area_changes: changes,
     pil,
     filename: pil + office_code + '-' + product_id + '.TXT',
-    source_receiver: 'exercise',
+    source_receiver: 'demo',
     source: 'text',
     artifact_kind: artifact?.kind,
     has_issues: !!issues.length,
@@ -359,7 +364,7 @@ export function sample(path, q) {
     const incident = incidents.find(
       (i) => path === 'incidents/' + identity(i) || path === 'incidents/' + identity(i) + '/products',
     )
-    if (!incident) throw Error('Incident not in this exercise.')
+    if (!incident) throw Error('Incident not found in demo.')
     return path.endsWith('/products') ? page(incident.timeline, q) : { incident }
   }
   if (path === 'products')
@@ -370,21 +375,23 @@ export function sample(path, q) {
   if (path.startsWith('products/')) {
     // Include raw text only on request.
     const product = known.find((p) => p.product_id === Number(path.split('/')[1]))
-    if (!product) throw Error('Product not in this exercise.')
+    if (!product) throw Error('Product not found in demo.')
     return path.endsWith('/raw') ? new Blob([product.raw], { type: 'text/plain' }) : { product }
   }
   // Approximate local windows by the feature bounds for the exercise only.
   const start = q.start ? Date.parse(q.start) / 1000 : end - 60 * q.window_minutes
   // Select every event once, even when more than one bulletin is in the window.
-  const selected = features.filter((f) => {
+  const eligible = features.filter((f) => {
     // This adapter does not replace spatial selection on the live API.
     const p = f.properties,
       w = p.weather
-    if (p.source_timestamp_utc > end || !inside(f, q)) return false
+    if (p.source_timestamp_utc > end) return false
     if (p.incident) return incidents.some((i) => i.latest_product_id === p.product_id)
     if (f.layer === 'lsr') return Date.parse(w.observed_at) / 1000 > start
     return !q.valid_at || w.valid_to > q.valid_at
   })
+  // Each hotspot drill-down uses the same eligible sources as the main view.
+  const selected = eligible.filter((f) => inside(f, q))
   if (path.startsWith('situation/layers/'))
     return { features: selected.filter((f) => path.endsWith('/' + f.layer)) }
   if (path === 'situation/summary') return counts(selected, start)
@@ -393,23 +400,24 @@ export function sample(path, q) {
   // Group only active events and observed impacts.
   for (const f of selected) {
     if (!['warnings', 'watches', 'lsr'].includes(f.layer)) continue
-    // Anchor each cell at a report or incident center.
-    const center = L.geoJSON(f).getBounds().getCenter()
-    // Use fixed nonoverlapping one-degree cells in the sample.
-    const x = Math.floor(center.lng),
-      y = Math.floor(center.lat),
-      id = x + ':' + y
-    if (!cells.has(id))
-      cells.set(id, {
-        id,
-        type: 'Feature',
-        geometry: polygon([
-          [x, y],
-          [x + 1, y],
-          [x + 1, y + 1],
-          [x, y + 1],
-        ]),
-      })
+    // Score every cell touched by the feature envelope, as in the demo drill-down.
+    const extent = L.geoJSON(f).getBounds()
+    for (let x = Math.floor(extent.getWest()); x <= extent.getEast(); x++)
+      for (let y = Math.floor(extent.getSouth()); y <= extent.getNorth(); y++) {
+        // Each cell occurs only once even when several reports overlap.
+        const id = x + ':' + y
+        if (!cells.has(id))
+          cells.set(id, {
+            id,
+            type: 'Feature',
+            geometry: polygon([
+              [x, y],
+              [x + 1, y],
+              [x + 1, y + 1],
+              [x, y + 1],
+            ]),
+          })
+      }
   }
   return {
     features: [...cells.values()]
@@ -418,7 +426,7 @@ export function sample(path, q) {
         properties: {
           cell: f.id,
           ...counts(
-            selected.filter((g) => L.geoJSON(f).getBounds().contains(L.geoJSON(g).getBounds().getCenter())),
+            eligible.filter((g) => L.geoJSON(f).getBounds().intersects(L.geoJSON(g).getBounds())),
             start,
           ),
         },

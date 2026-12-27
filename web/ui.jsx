@@ -15,7 +15,8 @@ import {
   Radio,
   Target,
 } from 'lucide'
-import { request } from './api.js'
+import { countOf } from './weather.js'
+import { request, timeline } from './api.js'
 
 // Render the library's SVG nodes without interpreting untrusted markup.
 export function Icon({ icon, size = 17 }) {
@@ -62,6 +63,16 @@ export function badgeIcon(f) {
     AlertTriangle
   )
 }
+// Keep an unsubmitted selection stable while live snapshots refresh the parent.
+export function DraftSelect({ initial, children, ...props }) {
+  // Only a remounted form can replace the draft with applied filters.
+  const [value, set] = useState(initial)
+  return (
+    <select {...props} value={value} onChange={(e) => set(e.currentTarget.value)}>
+      {children}
+    </select>
+  )
+}
 // Keep drill-down tabs linkable without a complex focus model.
 export function Tabs({ items, value, change }) {
   return (
@@ -86,19 +97,24 @@ export function useRequest(path, params = {}, revision = 0) {
     if (!path) return
     // Abort both in-flight fetches and stale sample promises.
     const c = new AbortController()
-    request(path, params, c.signal)
+    ;(path.endsWith('/products') ? timeline : request)(path, params, c.signal)
       .then((data) => {
         if (!c.signal.aborted) set({ key, data })
       })
       .catch((e) => {
-        if (!c.signal.aborted) set({ key, error: e.message })
+        if (!c.signal.aborted)
+          set((old) => ({
+            key,
+            data: old.key === key ? old.data : null,
+            error: e.name === 'TimeoutError' ? 'Request timed out.' : e.message,
+          }))
       })
     return () => c.abort()
   }, [key, revision, version])
   return {
     ...(state.key === key ? state : {}),
     retry: () => {
-      set({})
+      set((old) => (old.data ? old : {}))
       retry((v) => v + 1)
     },
   }
@@ -179,7 +195,7 @@ export function ProductRow({ product: p, open }) {
           {p.filename} ·{' '}
           {new Date(p.source_timestamp_utc * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC
         </small>
-        {p.issue_count > 0 && <small class="warn">{p.issue_count} parser issues</small>}
+        {p.issue_count > 0 && <small class="warn">{countOf(p.issue_count, 'parser issue')}</small>}
       </span>
       <Icon icon={ChevronRight} />
     </button>

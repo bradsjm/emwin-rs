@@ -45,8 +45,14 @@ export function productShapes(p) {
       a.polygon.points || a.polygon,
       d.artifact.kind === 'saw' ? 'Approximate watch' : 'Bulletin',
     )
+  // Aviation advisories can have explicit polygons. Empty buffer definitions are not footprints.
+  if (a?.geometry?.kind === 'polygon') shape('Polygon', a.geometry.points, 'Center weather advisory')
+  for (const section of a?.sections || [])
+    if (section.geometry?.points)
+      shape('Polygon', section.geometry.points, section.hazard || 'Aviation advisory')
   // Preserve individual observed report locations.
-  for (const r of a?.reports || []) shape('Point', [[r.latitude, r.longitude]], r.event_text)
+  for (const r of a?.reports || [])
+    shape('Point', r.location ? [r.location] : [[r.latitude, r.longitude]], r.event_text || 'Pilot report')
   // Rainfall guidance has one day while SPC can supply several.
   for (const day of a?.days || (a ? [a] : []))
     for (const o of day.outlooks || [day]) {
@@ -70,7 +76,7 @@ export function productShapes(p) {
         for (const k of ['counties', 'zones', 'fire_zones', 'marine_zones'])
           for (const point of Object.values(group[k] || {}).flat()) {
             if (point.lat || point.lon)
-              shape('Point', [point], 'Representative location · ' + (point.name || k))
+              shape('Point', [point], 'Representative location · ' + (point.name || k.replaceAll('_', ' ')))
           }
       }
   return result

@@ -12,7 +12,7 @@ bun install --frozen-lockfile
 bun start
 ```
 
-Open http://127.0.0.1:5173/. Without an upstream server, the preview opens **Demo**. This fictional exercise has a fixed clock. Its geographic searches and counts approximate the real queries. Do not use it for weather decisions.
+Open http://127.0.0.1:5173/. Without an upstream server, the preview opens **Demo**. This demo uses fictional data and a fixed clock. Its geographic searches and counts approximate the real queries. Do not use it for weather decisions.
 
 To use your [EMWIN server](../docs/server-mode.md), enable archive metadata persistence. Configure payload storage for raw downloads. Stop the preview and run this command from `web/`:
 
@@ -22,18 +22,18 @@ EMWIN_API=http://127.0.0.1:8080 bun start
 
 Use an origin without a path. The local server forwards read requests without credentials. For a protected API, use a trusted gateway that authenticates operators and supplies the upstream bearer token. Do not put tokens in the URL or browser bundle.
 
-For static hosting, run `bun run build`. Serve the contents of `web/dist/` together. Route `/v1/` to the same origin through the gateway. Disable response buffering for `/v1/streams/`. Revalidate the static files on deployment. The static site defaults to the live API. Select the connection indicator to switch between the API and demo. An API error never starts the demo.
+For static hosting, run `bun run build`. Serve the contents of `web/dist/` together. Route `/v1/` to the same origin through the gateway. Disable response buffering for `/v1/streams/`. Revalidate the static files on deployment. The static site defaults to the live API. Open **Layers** and select **Switch to live API** or **Switch to demo**. The switch preserves the view and filters. Product IDs belong to one archive, so the switch closes the inspector. An API error never starts the demo.
 
 ## Explore the map
 
 - Pan with the arrow keys or drag the map. Use the zoom controls or enter a city or latitude and longitude. Cities come from a limited local index.
 - Select a feature or an activity row. Select **Hotspots** to rank cells, then open a cell to see intersecting features. The ribbon covers the viewport. Layer and feature filters only change the map and its activity list.
-- Select **Window** for the UTC cutoff and forecast lead time. The report window ends at the cutoff. A forecast must be available at the cutoff and valid at the selected lead time. Pause to hold the cutoff. This does not copy the archive. Later corrections can change the result of a repeat query.
+- Select **Window** for the UTC cutoff and forecast lead time. The report window ends at the cutoff. A forecast must be available at the cutoff and valid at the selected lead time. Select **Pause live** to hold the cutoff in live mode. This does not copy the archive. Later corrections can change the result of a repeat query.
 - The two event streams trigger batched snapshot requests. Reconnection and lag warnings also trigger a refresh. The client refreshes at least once a minute while live. A stream does not replay missed events.
 - Select **Incidents** to search by office, hazard, significance, event number, year or status. A paused search shows incidents active at the cutoff. Step through bulletins to check which areas changed. A cancellation can apply to only part of an incident.
 - Select **Products** to search the archive. Open a bulletin to inspect its header, parsed fields, source geometry, JSON, original payload and parser issues. The raw preview shows up to 200,000 bytes. The download contains the complete stored payload.
 
-A map can omit incidents without usable geometry. Zoom in if a layer reaches 1,000 features. A representative point is not an area boundary. A source bulletin can show areas that are no longer active. The map does not extrapolate storm motion. See [geometry sources and validity](../docs/server-mode.md) for interpretation.
+A map can omit incidents without usable geometry. Zoom in if a layer reaches 1,000 features. A representative point is not an area boundary. A source bulletin can show areas that are no longer active. The map does not extrapolate storm motion. See [geometry sources and validity](../docs/server-mode.md#situation-queries) for interpretation.
 
 ## Check the interface
 

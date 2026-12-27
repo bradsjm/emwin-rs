@@ -1,7 +1,7 @@
 import { test, expect, beforeAll, afterAll } from 'bun:test'
 import { chromium } from 'playwright-core'
 import { productShapes } from './geometry.js'
-import { identity, matches } from './weather.js'
+import { identity, matches, color, rank, title } from './weather.js'
 
 let server,
   upstream,
@@ -55,11 +55,39 @@ beforeAll(async () => {
       }
       reads.push(url)
       if (archiveError) return new Response(null, { status: 503 })
-      if (path === 'products')
+      const route = url.pathname,
+        query = url.searchParams
+      const endpoint = '/v1/incidents/' + identity(key)
+      const incident = { ...key, current_status: 'active', latest_product_id: 3 }
+      if (route === endpoint) return Response.json({ incident })
+      if (route === endpoint + '/products')
+        return Response.json(
+          query.get('cursor') === 'opaque+/='
+            ? {
+                items: [
+                  { product_id: 3, source_timestamp_utc: 1750000000, filename: 'Second.txt', issue_count: 1 },
+                ],
+              }
+            : {
+                items: [{ product_id: 2, source_timestamp_utc: 1749999900, filename: 'First.txt' }],
+                next_cursor: 'opaque+/=',
+              },
+        )
+      if (route === '/v1/incidents') return Response.json({ items: [incident] })
+      if (route === '/v1/products/3')
+        return Response.json({
+          product: {
+            product_id: 3,
+            filename: 'Second.txt',
+            source_timestamp_utc: 1750000000,
+            product_json: { issues: [{ message: 'Check source', code: 'partial' }] },
+          },
+        })
+      if (route === '/v1/products')
         return Response.json({
           items: [{ product_id: 4, title: 'Observed wind', source_timestamp_utc: 1750000000 }],
         })
-      if (path === '4')
+      if (route === '/v1/products/4')
         return Response.json({
           product: {
             filename: 'SVR.txt',
@@ -71,7 +99,30 @@ beforeAll(async () => {
             },
           },
         })
-      if (path === 'raw') return new Response(null, { status: 404 })
+      if (route === '/v1/products/3/raw') return new Response(new Uint8Array([0xff, 0xfe]))
+      if (route === '/v1/products/4/raw') return new Response(null, { status: 404 })
+      const selectors = {
+        summary: 'end window_minutes',
+        hotspots: 'end window_minutes precision limit',
+        warnings: 'active_at limit',
+        watches: 'active_at limit',
+        lsr: 'start end limit',
+        mcd: 'end valid_at limit',
+        ero: 'end valid_at limit',
+        spc_outlook: 'end valid_at limit',
+      }
+      if (
+        !selectors[path] ||
+        route !== '/v1/situation/' + (['summary', 'hotspots'].includes(path) ? '' : 'layers/') + path
+      )
+        return new Response(null, { status: 404 })
+      const expected = selectors[path].split(' ')
+      if (query.has('min_lat') || ['summary', 'hotspots'].includes(path))
+        expected.push('min_lat', 'max_lat', 'min_lon', 'max_lon')
+      if ([...query.keys()].sort().join() !== expected.sort().join()) {
+        errors.push('Selectors: ' + url.href)
+        return new Response(null, { status: 400 })
+      }
       if (path === 'summary')
         return Response.json({
           active_incident_count: 1,
@@ -79,7 +130,13 @@ beforeAll(async () => {
           top_offices: [],
           top_states: [],
         })
-      return Response.json({ features: path === 'warnings' ? [sampleFeature] : [] })
+      const covers =
+        !query.has('min_lat') ||
+        (+query.get('min_lat') < 36 &&
+          +query.get('max_lat') > 35 &&
+          +query.get('min_lon') < -96 &&
+          +query.get('max_lon') > -98)
+      return Response.json({ features: path === 'warnings' && covers ? [sampleFeature] : [] })
     },
   })
   server = Bun.spawn(['bun', 'server.js'], {
@@ -136,6 +193,14 @@ test('geometry uses lat-lon, closes rings and never invents a county position', 
   ).toContain('SLGT')
   expect(matches(sampleFeature, { state: 'OK', office: 'OUN', hazard: 'TO' })).toBe(true)
   expect(matches(sampleFeature, { state: 'KS' })).toBe(false)
+  const contour = (threshold) => ({
+    layer: 'spc_outlook',
+    properties: { office: 'OUN', weather: { threshold, category: 'TORNADO' } },
+  })
+  expect(matches(contour('SIGN'), { office: 'KOUN' })).toBe(true)
+  expect(title(contour('0.10'))).toContain('TORNADO · 10%')
+  expect(rank(contour('SIGN'))).toBeGreaterThan(rank(contour('HIGH')))
+  expect(color(contour('0.05'))).not.toBe(color(contour('0.30')))
   expect(identity(key)).not.toBe(identity({ ...key, event_year: 2027 }))
 })
 test('map, partial cancellation, issue line, raw source, download and deep link', async () => {
@@ -180,6 +245,7 @@ test('hotspot, filtering, time controls, viewport search, layers and mobile navi
     expect.stringContaining('thunderstorm'),
   )
   await click(p, 'Map filters')
+  expect(await p.locator('[name=hazard]').inputValue()).toBe('TO')
   await click(p, 'Reset')
   await click(p, 'Map layers')
   await p.getByLabel('Warnings', { exact: true }).uncheck()
@@ -219,7 +285,7 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   feeds.incidents.enqueue(enc.encode('event: warning\ndata: {"message":"Missing changes"}\n\n'))
   await see(p, 'Missing changes')
   await refreshed
-  await click(p, 'Dismiss warning')
+  await p.getByText(/Missing changes/).waitFor({ state: 'hidden' })
   feeds.products.close()
   await see(p, 'Reconnecting')
   await waitForLive(p)
@@ -232,6 +298,8 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   archiveError = true
   await click(p, 'Refresh')
   await see(p, 'Archive unavailable')
+  await see(p, 'Stale data')
+  await see(p, 'Tornado warning')
   archiveError = false
   await click(p, 'Retry')
   await see(p, 'Tornado warning')
@@ -253,6 +321,32 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'Not found')
   await p.close()
 }, 30000)
+test('year-qualified timeline cursor, historical cutoff, binary source and keyboard controls', async () => {
+  const p = await open('?lead=2&at=9999999999999')
+  await see(p, 'Tornado warning')
+  await click(p, 'Pause live')
+  await p.locator('.item').first().click()
+  await see(p, 'Bulletin 2 of 2')
+  await p.reload()
+  await see(p, 'Bulletin 2 of 2')
+  await click(p, 'Earlier bulletin')
+  await see(p, 'Bulletin 1 of 2')
+  await click(p, 'Window')
+  await p.locator('.clockmenu').waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('.clock:focus').waitFor()
+  await see(p, 'Bulletin 1 of 2')
+  await click(p, 'Later bulletin')
+  await click(p, 'Issues')
+  await see(p, 'Check source')
+  await click(p, 'Open latest product')
+  await click(p, 'Raw')
+  await see(p, 'Binary payload')
+  await p.goto(origin + '?product=3&tab=raw&at=1749999900000')
+  await see(p, 'Product issued after')
+  expect(await p.getByRole('link', { name: /Download/ }).count()).toBe(0)
+  await p.close()
+}, 20000)
 async function waitForLive(p) {
-  await p.getByRole('button', { name: 'Live', exact: true }).waitFor({ timeout: 9000 })
+  await p.locator('.status.ok').waitFor({ timeout: 9000 })
 }

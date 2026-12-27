@@ -1,10 +1,23 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import { ArrowLeft, ArrowRight, ChevronRight, Download, TriangleAlert, Search, PanelRightClose } from 'lucide'
 import L from 'leaflet'
-import { useRequest, Tool, Icon, Tabs, Pager, Pending, Subhead, ProductRow, Issues, Facts } from './ui.jsx'
+import {
+  DraftSelect,
+  useRequest,
+  Tool,
+  Icon,
+  Tabs,
+  Pager,
+  Pending,
+  Subhead,
+  ProductRow,
+  Issues,
+  Facts,
+} from './ui.jsx'
+import { demo, demoTime, queries } from './api.js'
 import { Inset } from './map.jsx'
 import { caps, Rows } from './overview.jsx'
-import { utc, human, hazard, identity } from './weather.js'
+import { countOf, utc, human, hazard, identity, boundsOf, locationName } from './weather.js'
 import { productShapes } from './geometry.js'
 
 // Keep incident and product field namespaces separate across map navigation.
@@ -80,6 +93,8 @@ function SearchForm({ product, values, onApply, at }) {
             onInput={caps}
             placeholder={product ? 'OUN' : 'KOUN'}
             maxLength={product ? 3 : 4}
+            pattern={product ? '[A-Z0-9]{3}' : '[A-Z0-9]{4}'}
+            title={product ? 'Three-letter product office, e.g. OUN' : 'Four-letter VTEC office, e.g. KOUN'}
             defaultValue={values.office}
           />
         </label>
@@ -91,16 +106,16 @@ function SearchForm({ product, values, onApply, at }) {
         ) : (
           <label>
             Status
-            <select
+            <DraftSelect
               name="status"
               disabled={!!at}
-              value={at ? 'active' : values.status === 'all' ? '' : values.status}
+              initial={at ? 'active' : values.status === 'all' ? '' : values.status}
             >
               <option value="">Any</option>
               {['active', 'expired', 'cancelled', 'upgraded'].map((s) => (
-                <option value={s}>{s}</option>
+                <option value={s}>{s[0].toUpperCase() + s.slice(1)}</option>
               ))}
-            </select>
+            </DraftSelect>
           </label>
         )}
       </div>
@@ -142,11 +157,11 @@ function SearchForm({ product, values, onApply, at }) {
           <div class="duo">
             <label>
               Parser issues
-              <select name="has_issues" value={values.has_issues}>
+              <DraftSelect name="has_issues" initial={values.has_issues}>
                 <option value="">Any</option>
                 <option value="true">With issues</option>
                 <option value="false">No issues</option>
-              </select>
+              </DraftSelect>
             </label>
             <label>
               Issue code
@@ -155,7 +170,7 @@ function SearchForm({ product, values, onApply, at }) {
           </div>
           <div class="duo">
             <label>
-              Min wind (mph)
+              Minimum wind (mph)
               <input
                 type="number"
                 min="0"
@@ -165,7 +180,7 @@ function SearchForm({ product, values, onApply, at }) {
               />
             </label>
             <label>
-              Min hail (in)
+              Minimum hail (in)
               <input
                 type="number"
                 min="0"
@@ -177,12 +192,12 @@ function SearchForm({ product, values, onApply, at }) {
           </div>
           <label>
             Lookback
-            <select name="hours" value={values.hours}>
+            <DraftSelect name="hours" initial={values.hours}>
               <option value="">All available</option>
               {[1, 3, 6, 12, 24, 48, 168].map((n) => (
-                <option value={n}>{n} hours</option>
+                <option value={n}>{countOf(n, 'hour')}</option>
               ))}
-            </select>
+            </DraftSelect>
           </label>
           <label class="check">
             <input type="checkbox" checked={radius} onChange={() => set(!radius)} />
@@ -257,7 +272,9 @@ export function Archive({ pages, q, change, box, openProduct, rows, at, end, rev
   const { local, hours, ...params } = values
   if (product) {
     if (local) Object.assign(params, box)
-    if (hours) params.source_timestamp_after = Math.floor(end / 1000) - Number(hours) * 3600
+    if (hours)
+      params.source_timestamp_after =
+        Math.floor((at || Number(q.p_anchor) || end) / 1000) - Number(hours) * 3600
     if (at) params.source_timestamp_before = Math.floor(at / 1000)
   } else if (at) {
     params.active_at = new Date(at).toISOString()
@@ -270,20 +287,27 @@ export function Archive({ pages, q, change, box, openProduct, rows, at, end, rev
   const [editing, edit] = useState(false)
   // Reset pagination when a search changes.
   function apply(input) {
-    if (!product && input.status === '') input.status = 'all'
+    if (!product) input.status = at ? values.status : input.status || 'all'
     delete pages[q.screen]
-    change(Object.fromEntries(fields.map((k) => [prefix + k, input[k] || null])))
+    change({
+      ...Object.fromEntries(fields.map((k) => [prefix + k, input[k] || null])),
+      ...(product ? { p_anchor: input.hours ? (demo ? demoTime : Date.now()) : null } : {}),
+    })
     edit(false)
   }
   return (
     <>
       <div class="row docktitle">
-        <h2>{product ? 'Weather products' : 'Incidents'}</h2>
+        <h2>{product ? 'Products' : 'Incidents'}</h2>
         <Tool icon={PanelRightClose} label="Collapse results" onClick={() => change({ collapsed: '1' })} />
       </div>
       <div class="row caption">
         <span>
-          {!product && at ? 'Active at cutoff' : product ? 'Archive' : human(params.status || 'All')}
+          {!product && at
+            ? 'Active at cutoff'
+            : product
+              ? 'Archive'
+              : human(params.status || 'All').replace(/^./, (c) => c.toUpperCase())}
           {fields.some((k) => q[prefix + k]) ? ' · Filtered' : ''}
         </span>
         <button onClick={() => edit(!editing)} aria-expanded={editing}>
@@ -291,12 +315,21 @@ export function Archive({ pages, q, change, box, openProduct, rows, at, end, rev
           Search
         </button>
       </div>
-      {editing && <SearchForm at={at} product={product} values={values} onApply={apply} />}
+      {state.data && state.error && <Pending state={state} />}
+      {editing && (
+        <SearchForm
+          key={JSON.stringify([values, !!at])}
+          at={at}
+          product={product}
+          values={values}
+          onApply={apply}
+        />
+      )}
       {!state.data ? (
         <Pending state={state} />
       ) : (
         <>
-          {!state.data.items.length && <p class="empty">No matches. Adjust the search filters.</p>}
+          {!state.data.items.length && <p class="empty">No matches.</p>}
           {state.data.items.map((i) =>
             product ? (
               <ProductRow product={i} open={openProduct} />
@@ -328,13 +361,13 @@ function Evidence({ weather: w }) {
     <>
       {w?.measurements?.map((m) => (
         <div class="stat">
-          <b>{human(m.kind)}</b> {m.comparison}
+          <b>{human(m.kind).replace(/^./, (c) => c.toUpperCase())}</b> {m.comparison}
           {m.value ?? m.numeric_value} {m.units} {m.threat && human(m.threat)}
         </div>
       ))}
       {w?.motion?.map((m) => (
         <div class="stat">
-          <b>Motion</b> {m.direction_degrees}° · {m.speed_kt} kt · {utc(m.time_utc)}
+          <b>Motion</b> from {m.direction_degrees}° · {m.speed_kt} kt · {utc(m.time_utc)}
         </div>
       ))}
     </>
@@ -345,7 +378,20 @@ function Sources({ weather: w, openProduct }) {
   return (
     <>
       {w?.geometry_sources?.length > 0 && (
-        <p class="byline">Geometry: {w.geometry_sources.map(human).join(', ')}</p>
+        <p class="byline">
+          Geometry:{' '}
+          {w.geometry_sources
+            .map(
+              (k) =>
+                ({
+                  product: 'bulletin',
+                  report: 'reported position',
+                  approximate_watch: 'approximate watch outline',
+                  administrative: 'area boundaries',
+                })[k] || human(k),
+            )
+            .join(', ')}
+        </p>
       )}
       {w?.watch_product_id && (
         <button class="link" onClick={() => openProduct(w.watch_product_id)}>
@@ -375,7 +421,6 @@ function Areas({ rows, areas }) {
 }
 // Preserve the matching event identity even if many events share a product.
 export function Incident({
-  pages,
   q,
   change,
   focus,
@@ -384,7 +429,7 @@ export function Incident({
   end,
   at,
   rev,
-  rows,
+  minutes,
   open,
   openProduct,
   back,
@@ -402,33 +447,63 @@ export function Incident({
     rev,
   )
   // Page in server order and never show products after the frozen clock.
-  const timeline = usePage(id && 'incidents/' + id + '/products', {}, rev, pages)
+  const timeline = useRequest(id && 'incidents/' + id + '/products', { cutoff: at }, rev)
   // Preserve chronological order even for equal source times.
-  const items = timeline.data?.items.filter((p) => !at || p.source_timestamp_utc * 1000 <= at) || []
+  const items = timeline.data?.items || []
   // Restore the selected product even after a refresh.
-  const index = q.step ? items.findIndex((p) => String(p.product_id) === q.step) : items.length - 1
+  const requested = items.findIndex((p) => String(p.product_id) === q.step)
+  // Mark unreachable deep links instead of silently switching to unrelated evidence.
+  const index = requested < 0 ? items.length - 1 : requested
   // Retrieve source detail only when a revision or evidence tab is selected.
   const current = items[index]
   // The as-of projection exposes its winning product, not original issuance.
   const incident = detail.data?.incident || detail.data?.items?.find((i) => identity(i) === id)
-  // Retrieve the latest source outside the viewport without inferring active geometry from it.
+  // Use the timeline summary for issue counts without downloading full products.
   const tab = q.tab || 'timeline',
-    selectedId = q.step && current ? current.product_id : incident?.latest_product_id
-  // Source issues and segments belong to one archived product.
-  const source = useRequest(selectedId ? 'products/' + selectedId : null, {}, rev)
+    selectedId = current?.product_id
   // Look up an active footprint even when selection came from an off-screen search.
+  const needsLayer = !focus && incident?.current_status === 'active' && ['A', 'W'].includes(significance)
+  // Inactive and advisory incidents use their bulletin rather than a current layer.
   const offscreen = useRequest(
-    !focus && incident?.current_status === 'active' && ['A', 'W'].includes(significance)
-      ? 'situation/layers/' + (significance === 'A' ? 'watches' : 'warnings')
-      : null,
+    needsLayer ? 'situation/layers/' + (significance === 'A' ? 'watches' : 'warnings') : null,
     { active_at: new Date(end).toISOString(), limit: 2000 },
     rev,
   )
   // Never substitute a stale bulletin for active coverage.
   const mapped = focus || offscreen.data?.features.find((f) => f.id === id),
     w = mapped?.properties?.weather
-  // Keep nearby reports scoped to the selected footprint's envelope.
-  const envelope = mapped && L.geoJSON(mapped).getBounds()
+  // Source evidence is not the active warning footprint.
+  const needSource = !mapped && (!needsLayer || offscreen.data || offscreen.error)
+  // Retrieve a source only for a missing footprint or explicit issue inspection.
+  const source = useRequest(selectedId && (needSource || tab === 'issues') ? 'products/' + selectedId : null)
+  // Keep sibling products and other VTEC segments out of an incident's source view.
+  const segments = useMemo(() => {
+    // Apply source geometry only to the matching office and event.
+    const body = source.data?.product.product_json.body
+    return (body?.segments || []).filter((s) =>
+      s.vtec?.some(
+        (v) =>
+          v.office === office &&
+          v.phenomena === phenomena &&
+          v.significance === significance &&
+          String(v.etn) === etn &&
+          v.status === 'O',
+      ),
+    )
+  }, [source.data, id])
+  // Keep the inset stable across unrelated renders.
+  const shapes = useMemo(
+    () => (mapped ? [mapped] : productShapes({ product_json: { body: { segments } } })),
+    [mapped, segments],
+  )
+  // Search the coverage envelope, independently of hidden layers and map filters.
+  const envelope = shapes.length && L.geoJSON(shapes).getBounds()
+  const reports = useRequest(
+    tab === 'reports' && envelope ? 'situation/layers/lsr' : null,
+    envelope ? queries(boundsOf(envelope), end, minutes, 0, 4)['layers/lsr'] : {},
+  )
+  // Keep source motion and active motion explicitly separate.
+  const motion = mapped ? w?.motion : segments.flatMap((s) => s.time_mot_loc || [])
   if (!id)
     return (
       <>
@@ -439,6 +514,7 @@ export function Incident({
   return (
     <>
       <Subhead heading="Back" {...{ back, close }} />
+      {[detail, timeline].map((s) => s.data && s.error && <Pending state={s} />)}
       {!detail.data ? (
         <Pending state={detail} />
       ) : !incident ? (
@@ -451,24 +527,35 @@ export function Incident({
               <b class="pill">{incident.current_status}</b>
             </div>
             <h2 class="headline">{hazard(incident)}</h2>
-            <Facts
-              rows={{
-                'Latest action': incident.latest_vtec_action,
-                [at ? 'As-of source' : 'Issued']: utc(incident.issued_at),
-                Updated: utc(incident.last_updated_at),
-                Start: utc(incident.start_utc),
-                End: utc(incident.end_utc),
-              }}
-            />
-            <Inset features={mapped ? [mapped] : []} atlas={atlas} locate={locate} />
+            {mapped && <small>{locationName(mapped, areas)}</small>}
+            {q.step && requested < 0 && timeline.data && (
+              <p class="notice">
+                Selected bulletin unavailable at this cutoff. Showing the last available bulletin.
+              </p>
+            )}
+            <div class="times">
+              <Facts
+                rows={{
+                  'Latest action': incident.latest_vtec_action,
+                  [at ? 'As-of source' : 'Issued']: utc(incident.issued_at),
+                  Updated: utc(incident.last_updated_at),
+                  Start: utc(incident.start_utc),
+                  End: utc(incident.end_utc),
+                }}
+              />
+            </div>
+            {!mapped && shapes.length > 0 && (
+              <p class="notice">Bulletin #{selectedId} geometry, not current coverage.</p>
+            )}
+            <Inset features={shapes} atlas={atlas} locate={locate} />
             {offscreen.error && <Pending state={offscreen} />}
             <Sources weather={w} openProduct={openProduct} />
-            <Evidence weather={w} />
+
             {source.error && <Pending state={source} />}
-            {source.data?.product.issue_count > 0 && (
+            {current?.issue_count > 0 && (
               <button class="warn" onClick={() => change({ tab: 'issues' })}>
                 <Icon icon={TriangleAlert} />
-                {source.data.product.issue_count} parser issues · #{selectedId}
+                {countOf(current.issue_count, 'parser issue')} · #{selectedId}
               </button>
             )}
             <button class="primary wide" onClick={() => openProduct(incident.latest_product_id)}>
@@ -486,6 +573,13 @@ export function Incident({
             value={tab}
             change={(tab) => change({ tab })}
           />
+          {tab === 'timeline' && (
+            <div class="pad">
+              <Evidence
+                weather={mapped ? w : { motion, measurements: segments.flatMap((s) => s.wind_hail || []) }}
+              />
+            </div>
+          )}
           {tab === 'timeline' &&
             (!timeline.data ? (
               <Pending state={timeline} />
@@ -508,7 +602,10 @@ export function Incident({
                 </div>
                 {items.map((p, n) => (
                   <section class={'timeline ' + (n === index ? 'chosen' : '')} key={p.product_id}>
-                    <button onClick={() => change({ step: p.product_id })}>
+                    <button
+                      aria-current={index === n ? 'step' : undefined}
+                      onClick={() => change({ step: p.product_id })}
+                    >
                       <b>
                         {[...new Set((p.area_changes || []).map((a) => a.action))].join(' / ') || 'Update'}
                       </b>{' '}
@@ -518,36 +615,49 @@ export function Incident({
                     <ProductRow product={p} open={openProduct} />
                   </section>
                 ))}
-                {timeline.pager}
               </>
             ))}
           {tab === 'areas' && (
             <div class="pad">
-              <h3>Active coverage on the map</h3>
-              <Areas rows={w?.areas} areas={areas} />
+              <h3>{mapped ? 'Active coverage on the map' : 'Area changes in bulletin #' + selectedId}</h3>
+              <Areas rows={mapped ? w?.areas : current?.area_changes} areas={areas} />
             </div>
           )}
           {tab === 'motion' && (
             <div class="pad">
-              {w?.motion?.length ? <Evidence weather={{ motion: w.motion }} /> : <p>No mapped motion.</p>}
+              {motion?.length ? <Evidence weather={{ motion }} /> : <p>No mapped motion.</p>}
             </div>
           )}
           {tab === 'reports' && (
             <>
-              <p class="pad">Visible reports in the footprint’s bounding box and time window.</p>
-              <Rows
-                rows={rows.filter(
-                  (f) =>
-                    envelope && f.layer === 'lsr' && envelope.contains(L.geoJSON(f).getBounds().getCenter()),
-                )}
-                {...{ open, areas, end }}
-              />
+              <p class="pad">
+                Reports in the {mapped ? 'active' : 'source'} footprint's bounding box and time window.
+              </p>
+              {!envelope ? (
+                <p class="notice">No footprint for a report search.</p>
+              ) : !reports.data ? (
+                <Pending state={reports} />
+              ) : (
+                <>
+                  {reports.data.features.length > 1000 && <p class="notice">First 1,000 reports only.</p>}
+                  <Rows
+                    rows={reports.data.features.slice(0, 1000).map((f) => ({ ...f, layer: 'lsr' }))}
+                    {...{ open, areas, end }}
+                  />
+                </>
+              )}
             </>
           )}
           {tab === 'issues' && (
             <div class="pad">
               <h3>Product #{selectedId}</h3>
-              {source.data ? (
+              {!selectedId ? (
+                timeline.data ? (
+                  <p>No linked bulletin.</p>
+                ) : (
+                  <Pending state={timeline} />
+                )
+              ) : source.data ? (
                 <Issues issues={source.data.product.product_json.issues} />
               ) : (
                 <Pending state={source} />
@@ -575,9 +685,16 @@ function Raw({ id, filename }) {
     let current = true
     blob
       .slice(0, 200000)
-      .text()
-      .then((text) => {
-        if (current) set({ url, text: /[\x00\x7f]/.test(text) ? null : text })
+      .arrayBuffer()
+      .then((bytes) => {
+        if (!current) return
+        try {
+          // A clipped preview may end inside a valid multibyte character.
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: blob.size > 200000 })
+          set({ url, text: /[\x00\x7f]/.test(text) ? null : text })
+        } catch {
+          set({ url, text: null })
+        }
       })
     return () => {
       current = false
@@ -592,10 +709,10 @@ function Raw({ id, filename }) {
         Download · {state.data.size.toLocaleString()} bytes
       </a>
       {preview.text === null ? (
-        <p>Binary payload. Download to inspect it.</p>
+        <p>Binary payload.</p>
       ) : (
         <>
-          {state.data.size > 200000 && <p>First 200 KB only.</p>}
+          {state.data.size > 200000 && <p>Preview limited to 200,000 bytes.</p>}
           <pre>{preview.text}</pre>
         </>
       )}
@@ -609,13 +726,16 @@ function Scalars({ data }) {
       rows={Object.fromEntries(
         Object.entries(data || {})
           .filter(([k, v]) => k !== 'raw' && v != null && typeof v !== 'object')
-          .map(([k, v]) => [human(k), String(v)]),
+          .map(([k, v]) => [
+            human(k).replace(/\butc\b/g, 'UTC'),
+            typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? utc(v) : String(v),
+          ]),
       )}
     />
   )
 }
 // Interpret bulletin types without flattening geographic segments.
-function Parsed({ data }) {
+function Parsed({ data, reportIndex }) {
   // Specialized bulletins wrap the projections in artifact.data.
   const body = data.body,
     artifact = data.artifact?.data
@@ -641,7 +761,7 @@ function Parsed({ data }) {
                     {v.office} · {v.etn} · {v.status_description || v.status}
                   </small>
                   <small>
-                    {utc(v.begin)} — {utc(v.end)}
+                    {utc(v.begin)} to {utc(v.end)}
                   </small>
                 </div>
               ))}
@@ -667,7 +787,7 @@ function Parsed({ data }) {
           <Scalars data={artifact} />
           <Scalars data={artifact.most_probable} />
           {artifact.reports?.map((r, n) => (
-            <details open={n === 0}>
+            <details open={n === (reportIndex ?? 0)}>
               <summary>
                 {[r.event_text || r.station || 'Observation', r.city, r.state, r.valid && utc(r.valid)]
                   .filter(Boolean)
@@ -676,6 +796,19 @@ function Parsed({ data }) {
               <Scalars data={r} />
             </details>
           ))}
+          {['sections', 'observations', 'rows', 'documents', 'summaries', 'forecasts'].map((k) =>
+            artifact[k]?.map((entry, n) => (
+              <details>
+                <summary>
+                  {human(k)} · {entry.station || entry.name || entry.station_id || n + 1}
+                </summary>
+                <Scalars data={entry} />
+                {entry.observations?.map((o) => (
+                  <Scalars data={o} />
+                ))}
+              </details>
+            )),
+          )}
           {artifact.days?.map((d) => (
             <section>
               <h3>Day {d.day}</h3>
@@ -695,7 +828,7 @@ function Parsed({ data }) {
   )
 }
 // Represent source geometry independently of any incident-wide union.
-export function Inspector({ q, change, focus, atlas, back, close, locate, openProduct }) {
+export function Inspector({ q, at, change, focus, atlas, back, close, locate, openProduct }) {
   // Reject path-shaped or nonnumeric product parameters before requesting data.
   const valid = /^[1-9][0-9]*$/.test(q.product)
   // Do not silently swap out a bulletin while a reader inspects it.
@@ -704,6 +837,11 @@ export function Inspector({ q, change, focus, atlas, back, close, locate, openPr
   const p = state.data?.product,
     d = p?.product_json,
     tab = q.tab || 'summary'
+  // An LSR feature ID ends in the zero-based report index of the source bulletin.
+  const reportIndex = q.feature?.startsWith('lsr_bulletin:' + q.product + ':')
+    ? Number(q.feature.split(':')[2])
+    : undefined
+  const report = d?.artifact?.data?.reports?.[reportIndex]
   // Keep all source polygons in a multipolygon outlook, not just the clicked feature.
   const shapes = useMemo(() => {
     if (!p) return []
@@ -718,6 +856,8 @@ export function Inspector({ q, change, focus, atlas, back, close, locate, openPr
         <p class="notice">Invalid product link.</p>
       ) : !p ? (
         <Pending state={state} />
+      ) : at && p.source_timestamp_utc * 1000 > at ? (
+        <p class="notice">Product issued after the cutoff. Choose a later cutoff to inspect it.</p>
       ) : (
         <>
           <div class="pad">
@@ -728,7 +868,7 @@ export function Inspector({ q, change, focus, atlas, back, close, locate, openPr
               {p.issue_count > 0 && (
                 <button class="warn" onClick={() => change({ tab: 'issues' })}>
                   <Icon icon={TriangleAlert} />
-                  {p.issue_count} issues
+                  {countOf(p.issue_count, 'issue')}
                 </button>
               )}
             </div>
@@ -744,6 +884,12 @@ export function Inspector({ q, change, focus, atlas, back, close, locate, openPr
           />
           {tab === 'summary' && (
             <div class="pad">
+              {report && (
+                <section class="stat">
+                  <h3>Selected report · {report.event_text}</h3>
+                  <Scalars data={report} />
+                </section>
+              )}
               <Facts
                 rows={{
                   Family: human(p.family),
@@ -757,7 +903,7 @@ export function Inspector({ q, change, focus, atlas, back, close, locate, openPr
               {!shapes.length && <p class="notice">No source geometry. See the office and area codes.</p>}
               <h3>Bulletin header</h3>
               <Scalars data={d.header} />
-              <Parsed data={d} />
+              <Parsed data={d} reportIndex={reportIndex} />
             </div>
           )}
           {tab === 'geometry' && (

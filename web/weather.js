@@ -52,7 +52,9 @@ const scales = ['TSTM', 'MRGL', 'SLGT', 'ENH', 'MDT', 'HIGH']
 export function rank(feature) {
   // The categorical label is independent of the product family.
   const label = String(feature.properties.weather?.threshold || '').toUpperCase()
-  return scales.includes(label) ? scales.indexOf(label) : parseFloat(label) || 0
+  if (scales.includes(label)) return scales.indexOf(label)
+  if (label === 'SIGN') return 10
+  return Number.isFinite(+label) && label ? 7 + Number(label) : 6
 }
 // Weather colors are paired with text, icons and different stroke patterns.
 export function color(feature) {
@@ -61,8 +63,13 @@ export function color(feature) {
   if (feature.layer === 'lsr') return '#0878b6'
   if (feature.layer === 'mcd') return '#7954b4'
   if (feature.layer === 'ero') return '#138679'
-  if (feature.layer === 'spc_outlook')
-    return ['#3c9858', '#479846', '#cfab00', '#dd7b04', '#cb3a49', '#a6388d'][rank(feature)] || '#a27316'
+  if (feature.layer === 'spc_outlook') {
+    // Keep probability and significant-severe contours distinct from categorical colors.
+    const level = rank(feature)
+    if (level === 10) return '#54186b'
+    if (level >= 7) return level >= 7.3 ? '#a63772' : level >= 7.1 ? '#9144a0' : '#435ca6'
+    return ['#3c9858', '#479846', '#cfab00', '#dd7b04', '#cb3a49', '#a6388d', '#95532b'][level]
+  }
   if (feature.layer === 'watches') return code === 'TO' ? '#c23f72' : '#c28a08'
   if (code === 'TO') return '#d83046'
   if (['FA', 'FL', 'FF'].includes(code)) return '#00885f'
@@ -70,7 +77,7 @@ export function color(feature) {
 }
 // Format the map and archive timestamps in UTC, without changing the source value.
 export function utc(value, date = true) {
-  if (value == null || value === '') return '—'
+  if (value == null || value === '') return '-'
   // Archive summaries use seconds while the other endpoints return RFC 3339.
   const d = new Date(typeof value === 'number' ? value * 1000 : value)
   if (!Number.isFinite(+d)) return String(value)
@@ -78,7 +85,11 @@ export function utc(value, date = true) {
 }
 // Preserve unknown source codes verbatim except for separators.
 export function human(s) {
-  return String(s ?? '—').replaceAll('_', ' ')
+  return String(s ?? '-').replaceAll('_', ' ')
+}
+// Show a count with the corresponding singular or plural noun.
+export function countOf(value, noun, plural = noun + 's') {
+  return value + ' ' + (value === 1 ? noun : plural)
 }
 // Name a feature without retrieving product detail.
 export function title(f) {
@@ -88,7 +99,14 @@ export function title(f) {
   if (f.layer === 'lsr') return w?.event_text || 'Storm report'
   if (f.layer === 'mcd') return 'Mesoscale discussion ' + (w?.discussion_number || '')
   return (
-    [f.layer === 'ero' ? 'Rainfall outlook' : 'SPC outlook', w?.day && 'Day ' + w.day, w?.threshold]
+    [
+      f.layer === 'ero' ? 'Rainfall outlook' : 'SPC outlook',
+      w?.day && 'Day ' + w.day,
+      w?.category && human(w.category),
+      w?.threshold && rank(f) >= 7 && rank(f) < 10
+        ? Math.round(Number(w.threshold) * 100) + '%'
+        : w?.threshold,
+    ]
       .filter(Boolean)
       .join(' · ') || title
   )
@@ -111,7 +129,7 @@ export function locationName(f, areas) {
       states
     )
   }
-  return w?.areas_affected || human(w?.category || f.properties.office || f.properties.family)
+  return w?.areas_affected || human(f.properties.office || f.properties.family)
 }
 // Intersect bbox requests with the legal geographic range.
 export function boundsOf(b) {
@@ -126,8 +144,7 @@ export function boundsOf(b) {
 export function matches(f, q) {
   // Only the incident key supplies a four-letter VTEC office.
   const { incident: i, office, issue_count, weather: w } = f.properties
-  if (q.office && ![i?.office, office, office?.slice(-3), i?.office?.slice(-3)].includes(q.office))
-    return false
+  if (q.office && ![i?.office, office].some((k) => k?.slice(-3) === q.office.slice(-3))) return false
   if (q.state && w?.state !== q.state && !w?.areas?.some((a) => a.ugc_code?.startsWith(q.state))) return false
   if (q.hazard && i?.phenomena !== q.hazard) return false
   if (q.watch && (f.layer !== 'watches' || i?.phenomena !== q.watch)) return false

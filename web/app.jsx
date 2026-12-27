@@ -1,10 +1,10 @@
 import { render } from 'preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
 import { Radar, Map, Files, Siren, Pause, Play, RefreshCw, X, Clock3, ChevronDown } from 'lucide'
 import { connect } from './live.js'
 import { demo, demoTime, snapshot } from './api.js'
-import { layers, matches, boundsOf } from './weather.js'
+import { layers, matches, boundsOf, utc } from './weather.js'
 import { Icon, Tool } from './ui.jsx'
 import { Activity, Ribbon, Tray } from './overview.jsx'
 import { WeatherMap, fit } from './map.jsx'
@@ -34,7 +34,7 @@ const clear = {
 // Keep an empty map visible while the reference layer loads.
 const empty = { features: [], hotspots: [], caps: [], errors: [] }
 // Make mode, navigation and the clock available above every drill-down.
-function Header({ q, navigate, state, end, toggle, reload }) {
+function Header({ q, at, navigate, state, end, toggle, reload }) {
   // Show the time of the displayed data, not a separate wall clock.
   const display = new Date(end).toUTCString()
   return (
@@ -61,20 +61,16 @@ function Header({ q, navigate, state, end, toggle, reload }) {
         ))}
       </nav>
       <div class="connection">
-        <button
-          class={'status ' + (state === 'Live' ? 'ok' : '')}
-          title={demo ? 'Switch to API data' : 'Switch to an illustrative exercise'}
-          onClick={() => (location.search = demo ? '?mode=live' : '?mode=demo')}
-        >
+        <span role="status" class={'status ' + (state === 'Live' ? 'ok' : '')}>
           <i />
           {state}
-        </button>
-        <time dateTime={new Date(end).toISOString()}>
+        </span>
+        <time class={at ? 'frozen' : ''} dateTime={new Date(end).toISOString()}>
           <span>{display.slice(5, 16)} · </span>
           {display.slice(17, 22)} UTC
         </time>
         {!demo && (
-          <Tool icon={q.at ? Play : Pause} label={q.at ? 'Resume live' : 'Pause live'} onClick={toggle} />
+          <Tool icon={at ? Play : Pause} label={at ? 'Resume live' : 'Pause live'} onClick={toggle} />
         )}
         <Tool icon={RefreshCw} label="Refresh" onClick={reload} />
       </div>
@@ -82,15 +78,16 @@ function Header({ q, navigate, state, end, toggle, reload }) {
   )
 }
 // Provide exact UTC scrubbing in addition to the rolling report window.
-function TimeBar({ q, minutes, change, end }) {
+function TimeBar({ lead, minutes, change, end, q }) {
   // Paused snapshots stay fixed when the lookback changes.
-  const [detail, set] = useState(false)
+  const detail = q.tray === 'clock',
+    set = (visible) => change({ tray: visible ? 'clock' : null })
   return (
     <div class="timebar">
       {detail && (
         <div class="clockmenu fields">
           <div class="row">
-            <h3>Data as of · UTC</h3>
+            <h3>Cutoff (UTC)</h3>
             <Tool label="Close time controls" icon={X} onClick={() => set(false)} />
           </div>
           <input
@@ -121,7 +118,7 @@ function TimeBar({ q, minutes, change, end }) {
             <label>Forecast valid</label>
             <select
               aria-label="Forecast lead time"
-              value={q.lead || '0'}
+              value={String(lead)}
               onChange={(e) => change({ lead: e.target.value })}
             >
               {[0, 1, 3, 6, 12, 24, 48, 72].map((h) => (
@@ -136,13 +133,13 @@ function TimeBar({ q, minutes, change, end }) {
               set(false)
             }}
           >
-            {demo ? 'Reset exercise' : 'Return to live'}
+            {demo ? 'Reset demo' : 'Return to live'}
           </button>
         </div>
       )}
       <button class="clock" aria-expanded={detail} onClick={() => set(!detail)}>
         <Icon icon={Clock3} />
-        {+q.lead ? '+' + q.lead + 'h' : 'Window'}
+        {lead ? '+' + lead + 'h' : 'Window'}
         <Icon icon={ChevronDown} size={13} />
       </button>
       {windows.map((v) => (
@@ -169,7 +166,7 @@ function App() {
   // The base layer has no dependency on the archive.
   const [atlas, setAtlas] = useState(null)
   // Fixed request clock and immutable response prevent cross-window mixing.
-  const [data, setData] = useState(empty)
+  const [response, setData] = useState(empty)
   // Invalidate snapshots only on batched changes, never per stream message.
   const [rev, bump] = useState(0)
   // Preserve page cursors while an inspector temporarily replaces its parent panel.
@@ -180,7 +177,8 @@ function App() {
   // Communicate delays and failures without replacing the last good snapshot.
   const [busy, setBusy] = useState(true),
     [state, setState] = useState('connecting'),
-    [loss, setLoss] = useState('')
+    [loss, setLoss] = useState(''),
+    [atlasError, failAtlas] = useState(false)
   // Preserve the selected shape when panning away from it.
   const [pinned, pin] = useState(null),
     [cluster, setCluster] = useState(null)
@@ -189,9 +187,13 @@ function App() {
   // Limit the rolling and projected intervals to the offered options.
   const minutes = windows.includes(+q.minutes) ? +q.minutes : 60,
     lead = [1, 3, 6, 12, 24, 48, 72].includes(+q.lead) ? +q.lead : 0
+  // Suppress the old snapshot while the requested clock or forecast period changes.
+  const data = response.at === at && response.minutes === minutes && response.lead === lead ? response : empty
   // Align relative ages and timelines with the last completed request.
   const end = at || data.end || now()
   // An explicit empty layer selection is distinct from the default view.
+  const filtered = ['office', 'state', 'watch', 'hazard', 'issues'].some((k) => q[k])
+  // Keep layer order independent of the order in which operators select checkboxes.
   const enabled = useMemo(
     () => (q.layers ? q.layers.split(',').filter((x) => Object.hasOwn(layers, x)) : Object.keys(layers)),
     [q.layers],
@@ -219,7 +221,7 @@ function App() {
     fetch('./atlas.json')
       .then((r) => r.json())
       .then(setAtlas)
-      .catch(() => setLoss('Base map unavailable. Reload the page.'))
+      .catch(() => failAtlas(true))
     return () => window.removeEventListener('popstate', restore)
   }, [])
   // Subscribe before taking the live snapshot, then reconcile changes in batches.
@@ -251,21 +253,29 @@ function App() {
     // Batch the repeated view events from interactive zooming and time scrubbing.
     const timer = setTimeout(async () => {
       // Resolve each request on one clock.
-      const result = await snapshot(
-        box,
-        at || now(),
-        minutes,
-        lead,
-        box.max_lon - box.min_lon > 25 ? 2 : box.max_lon - box.min_lon > 4 ? 3 : 4,
-        c.signal,
-      )
-      if (!c.signal.aborted) {
-        refreshing.current = false
-        setData(result)
-        setBusy(false)
-        if (queued.current) {
-          queued.current = false
-          reload()
+      try {
+        // A failed refresh can retain only the same logical snapshot.
+        const result = await snapshot(
+          box,
+          at || now(),
+          minutes,
+          lead,
+          box.max_lon - box.min_lon > 25 ? 2 : box.max_lon - box.min_lon > 4 ? 3 : 4,
+          c.signal,
+          data.at === at ? data : null,
+        )
+        if (!c.signal.aborted) {
+          setData({ ...result, at, minutes, lead })
+          if (loss && !result.errors.length) setLoss((old) => (old === loss ? '' : old))
+        }
+      } finally {
+        if (!c.signal.aborted) {
+          refreshing.current = false
+          setBusy(false)
+          if (queued.current) {
+            queued.current = false
+            reload()
+          }
         }
       }
     }, 130)
@@ -275,11 +285,14 @@ function App() {
     }
   }, [box, at, minutes, lead, rev])
   // Limit the activity list to enabled and explicitly matching features.
+  function visible(features) {
+    return features
+      .filter((f) => enabled.includes(f.layer) && matches(f, q))
+      .sort((a, b) => featureTime(b) - featureTime(a))
+  }
+  // A search or cell snapshot uses the same enabled layers as the map.
   const rows = useMemo(
-    () =>
-      data.features
-        .filter((f) => enabled.includes(f.layer) && matches(f, q))
-        .sort((a, b) => featureTime(b) - featureTime(a)),
+    () => visible(data.features),
     [data, enabled, q.office, q.state, q.watch, q.hazard, q.issues],
   )
   // Avoid displaying a different incident when the URL changes.
@@ -354,36 +367,65 @@ function App() {
   // Requery the exact selected cell independently from the main map zoom.
   const [region, setRegion] = useState(null)
   useEffect(() => {
-    setRegion(null)
-    if (!q.cell || !q.cellBox) return
+    if (!q.cell || !q.cellBox) {
+      setRegion(null)
+      return
+    }
+    if (region?.box !== q.cellBox || region?.at !== at) setRegion(null)
     // Parse the selected box in the same order used when serializing.
     const [min_lon, max_lon, min_lat, max_lat] = q.cellBox.split(',').map(Number)
     // Discard superseded cell results when returning to the national view.
     const c = new AbortController()
-    snapshot({ min_lon, max_lon, min_lat, max_lat }, data.end || now(), minutes, lead, 4, c.signal).then(
-      (r) => {
-        if (!c.signal.aborted) setRegion(r)
-      },
-    )
+    snapshot(
+      { min_lon, max_lon, min_lat, max_lat },
+      at || data.end || now(),
+      minutes,
+      lead,
+      4,
+      c.signal,
+      region?.at === at ? region : null,
+    ).then((r) => {
+      if (!c.signal.aborted) setRegion({ ...r, box: q.cellBox, at })
+    })
     return () => c.abort()
-  }, [q.cell, q.cellBox, data.end, minutes, lead])
+  }, [q.cell, q.cellBox, data, minutes, lead, at])
   useEffect(() => {
     // Dismiss filters before any deeper selection.
     function escape(e) {
       if (e.key === 'Escape') {
-        if (q.tray) change({ tray: null })
+        if (readQuery().tray) change({ tray: null })
         else back()
       }
     }
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   })
+  // A removed detail button must not strand focus in the page body.
+  const returnFocus = useRef(false)
   useEffect(() => {
+    if (q.collapsed) document.querySelector('[aria-label="Open workspace"]')?.focus()
     if (dock.current) {
       dock.current.scrollTop = 0
-      if (q.product || q.incident || q.cell) dock.current.focus({ preventScroll: true })
+      if (
+        q.product ||
+        q.incident ||
+        q.cell ||
+        (document.activeElement === document.body && (q.screen || returnFocus.current))
+      )
+        dock.current.focus({ preventScroll: true })
     }
-  }, [q.screen, q.product, q.incident, q.cell])
+    returnFocus.current = !!(q.product || q.incident || q.cell || q.collapsed)
+  }, [q.screen, q.product, q.incident, q.cell, q.collapsed])
+  // Return the keyboard to the map control when a tray closes.
+  const previousTray = useRef(null)
+  useLayoutEffect(() => {
+    if (!q.tray && ['filters', 'layers', 'clock'].includes(previousTray.current)) {
+      document
+        .querySelector(previousTray.current === 'clock' ? '.clock' : '#' + previousTray.current)
+        ?.focus({ preventScroll: true })
+    }
+    previousTray.current = q.tray
+  }, [q.tray])
   // Only freshly matched result IDs determine the active map selection.
   const shared = {
     pages: pages.current,
@@ -396,6 +438,8 @@ function App() {
     at,
     focus,
     rows,
+    minutes,
+    filtered,
     open,
     back,
     close: reset,
@@ -411,18 +455,37 @@ function App() {
   const errors = [...data.errors, ...(q.cell ? region?.errors || [] : [])]
   return (
     <>
-      <a href="#workspace" class="skip">
-        Skip to activity
+      <a
+        href="#workspace"
+        class="skip"
+        onClick={(e) => {
+          e.preventDefault()
+          if (q.collapsed) change({ collapsed: null })
+          if (q.collapsed) requestAnimationFrame(() => dock.current?.focus())
+          else dock.current?.focus()
+        }}
+      >
+        Skip to workspace
       </a>
       <Header
-        {...{ q, navigate, end, reload }}
+        {...{ q, at, navigate, end, reload }}
         state={demo ? 'Demo' : at ? 'Paused' : state[0].toUpperCase() + state.slice(1)}
         toggle={() => change({ at: at ? null : String(end) })}
       />
       <Ribbon summary={data.summary} minutes={minutes} open={activity} />
-      <main class={q.collapsed ? 'collapsed' : q.product || q.incident ? 'deep' : ''}>
+      <main
+        class={
+          q.collapsed
+            ? 'collapsed'
+            : q.product || q.incident
+              ? 'deep'
+              : q.screen && q.screen !== 'map'
+                ? 'archive'
+                : ''
+        }
+      >
         <WeatherMap
-          {...{ atlas, mapRef, q, change, move, rows, open, reset }}
+          {...{ atlas, mapRef, q, change, move, rows, open, reset, filtered }}
           pin={selected}
           hotspots={q.feed === 'hotspots' && !q.cell ? data.hotspots : empty.hotspots}
           onCluster={(r) => {
@@ -431,8 +494,9 @@ function App() {
           }}
         >
           {busy && <progress aria-label="Loading weather" />}
-          {(loss || errors.length > 0 || data.caps.length > 0) && (
+          {(atlasError || loss || errors.length > 0 || data.caps.length > 0 || region?.caps.length > 0) && (
             <div class="warning" role="alert">
+              {atlasError && <div>Base map unavailable. Reload the page.</div>}
               {loss && (
                 <div>
                   {loss} <Tool icon={X} label="Dismiss warning" onClick={() => setLoss('')} />
@@ -440,15 +504,29 @@ function App() {
               )}
               {errors.length > 0 && (
                 <div>
-                  {errors.length < 8 && errors.map(([p]) => p.replace('layers/', '')).join(', ') + ': '}
+                  {errors.some((e) => e[2]) && (
+                    <b>
+                      Stale data from {utc(Math.min(...errors.filter((e) => e[2]).map((e) => e[2])) / 1000)}
+                      .{' '}
+                    </b>
+                  )}
+                  {errors.length < 8 &&
+                    errors
+                      .map(
+                        ([p]) =>
+                          layers[p.replace('layers/', '')] || (p === 'summary' ? 'Summary' : 'Hotspots'),
+                      )
+                      .join(', ') + ': '}
                   {errors[0][1]} <button onClick={reload}>Retry</button>
                 </div>
               )}
+              {!!region?.caps.length && <div>Cell results truncated: {region.caps.join(', ')}.</div>}
               {!!data.caps.length && <div>Limit reached: {data.caps.join(', ')}. Zoom in.</div>}
             </div>
           )}
           <Tray
-            {...{ q, enabled, change }}
+            key={JSON.stringify([q.tray, q.hazard, q.office, q.watch, q.state, q.issues])}
+            {...{ q, enabled, change, rows }}
             toggle={(id) =>
               change({
                 layers:
@@ -457,13 +535,13 @@ function App() {
               })
             }
           />
-          <div class="legend">
+          <button class="legend" aria-label="View map legend" onClick={() => change({ tray: 'layers' })}>
             {[
               ['warnings', 'Warning'],
               ['watches', 'Watch'],
               ['lsr', 'Report'],
               ['mcd', 'Discussion'],
-              ['spc_outlook', 'Outlook'],
+              ['spc_outlook', 'SPC outlook'],
               ['ero', 'Rainfall'],
             ]
               .filter(([id]) => enabled.includes(id))
@@ -473,8 +551,8 @@ function App() {
                   {text}
                 </span>
               ))}
-          </div>
-          <TimeBar {...{ q, minutes, change, end }} />
+          </button>
+          <TimeBar {...{ q, lead, minutes, change, end }} />
         </WeatherMap>
         {!q.collapsed && (
           <aside id="workspace" ref={dock} tabIndex="-1" aria-label="Weather workspace">
@@ -487,7 +565,8 @@ function App() {
             ) : (
               <Activity
                 {...shared}
-                rows={q.cell ? region?.features || [] : rows}
+                rows={q.cell ? visible(region?.features || []) : rows}
+                snapshot={q.cell ? region : data}
                 data={data}
                 cluster={cluster && rows.filter((r) => cluster.some((f) => f.id === r.id))}
               />

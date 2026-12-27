@@ -4,7 +4,7 @@ Rust monorepo for EMWIN protocol decoding, live ingest orchestration, HTTP API s
 
 ## Interactive weather map
 
-Use [Stormscope](web/README.md) to explore active incidents, inspect weather products and follow live updates. Run the local exercise without a feed or connect the interface to an EMWIN server with archive persistence.
+Use [Stormscope](web/README.md) to view active incidents, inspect weather products, and follow live updates. Run the local demo without a feed, or connect the interface to an EMWIN server with archive persistence.
 
 ## Install
 

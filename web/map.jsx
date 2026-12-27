@@ -140,7 +140,7 @@ export function Inset({ features, atlas, locate }) {
     fit(map, features, true)
     if (atlas) basemap(map, atlas, true)
     L.geoJSON(features, {
-      style: { color: '#006e70', weight: 2, fillOpacity: 0.25 },
+      style: { color: features[0].layer ? color(features[0]) : '#006e70', weight: 2, fillOpacity: 0.25 },
       pointToLayer: (_, p) => L.circleMarker(p, { radius: 5, color: '#006e70' }),
     }).addTo(map)
     return () => map.remove()
@@ -180,6 +180,7 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
     )
   // Keep labels text-only in all Leaflet tooltips.
   function bind(target, f) {
+    if (target instanceof L.Marker) target.getElement().dataset.feature = f.id
     target.bindTooltip(label([title(f), locationName(f, areas)].filter(Boolean).join(' · '), 'tip'), {
       direction: 'top',
       offset: [0, -9],
@@ -221,7 +222,8 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
       const marker = L.marker(shape.getBounds().getCenter(), {
         icon: symbol(f),
         title: title(f),
-        zIndexOffset: warning ? 200 : 0,
+        opacity: selected && !isActive ? 0.5 : 1,
+        zIndexOffset: isActive ? 500 : warning ? 200 : 0,
       }).addTo(group)
       bind(marker, f)
     }
@@ -248,13 +250,22 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
   // Represent colocated observations by a single target.
   for (const rows of clusters.values()) {
     // Open a list even when coincident reports cannot be separated by zoom.
-    const f = rows[0],
+    const f = rows.includes(selected) ? selected : rows[0],
       n = rows.length
     // Make report dots distinguishable from forecast shapes.
-    const marker = L.marker(L.geoJSON(rows).getBounds().getCenter(), {
-      title: n === 1 ? title(f) : n + ' storm reports',
-      icon: symbol(f, n),
-    }).addTo(group)
+    const marker = L.marker(
+      f === selected
+        ? L.GeoJSON.coordsToLatLng(f.geometry.coordinates)
+        : L.geoJSON(rows).getBounds().getCenter(),
+      {
+        opacity: selected && f !== selected ? 0.55 : 1,
+        zIndexOffset: f === selected ? 500 : 0,
+        title: n === 1 ? title(f) : n + ' storm reports',
+        icon: symbol(f, n),
+      },
+    ).addTo(group)
+    marker.getElement().dataset.feature = f.id
+    if (f === selected) marker.getElement().classList.add('picked')
     if (n === 1) bind(marker, f)
     else marker.bindTooltip(n + ' storm reports').on('click', () => onCluster(rows))
   }
@@ -269,7 +280,20 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
       .addTo(group)
       .on('click', () => onSelect(f))
   })
-  return () => group.remove()
+  return () => {
+    // Restore the same keyboard target after synchronizing the map with the archive.
+    const focus = document.activeElement?.dataset?.feature
+    group.remove()
+    if (focus)
+      requestAnimationFrame(() => {
+        if (document.activeElement !== document.body) return
+        // Marker identities survive a full overlay replacement.
+        const node = map.getContainer()
+        ;(node.querySelector('[data-feature="' + CSS.escape(focus) + '"]') || node).focus({
+          preventScroll: true,
+        })
+      })
+  }
 }
 
 // Keep pan and zoom independent of live refreshes.
@@ -285,6 +309,7 @@ export function WeatherMap({
   onCluster,
   hotspots,
   reset,
+  filtered,
   children,
 }) {
   // Keep event listeners current without moving the map on every render.
@@ -372,7 +397,7 @@ export function WeatherMap({
         >
           <Icon icon={Search} />
           <input
-            aria-label="Find a city or coordinates"
+            aria-label="Find city or coordinates"
             placeholder="Find city or coordinates"
             value={search}
             onInput={(e) => setSearch(e.target.value)}
@@ -398,6 +423,7 @@ export function WeatherMap({
           )}
         </form>
         <button
+          id="layers"
           aria-label="Map layers"
           aria-expanded={q.tray === 'layers'}
           onClick={() => change({ tray: q.tray === 'layers' ? null : 'layers' })}
@@ -406,24 +432,26 @@ export function WeatherMap({
           <span>Layers</span>
         </button>
         <button
+          id="filters"
           aria-label="Map filters"
+          aria-description={filtered ? 'Filtered' : undefined}
           aria-expanded={q.tray === 'filters'}
           onClick={() => change({ tray: q.tray === 'filters' ? null : 'filters' })}
         >
           <Icon icon={SlidersHorizontal} />
           <span>Filters</span>
-          {['office', 'state', 'watch', 'hazard', 'issues'].some((k) => q[k]) && <b class="dot" />}
+          {filtered && <b class="dot" />}
         </button>
       </div>
       <div class="zoom">
         {q.collapsed && (
-          <Tool icon={PanelRightOpen} label="Open activity" onClick={() => change({ collapsed: null })} />
+          <Tool icon={PanelRightOpen} label="Open workspace" onClick={() => change({ collapsed: null })} />
         )}
         <Tool icon={Plus} label="Zoom in" onClick={() => mapRef.current.zoomIn()} />
         <Tool icon={Minus} label="Zoom out" onClick={() => mapRef.current.zoomOut()} />
         <Tool
           icon={Maximize}
-          label="National view"
+          label="Contiguous US view"
           onClick={() =>
             mapRef.current.fitBounds([
               [24, -125],

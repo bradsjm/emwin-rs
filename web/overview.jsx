@@ -10,8 +10,10 @@ import {
   ListFilter,
   RadioTower,
 } from 'lucide'
-import { Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
-import { hazard, identity, title, layers, utc, color, locationName } from './weather.js'
+import { DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
+import L from 'leaflet'
+import { demo } from './api.js'
+import { boundsOf, countOf, hazard, identity, title, layers, utc, color, locationName } from './weather.js'
 
 // Pair operational totals with a named reporting interval.
 export function Ribbon({ summary: s, minutes, open }) {
@@ -28,10 +30,10 @@ export function Ribbon({ summary: s, minutes, open }) {
         <button
           style={{ '--tone': c }}
           onClick={() => open(tab)}
-          title={tab === 'severe' ? 'Products with wind ≥70 mph or hail ≥2 in' : text}
+          title={tab === 'severe' ? 'Products with wind >=70 mph or hail >=2 in' : undefined}
         >
           <Icon icon={icon} size={20} />
-          <strong>{count ?? '—'}</strong>
+          <strong>{count ?? '-'}</strong>
           {text}
         </button>
       ))}
@@ -41,7 +43,7 @@ export function Ribbon({ summary: s, minutes, open }) {
             <b>{s.new_incident_count}</b> new <span>·</span> <b>{s.updated_incident_count}</b> updated
           </>
         ) : (
-          'Activity in view'
+          '-'
         )}
         <small>{minutes < 60 ? minutes + 'm' : minutes / 60 + 'h'}</small>
       </div>
@@ -65,8 +67,27 @@ export function Layers({ enabled, toggle }) {
   )
 }
 // Apply only properties explicitly provided by situation features.
-export function Tray({ q, change, enabled, toggle }) {
-  if (!q.tray) return null
+export function Tray({ q, change, enabled, toggle, rows }) {
+  if (!['filters', 'layers'].includes(q.tray)) return null
+  // Preserve the viewport but do not carry product IDs into a different archive.
+  function switchSource() {
+    // Keep the current office, year and geographic filters.
+    const next = new URL(location.href)
+    for (const field of [
+      'product',
+      'feature',
+      'step',
+      'tab',
+      'returnTab',
+      'cell',
+      'cellBox',
+      'tray',
+      'p_anchor',
+    ])
+      next.searchParams.delete(field)
+    next.searchParams.set('mode', demo ? 'live' : 'demo')
+    location.assign(next)
+  }
   // Dismiss the tray without altering the active map selection.
   const close = () => change({ tray: null })
   return (
@@ -78,9 +99,20 @@ export function Tray({ q, change, enabled, toggle }) {
       {q.tray === 'layers' ? (
         <>
           <Layers enabled={enabled} toggle={toggle} />
-          <p class="hint">
-            Dashed: watch or discussion. Dots: observed reports. Outlook shading shows forecast risk.
-          </p>
+          <h3>Map legend</h3>
+          {[
+            ...new Map(
+              rows.filter((f) => f.layer !== 'lsr' && f.layer !== 'mcd').map((f) => [title(f), color(f)]),
+            ),
+          ].map(([name, tone]) => (
+            <div class="swatch">
+              <i style={{ background: tone }} />
+              {name}
+            </div>
+          ))}
+          <button class="link" onClick={switchSource}>
+            {demo ? 'Switch to live API' : 'Switch to demo'}
+          </button>
         </>
       ) : (
         <form
@@ -92,20 +124,20 @@ export function Tray({ q, change, enabled, toggle }) {
         >
           <label>
             Hazard
-            <select name="hazard" value={q.hazard || ''}>
+            <DraftSelect name="hazard" initial={q.hazard || ''}>
               <option value="">All hazards</option>
               {['TO', 'SV', 'FF', 'FL', 'FA', 'FW', 'WS', 'HU', 'HW', 'MA'].map((x) => (
                 <option value={x}>{hazard({ phenomena: x, significance: '' })}</option>
               ))}
-            </select>
+            </DraftSelect>
           </label>
           <label>
             Watch type
-            <select name="watch" value={q.watch || ''}>
+            <DraftSelect name="watch" initial={q.watch || ''}>
               <option value="">All features</option>
               <option value="TO">Tornado watches</option>
               <option value="SV">Severe thunderstorm watches</option>
-            </select>
+            </DraftSelect>
           </label>
           <div class="duo">
             <label>
@@ -131,13 +163,13 @@ export function Tray({ q, change, enabled, toggle }) {
           </div>
           <label>
             Parser issues
-            <select name="issues" value={q.issues || ''}>
+            <DraftSelect name="issues" initial={q.issues || ''}>
               <option value="">Any</option>
-              <option value="yes">Has issues</option>
+              <option value="yes">With issues</option>
               <option value="no">No issues</option>
-            </select>
+            </DraftSelect>
           </label>
-          <small>Filters match known map fields. Totals cover the whole viewport.</small>
+          <small>Ribbon totals cover the full viewport.</small>
           <div class="row">
             <button
               type="button"
@@ -182,7 +214,7 @@ export function FeatureRow({ f, areas, open, end }) {
           {p.incident && w?.areas?.length > 0 && ' · ' + [...new Set(w.areas.map((a) => a.action))].join('/')}
           {w?.magnitude_value != null && ' · ' + w.magnitude_value + ' ' + w.magnitude_units}
           {w?.watch_probability_percent != null && ' · ' + w.watch_probability_percent + '%'}
-          {p.issue_count > 0 && <b class="warn"> · {p.issue_count} issues</b>}
+          {p.issue_count > 0 && <b class="warn"> · {countOf(p.issue_count, 'issue')}</b>}
         </small>
       </span>
       <span class="age" title={utc(w?.observed_at || p.source_timestamp_utc)}>
@@ -208,7 +240,7 @@ export function Rows({ rows, open, areas, end }) {
           <button disabled={!offset} onClick={() => set(offset - 30)}>
             Previous
           </button>
-          {offset + 1}–{Math.min(rows.length, offset + 30)} of {rows.length}
+          {offset + 1}-{Math.min(rows.length, offset + 30)} of {rows.length}
           <button disabled={offset + 30 >= rows.length} onClick={() => set(offset + 30)}>
             Next
           </button>
@@ -231,7 +263,9 @@ function Rankings({ summary: s }) {
           <h3>{heading}</h3>
           {list.map((x) => (
             <div class="stat row">
-              <span>{x.value}</span>
+              <span>
+                {heading === 'Active hazards' ? hazard({ phenomena: x.value, significance: '' }) : x.value}
+              </span>
               <b>{x.count}</b>
             </div>
           ))}
@@ -241,10 +275,40 @@ function Rankings({ summary: s }) {
     </div>
   )
 }
+// Name a region by a city in the cell, or its center coordinates.
+function cellLabel([west, east, south, north], towns) {
+  // Prefer a familiar place to a geohash.
+  const town = towns?.find(([, lat, lon]) => lon >= west && lon <= east && lat >= south && lat <= north)
+  return town
+    ? town[0] + ', ' + town[4]
+    : ((south + north) / 2).toFixed(2) + '°, ' + ((west + east) / 2).toFixed(2) + '°'
+}
 // Present both point observations and incident records in the map's activity dock.
-export function Activity({ q, change, rows, open, areas, end, data, cluster, back, close }) {
+export function Activity({
+  q,
+  change,
+  rows,
+  open,
+  areas,
+  end,
+  data,
+  snapshot,
+  filtered: hasFilters,
+  atlas,
+  cluster,
+  back,
+  close,
+}) {
   // A report cluster can contain several records from the same bulletin.
   const tab = q.feed || 'all'
+  if (!snapshot?.end)
+    return (
+      <p class="empty" role="status">
+        Loading weather...
+      </p>
+    )
+  if (snapshot.errors.length && !snapshot.features.length && tab !== 'hotspots')
+    return <p class="notice">Weather layers unavailable.</p>
   if (cluster)
     return (
       <>
@@ -258,11 +322,10 @@ export function Activity({ q, change, rows, open, areas, end, data, cluster, bac
       <>
         <Subhead heading="All hotspots" back={back} close={close} />
         <div class="pad">
-          <h2>Hotspot · {q.cell}</h2>
+          <h2>Hotspot · {cellLabel((q.cellBox || '').split(',').map(Number), atlas?.towns)}</h2>
           <small>
             {[...new Set(rows.filter((f) => f.properties.incident).map((f) => title(f)))].join(' · ')}
           </small>
-          <small>Features intersecting this cell</small>
         </div>
         {['Active incidents', 'Observed reports', 'Forecast guidance'].map((heading, n) => (
           <section>
@@ -288,6 +351,14 @@ export function Activity({ q, change, rows, open, areas, end, data, cluster, bac
       (tab === 'incidents' && f.properties.incident) ||
       f.layer === tab ||
       (tab === 'guidance' && !f.properties.incident && f.layer !== 'lsr') ||
+      (tab === 'severe' &&
+        f.layer === 'lsr' &&
+        ((f.properties.weather.magnitude_units === 'IN' &&
+          /hail/i.test(f.properties.weather.event_text) &&
+          f.properties.weather.magnitude_value >= 2) ||
+          (f.properties.weather.magnitude_units === 'MPH' &&
+            /wind|wnd/i.test(f.properties.weather.event_text) &&
+            f.properties.weather.magnitude_value >= 70))) ||
       (tab === 'severe' &&
         f.properties.weather?.measurements?.some(
           (m) =>
@@ -320,25 +391,43 @@ export function Activity({ q, change, rows, open, areas, end, data, cluster, bac
             <button class="item" onClick={() => open(cell)}>
               <span class="rank">{i + 1}</span>
               <span class="grow">
-                <strong>Cell {cell.id}</strong>
+                <strong>
+                  {cellLabel(Object.values(boundsOf(L.geoJSON(cell).getBounds())), atlas?.towns)}
+                </strong>
                 <small>
                   {cell.properties.active_incident_count} active · {cell.properties.updated_incident_count}{' '}
-                  updated · {cell.properties.lsr_count} reports · {cell.properties.severe_threshold_count}{' '}
-                  severe products
+                  updated · {countOf(cell.properties.lsr_count, 'report')} ·{' '}
+                  {countOf(cell.properties.severe_threshold_count, 'severe product')}
                 </small>
               </span>
               <Icon icon={ChevronRight} />
             </button>
           ))}
-          {!data.hotspots.length && <p class="empty">No hotspot cells in view.</p>}
+          {!data.hotspots.length && (
+            <p class="empty">
+              {data.errors.some(([k]) => k === 'hotspots')
+                ? 'Hotspots unavailable.'
+                : 'No hotspot cells in view.'}
+            </p>
+          )}
           <Rankings summary={data.summary} />
         </>
       ) : (
         <>
+          {tab === 'severe' && (
+            <p class="pad">
+              The ribbon counts severe products in the time window. This list shows visible reports and active
+              incidents with wind of at least 70 mph or hail of at least 2 in.
+            </p>
+          )}
           <div class="row caption">
             <span>
-              {filtered.length}{' '}
-              {tab === 'watches' ? 'watches' : tab === 'severe' ? 'severe wind or hail features' : 'in view'}
+              {tab === 'watches'
+                ? countOf(filtered.length, 'watch', 'watches')
+                : tab === 'severe'
+                  ? countOf(filtered.length, 'severe wind or hail feature')
+                  : filtered.length + ' in view'}
+              {hasFilters && ' · Filtered'}
             </span>
             <button onClick={() => change({ order: q.order ? null : 'old' })}>
               <Icon icon={ListFilter} size={14} />
