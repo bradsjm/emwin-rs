@@ -175,6 +175,11 @@ fn find_vtec_candidates(text: &str) -> Vec<&str> {
     })
 }
 
+/// Reports whether text contains a structurally VTEC-shaped slash candidate.
+pub(crate) fn has_vtec_candidate(text: &str) -> bool {
+    !find_vtec_candidates(text).is_empty()
+}
+
 fn parse_vtec_candidate(raw: &str) -> Result<VtecCode, ProductParseIssue> {
     let inner = raw
         .strip_prefix('/')

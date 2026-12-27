@@ -3135,7 +3135,8 @@
     "extractors": [
       "ugc",
       "latlon",
-      "time_mot_loc"
+      "time_mot_loc",
+      "wind_hail"
     ]
   },
   "SPW": {

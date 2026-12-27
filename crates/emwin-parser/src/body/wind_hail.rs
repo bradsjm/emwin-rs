@@ -21,6 +21,36 @@ pub enum WindHailKind {
     MaxHailSize,
 }
 
+/// Threat basis carried by a wind or hail tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindHailThreat {
+    Observed,
+    RadarIndicated,
+    Possible,
+    Unknown,
+}
+
+impl WindHailThreat {
+    /// Normalizes a source threat label such as `RADAR INDICATED` or `OBSERVED`.
+    pub(crate) fn from_label(value: &str) -> Option<Self> {
+        let normalized: String = value
+            .chars()
+            .filter(|character| !character.is_whitespace())
+            .map(|character| character.to_ascii_uppercase())
+            .collect();
+        if normalized.is_empty() {
+            return None;
+        }
+        Some(match normalized.as_str() {
+            "OBSERVED" => Self::Observed,
+            "RADARINDICATED" => Self::RadarIndicated,
+            "POSSIBLE" => Self::Possible,
+            _ => Self::Unknown,
+        })
+    }
+}
+
 /// Parsed wind/hail tag entry with threat information.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct WindHailEntry {
@@ -31,6 +61,9 @@ pub struct WindHailEntry {
     pub units: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comparison: Option<char>,
+    /// Observed, radar-indicated, or other threat basis when the source tag carries one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threat: Option<WindHailThreat>,
 }
 
 impl WindHailEntry {
@@ -39,12 +72,43 @@ impl WindHailEntry {
         numeric_value: Option<f64>,
         units: Option<String>,
         comparison: Option<char>,
+        threat: Option<WindHailThreat>,
     ) -> Self {
         Self {
             kind,
             numeric_value,
             units,
             comparison,
+            threat,
+        }
+    }
+
+    /// Returns the guaranteed lower bound in canonical units: inches for hail and mph for wind.
+    ///
+    /// A `<` comparison only supplies an upper bound, so it returns `None`. Missing numeric
+    /// values, unsupported units, non-finite values, and negative values also return `None`.
+    /// Knots are converted to miles per hour for wind measurements.
+    pub fn guaranteed_lower_bound(&self) -> Option<f64> {
+        let numeric_value = self.numeric_value?;
+        if !numeric_value.is_finite() || numeric_value < 0.0 {
+            return None;
+        }
+        if !matches!(self.comparison, None | Some('>')) {
+            return None;
+        }
+
+        let units = self.units.as_deref()?.trim().to_ascii_uppercase();
+        match self.kind {
+            WindHailKind::MaxHailSize | WindHailKind::LegacyHail => match units.as_str() {
+                "IN" | "INCH" | "INCHES" => Some(numeric_value),
+                _ => None,
+            },
+            WindHailKind::MaxWindGust | WindHailKind::LegacyWind => match units.as_str() {
+                "MPH" => Some(numeric_value),
+                "KT" | "KTS" | "KN" | "KNOT" | "KNOTS" => Some(numeric_value * 1.150_779),
+                _ => None,
+            },
+            WindHailKind::WindThreat | WindHailKind::HailThreat => None,
         }
     }
 }
@@ -81,7 +145,7 @@ fn legacy_wind_hail_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"(?is)WIND\.\.\.\s*([<>])?\s*([0-9]+)\s*(MPH|KTS)\s+HAIL\.\.\.\s*([<>])?\s*([0-9.]+)\s*IN",
+            r"(?is)WIND\.\.\.\s*([<>])?\s*([0-9]+)\s*(MPH|KTS|KT)\s+HAIL\.\.\.\s*([<>])?\s*([0-9.]+)\s*IN",
         )
         .expect("legacy wind hail regex compiles")
     })
@@ -115,6 +179,7 @@ fn parse_legacy_wind_hail(text: &str) -> (Vec<WindHailEntry>, Vec<ProductParseIs
                     comparison: captures
                         .get(1)
                         .and_then(|value| value.as_str().chars().next()),
+                    threat: None,
                 });
                 entries.push(WindHailEntry {
                     kind: WindHailKind::LegacyHail,
@@ -123,6 +188,7 @@ fn parse_legacy_wind_hail(text: &str) -> (Vec<WindHailEntry>, Vec<ProductParseIs
                     comparison: captures
                         .get(4)
                         .and_then(|value| value.as_str().chars().next()),
+                    threat: None,
                 });
             }
             _ => issues.push(invalid_wind_hail_issue(raw)),
@@ -151,24 +217,28 @@ fn parse_modern_wind_hail_line(line: &str) -> Result<Option<WindHailEntry>, Prod
             numeric_value: None,
             units: None,
             comparison: None,
+            threat: WindHailThreat::from_label(&normalize_modern_value(value)),
         },
         "WINDTHREAT" => WindHailEntry {
             kind: WindHailKind::WindThreat,
             numeric_value: None,
             units: None,
             comparison: None,
+            threat: WindHailThreat::from_label(&normalize_modern_value(value)),
         },
         "HAIL" | "MAXHAILSIZE" => parse_numeric_value(
             value,
             WindHailKind::MaxHailSize,
             &["IN"],
+            None,
             "invalid_wind_hail_hail_value",
             line,
         )?,
         "WIND" | "MAXWINDGUST" => parse_numeric_value(
             value,
             WindHailKind::MaxWindGust,
-            &["MPH", "KTS"],
+            &["MPH", "KT", "KTS"],
+            None,
             "invalid_wind_hail_wind_value",
             line,
         )?,
@@ -186,32 +256,41 @@ fn normalize_modern_label(label: &str) -> String {
         .collect()
 }
 
-fn parse_numeric_value(
+/// Parses one numeric wind or hail measurement with optional comparison and default units.
+pub(crate) fn parse_numeric_value(
     value: &str,
     kind: WindHailKind,
     allowed_units: &[&str],
+    default_units: Option<&str>,
     error_code: &'static str,
     raw: &str,
 ) -> Result<WindHailEntry, ProductParseIssue> {
     let normalized = normalize_modern_value(value);
     let value = normalized.as_str();
-    let (comparison, remainder) = match value.chars().next() {
-        Some('<') | Some('>') => (value.chars().next(), value[1..].trim()),
-        _ => (None, value),
+    let (comparison, remainder) = if let Some(rest) = value.strip_prefix('<') {
+        (Some('<'), rest.trim())
+    } else if let Some(rest) = value.strip_prefix('>') {
+        (Some('>'), rest.trim())
+    } else {
+        (None, value)
     };
 
-    let (numeric_str, units) = split_numeric_and_units(remainder, allowed_units)
+    let (numeric_str, units) = split_numeric_and_units(remainder, allowed_units, default_units)
         .ok_or_else(|| invalid_numeric_issue(error_code, raw))?;
 
     let numeric_value = numeric_str
         .parse::<f64>()
         .map_err(|_| invalid_numeric_issue(error_code, raw))?;
+    if !numeric_value.is_finite() || numeric_value < 0.0 {
+        return Err(invalid_numeric_issue(error_code, raw));
+    }
 
     Ok(WindHailEntry {
         kind,
         numeric_value: Some(numeric_value),
         units: Some(units.to_string()),
         comparison,
+        threat: None,
     })
 }
 
@@ -234,9 +313,11 @@ fn normalize_modern_value(value: &str) -> String {
         .to_string()
 }
 
+/// Splits a numeric token and its allowed units, using a default unit when omitted.
 fn split_numeric_and_units<'a>(
     value: &'a str,
     allowed_units: &[&'a str],
+    default_units: Option<&'a str>,
 ) -> Option<(&'a str, &'a str)> {
     let mut parts = value.split_whitespace();
     let first = parts.next()?;
@@ -251,6 +332,15 @@ fn split_numeric_and_units<'a>(
             .copied()
             .find(|allowed| *allowed == units)
             .map(|allowed| (first, allowed));
+    }
+
+    if let Some(default_units) = default_units
+        && first
+            .chars()
+            .all(|character| character.is_ascii_digit() || character == '.')
+        && first.chars().any(|character| character.is_ascii_digit())
+    {
+        return Some((first, default_units));
     }
 
     let split_index = first
@@ -285,7 +375,9 @@ fn invalid_wind_hail_issue(raw: &str) -> ProductParseIssue {
 
 #[cfg(test)]
 mod tests {
-    use super::{WindHailKind, parse_wind_hail_entries, parse_wind_hail_entries_with_issues};
+    use super::{
+        WindHailKind, WindHailThreat, parse_wind_hail_entries, parse_wind_hail_entries_with_issues,
+    };
 
     #[test]
     fn parse_legacy_wind_hail_tags() {
@@ -419,5 +511,33 @@ mod tests {
         assert_eq!(entries[0].kind, WindHailKind::MaxWindGust);
         assert_eq!(entries[0].numeric_value, Some(60.0));
         assert_eq!(entries[0].units.as_deref(), Some("MPH"));
+    }
+
+    #[test]
+    fn modern_threat_values_retain_observed_and_radar_indicated_basis() {
+        let text = "HAIL THREAT...RADAR INDICATED\nWIND THREAT...OBSERVED\nHAILTHREAT...POSSIBLE";
+        let entries = parse_wind_hail_entries(text);
+
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].kind, WindHailKind::HailThreat);
+        assert_eq!(entries[0].threat, Some(WindHailThreat::RadarIndicated));
+        assert_eq!(entries[1].kind, WindHailKind::WindThreat);
+        assert_eq!(entries[1].threat, Some(WindHailThreat::Observed));
+        assert_eq!(entries[2].threat, Some(WindHailThreat::Possible));
+    }
+
+    #[test]
+    fn guaranteed_lower_bound_canonicalizes_units_and_drops_unbounded_measurements() {
+        let text = "WIND...>60MPH HAIL...<1.00IN\nMAX WIND GUST...<30 MPH\nMAX WIND GUST...34KTS\nMAX WIND GUST...50 KT\nMAX HAIL SIZE...1.25 IN\nWINDTHREAT...OBSERVED";
+        let entries = parse_wind_hail_entries(text);
+
+        assert_eq!(entries.len(), 7);
+        assert_eq!(entries[0].guaranteed_lower_bound(), Some(60.0));
+        assert_eq!(entries[1].guaranteed_lower_bound(), None);
+        assert_eq!(entries[2].guaranteed_lower_bound(), None);
+        assert_eq!(entries[3].guaranteed_lower_bound(), Some(34.0 * 1.150779));
+        assert_eq!(entries[4].guaranteed_lower_bound(), Some(50.0 * 1.150779));
+        assert_eq!(entries[5].guaranteed_lower_bound(), Some(1.25));
+        assert_eq!(entries[6].guaranteed_lower_bound(), None);
     }
 }

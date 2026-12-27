@@ -247,11 +247,14 @@ where
         if next.is_empty() || starts_new_section_header(next) {
             break;
         }
+        if is_ugc_start(next) && has_ugc_expiration_suffix(&compact_ugc_text(next)) {
+            break;
+        }
         combined.push_str(&compact_ugc_text(next));
         let _ = remaining_lines.next();
     }
 
-    has_ugc_expiration_suffix(&combined).then_some(combined)
+    Some(combined)
 }
 
 fn compact_ugc_text(text: &str) -> String {
@@ -287,16 +290,17 @@ fn is_ugc_start(line: &str) -> bool {
     trimmed
         .as_bytes()
         .get(6)
-        .is_none_or(|character| matches!(character, b'-' | b'>' | b',' | b' ' | b'\t'))
+        .is_some_and(|character| matches!(character, b'-' | b'>' | b','))
 }
 
 fn has_ugc_expiration_suffix(text: &str) -> bool {
-    text.len() >= 8
-        && text.ends_with('-')
-        && text[text.len() - 7..text.len() - 1]
-            .chars()
+    let bytes = text.as_bytes();
+    bytes.len() >= 8
+        && bytes[bytes.len() - 1] == b'-'
+        && bytes[bytes.len() - 8] == b'-'
+        && bytes[bytes.len() - 7..bytes.len() - 1]
+            .iter()
             .all(|character| character.is_ascii_digit())
-        && text.as_bytes()[text.len() - 8] == b'-'
 }
 
 fn starts_new_section_header(line: &str) -> bool {
@@ -417,7 +421,7 @@ fn parse_ugc_segment(
 }
 
 fn parse_full_ugc_segment(segment: &str) -> Option<(String, UgcClass, &str)> {
-    if segment.len() < 6 {
+    if segment.len() < 6 || !segment.is_ascii() {
         return None;
     }
 
@@ -528,7 +532,12 @@ fn parse_ugc_number(text: &str) -> Option<u16> {
 }
 
 fn parse_expire_time(expire_code: &str, valid_time: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    if expire_code.len() != 6 {
+    if expire_code.len() != 6
+        || !expire_code.is_ascii()
+        || !expire_code
+            .chars()
+            .all(|character| character.is_ascii_digit())
+    {
         return None;
     }
 
@@ -676,12 +685,13 @@ IAC001-\n\
     }
 
     #[test]
-    fn block_terminated_by_blank_line_is_ignored() {
+    fn block_terminated_by_blank_line_reports_unfinished_candidate() {
         let text = "IAC001-\n\nNEXT SECTION:\n";
         let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
 
         assert!(sections.is_empty());
-        assert!(issues.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_ugc_format");
     }
 
     #[test]
@@ -703,12 +713,13 @@ IAC001-\n\
     }
 
     #[test]
-    fn invalid_expiration_fragment_is_ignored_without_full_block() {
+    fn invalid_expiration_fragment_reports_unfinished_candidate() {
         let text = "IAC001-\nBROKEN CONTINUATION\n";
         let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
 
         assert!(sections.is_empty());
-        assert!(issues.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_ugc_format");
     }
 
     #[test]
@@ -721,11 +732,39 @@ IAC001-\n\
     }
 
     #[test]
-    fn incomplete_ugc_candidates_without_expiration_are_ignored() {
+    fn unfinished_ugc_candidates_report_diagnostics_without_metar_false_positive() {
         let text = "OVC002\nWAZ040-10630-\n";
         let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
 
         assert!(sections.is_empty());
-        assert!(issues.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_ugc_format");
+        assert!(
+            issues[0]
+                .line
+                .as_deref()
+                .is_some_and(|line| line.starts_with("WAZ040"))
+        );
+    }
+
+    #[test]
+    fn unfinished_ugc_candidate_keeps_valid_sibling() {
+        let text = "IAC001-\n\nNEC001-051200-\n";
+        let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
+
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].counties["NE"][0].id, 1);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_ugc_format");
+    }
+
+    #[test]
+    fn unicode_ugc_segment_reports_issue_without_panicking() {
+        let text = "IAC001-ééé-051200-\n";
+        let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
+
+        assert!(sections.is_empty());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_ugc_codes");
     }
 }

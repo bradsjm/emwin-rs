@@ -3,7 +3,9 @@
 //! VTEC-bearing generic products are modeled as ordered source segments so the
 //! recovered VTEC, UGC, geography, and ancillary fields stay correlated.
 
+use crate::body::CapMetadata;
 use crate::body::enrich::ParsedPolygon;
+use crate::body::vtec::has_vtec_candidate;
 use crate::{
     GeoPoint, HvtecCode, LatLonPolygon, ProductParseIssue, TimeMotLocEntry, UgcSection, VtecCode,
     WindHailEntry, parse_hvtec_codes_with_issues, parse_latlon_polygons_with_issues,
@@ -18,6 +20,9 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VtecEventBody {
     pub segments: Vec<VtecEventSegment>,
+    /// Retained CAP envelope metadata when the source body was CAP XML.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub cap: Option<CapMetadata>,
 }
 
 /// Source segment containing one or more correlated VTEC events.
@@ -52,12 +57,8 @@ pub(crate) fn parse_vtec_event_body_with_issues(
     let mut segments = Vec::new();
     let mut issues = Vec::new();
 
-    for (segment_index, raw_segment) in split_vtec_segments(text).into_iter().enumerate() {
+    for (source_index, raw_segment) in split_vtec_segments(text).into_iter().enumerate() {
         let (vtec, mut segment_issues) = parse_vtec_codes_with_issues(&raw_segment);
-        if vtec.is_empty() {
-            issues.append(&mut segment_issues);
-            continue;
-        }
 
         let mut qc_context = VtecSegmentQcContext::default();
         let ugc_sections = match reference_time {
@@ -74,7 +75,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
                         "ugc_parse",
                         "missing_reference_time",
                         format!(
-                            "segment {segment_index} could not parse UGC sections because the header timestamp could not be resolved"
+                            "segment {source_index} could not parse UGC sections because the header timestamp could not be resolved"
                         ),
                         None,
                     ));
@@ -103,7 +104,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
                         "time_mot_loc_parse",
                         "missing_reference_time",
                         format!(
-                            "segment {segment_index} could not parse TIME...MOT...LOC entries because the header timestamp could not be resolved"
+                            "segment {source_index} could not parse TIME...MOT...LOC entries because the header timestamp could not be resolved"
                         ),
                         None,
                     ));
@@ -115,6 +116,12 @@ pub(crate) fn parse_vtec_event_body_with_issues(
         let (wind_hail, mut wind_hail_issues) = parse_wind_hail_entries_with_issues(&raw_segment);
         segment_issues.append(&mut wind_hail_issues);
 
+        if vtec.is_empty() {
+            issues.append(&mut segment_issues);
+            continue;
+        }
+
+        let segment_index = segments.len();
         let segment = VtecEventSegment {
             segment_index,
             vtec,
@@ -131,7 +138,10 @@ pub(crate) fn parse_vtec_event_body_with_issues(
     }
 
     (
-        (!segments.is_empty()).then_some(VtecEventBody { segments }),
+        (!segments.is_empty()).then_some(VtecEventBody {
+            segments,
+            cap: None,
+        }),
         issues,
     )
 }
@@ -182,10 +192,7 @@ fn push_vtec_segment(segments: &mut Vec<String>, current: &mut Vec<String>) {
     if current.is_empty() {
         return;
     }
-    let joined = current.join("\n");
-    if !parse_vtec_codes_with_issues(&joined).0.is_empty() {
-        segments.push(joined);
-    }
+    segments.push(current.join("\n"));
     current.clear();
 }
 
@@ -198,7 +205,7 @@ fn looks_like_event_content(line: &str) -> bool {
 }
 
 fn line_has_vtec(line: &str) -> bool {
-    !parse_vtec_codes_with_issues(line).0.is_empty()
+    has_vtec_candidate(line)
 }
 
 fn line_has_geography(line: &str) -> bool {
@@ -535,5 +542,39 @@ LAT...LON 3554 7829 3548 7834 3544 7829 3541 7833
         let text = "IAC001-051300-\n/O.NEW.KDMX.TO.W.0001.250305T1200Z-250305T1800Z/\nLAT...LON 4143 9613 4145 9610 4140 9608 4138 9612\n/O.NEW.KDMX.SV.W.0002.250305T1205Z-250305T1815Z/\nLAT...LON 4142 9612 4144 9609 4139 9607 4137 9611\n";
         let (body, _issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
         assert_eq!(body.expect("body").segments.len(), 2);
+    }
+
+    #[test]
+    fn malformed_vtec_only_segment_reports_issue_without_body() {
+        let text = "NEC001-051300-\n/O.NEW.KOAX.SV.W.BAD.250305T1200Z-250305T1800Z/\nLAT...LON 4143 9613 4145 9610 4140 9608 4138 9612\n";
+        let (body, issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
+        assert!(body.is_none());
+        assert!(issues.iter().any(|issue| issue.code == "invalid_vtec_etn"));
+    }
+
+    #[test]
+    fn malformed_vtec_with_unfinished_ugc_reports_both_diagnostics() {
+        let text = "NEC001-\n/O.NEW.KOAX.SV.W.BAD.250305T1200Z-250305T1800Z/\n";
+        let (body, issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
+        assert!(body.is_none());
+        assert!(issues.iter().any(|issue| issue.code == "invalid_vtec_etn"));
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.code == "invalid_ugc_format")
+        );
+    }
+
+    #[test]
+    fn damaged_segment_keeps_valid_sibling_segment() {
+        let text = "NEC001-051300-\n/O.NEW.KOAX.SV.W.BAD.250305T1200Z-250305T1800Z/\nLAT...LON 4143 9613 4145 9610 4140 9608 4138 9612\n$$\nNEC003-051300-\n/O.NEW.KOAX.SV.W.0002.250305T1200Z-250305T1800Z/\nLAT...LON 4143 9613 4145 9610 4140 9608 4138 9612\n";
+        let (body, issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
+        assert!(issues.iter().any(|issue| issue.code == "invalid_vtec_etn"));
+        let body = body.expect("expected valid sibling segment");
+        assert_eq!(body.segments.len(), 1);
+        assert_eq!(body.segments[0].segment_index, 0);
+        assert_eq!(body.segments[0].vtec[0].etn, 2);
+        assert_eq!(body.segments[0].ugc_sections.len(), 1);
+        assert_eq!(body.segments[0].polygons.len(), 1);
     }
 }
