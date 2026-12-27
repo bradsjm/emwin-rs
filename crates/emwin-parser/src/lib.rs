@@ -83,5 +83,5 @@ pub use specialized::{
     PirepBulletin, PirepKind, PirepReport, SawAction, SawBulletin, SelBulletin, SigmetBulletin,
     SigmetSection, SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay, SpcOutlookFormat,
     SpcOutlookKind, SpcWatchType, TafBulletin, TafConditions, TafForecastGroup,
-    TafForecastGroupKind, TafSkyCondition, TafWind, TafWindShear, WwpBulletin,
+    TafForecastGroupKind, TafReport, TafSkyCondition, TafWind, TafWindShear, WwpBulletin,
 };

@@ -376,7 +376,11 @@ fn parse_metar_body(
             continue;
         }
         if token == "COR" {
+            correction = true;
             continue;
+        }
+        if matches!(token.as_str(), "TEMPO" | "BECMG" | "NOSIG") {
+            break;
         }
         if token == "RMK" {
             in_remarks = true;
@@ -538,20 +542,22 @@ fn is_weather_token(token: &str) -> bool {
 }
 
 fn parse_sky_condition(token: &str) -> Option<MetarSkyCondition> {
-    let cover = token.get(..3)?;
-    if !matches!(
-        cover,
-        "SKC" | "CLR" | "FEW" | "SCT" | "BKN" | "OVC" | "VV0" | "VV/"
-    ) {
-        return None;
-    }
+    let (cover, height_start, height_end, modifier_start) = if token.starts_with("VV") {
+        ("VV", 2, 5, 5)
+    } else {
+        let cover = token.get(..3)?;
+        if !matches!(cover, "SKC" | "CLR" | "FEW" | "SCT" | "BKN" | "OVC") {
+            return None;
+        }
+        (cover, 3, 6, 6)
+    };
     let height = token
-        .get(3..6)
-        .filter(|digits| digits.chars().all(|ch| ch.is_ascii_digit()))
+        .get(height_start..height_end)
+        .filter(|digits| digits.len() == 3 && digits.chars().all(|ch| ch.is_ascii_digit()))
         .and_then(|digits| digits.parse::<u32>().ok())
         .map(|height| height * 100);
     let modifier = token
-        .get(6..)
+        .get(modifier_start..)
         .filter(|suffix| !suffix.is_empty())
         .map(str::to_string);
     Some(MetarSkyCondition {
@@ -739,5 +745,44 @@ mod tests {
         assert_eq!(bulletin.report_count(), 1);
         assert_eq!(bulletin.reports[0].station, "SBUF");
         assert_eq!(bulletin.reports[0].visibility.as_deref(), Some("CAVOK"));
+    }
+
+    #[test]
+    fn keeps_zero_visibility_and_vertical_visibility() {
+        let text = "METAR KMWN 200350Z 31037G65KT 0000 -SN VV000 M15/M15=";
+        let (bulletin, issues) =
+            parse_metar_bulletin(text).expect("expected zero-visibility METAR report");
+
+        assert!(issues.is_empty());
+        let report = &bulletin.reports[0];
+        assert_eq!(report.visibility.as_deref(), Some("0000"));
+        assert_eq!(report.sky_conditions[0].cover, "VV");
+        assert_eq!(report.sky_conditions[0].height_ft_agl, Some(0));
+        assert_eq!(report.temperature_c, Some(-15));
+    }
+
+    #[test]
+    fn preserves_correction_after_observation_time() {
+        let text = "METAR KDSM 070254Z COR 33007KT 10SM CLR=";
+        let (bulletin, issues) =
+            parse_metar_bulletin(text).expect("expected corrected METAR report");
+
+        assert!(issues.is_empty());
+        assert!(bulletin.reports[0].correction);
+        assert_eq!(bulletin.reports[0].station, "KDSM");
+    }
+
+    #[test]
+    fn excludes_trend_groups_from_observed_conditions() {
+        let text = "METAR LFBD 020100Z 26006KT 9999 SCT050 TEMPO 4000 SHRA BKN020TCU=";
+        let (bulletin, issues) =
+            parse_metar_bulletin(text).expect("expected trend-bearing METAR report");
+
+        assert!(issues.is_empty());
+        let report = &bulletin.reports[0];
+        assert_eq!(report.visibility.as_deref(), Some("9999"));
+        assert!(report.weather.is_empty());
+        assert_eq!(report.sky_conditions.len(), 1);
+        assert_eq!(report.sky_conditions[0].cover, "SCT");
     }
 }

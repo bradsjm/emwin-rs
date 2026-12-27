@@ -1,0 +1,223 @@
+use emwin_parser::{ProductArtifact, enrich_product};
+
+#[test]
+fn taf_fixture_keeps_fm_minute_precision_and_complete_reports() {
+    let result = enrich_product(
+        "TAFHPN.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAFHPN.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("TAFHPN artifact");
+    assert_eq!(taf.groups[0].valid_from.as_deref(), Some("201030"));
+    assert!(result.issues.is_empty());
+
+    let result = enrich_product(
+        "TAF_collective.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAF_collective.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("TAF collective artifact");
+    assert_eq!(taf.reports.len(), 2);
+    assert_eq!(taf.station, "PAGK");
+    assert_eq!(taf.reports[1].station, "PAKN");
+    assert_eq!(taf.valid_from.as_deref(), Some("0619"));
+    assert_eq!(taf.valid_to.as_deref(), Some("0718"));
+    assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0619"));
+    assert_eq!(taf.groups[0].valid_to.as_deref(), Some("0704"));
+    assert_eq!(taf.groups[1].valid_from.as_deref(), Some("070400"));
+
+    let result = enrich_product(
+        "TAF_EGRR.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAF_EGRR.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("TAF EGRR artifact");
+    assert_eq!(taf.reports.len(), 8);
+    assert_eq!(
+        taf.reports
+            .iter()
+            .map(|report| report.station.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "EGDG", "EGOV", "EGQL", "EGQS", "EGUM", "EGUW", "EGXE", "EGXW"
+        ]
+    );
+
+    let result = enrich_product(
+        "TAFTPP.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAFTPP.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("TAF TPP artifact");
+    assert_eq!(taf.reports.len(), 7);
+    assert_eq!(taf.reports[2].station, "TGPY");
+    assert!(taf.reports[2..].iter().all(|report| report.nil));
+}
+
+#[test]
+fn taf_fixture_resolves_legacy_alaska_groups() {
+    let result = enrich_product(
+        "TAFAGS.txt",
+        include_bytes!("fixtures/products/wmo/taf_bulletin/TAFAGS.txt"),
+    );
+    let taf = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_taf)
+        .expect("TAFAGS artifact");
+    assert_eq!(taf.valid_from.as_deref(), Some("0106"));
+    assert_eq!(taf.valid_to.as_deref(), Some("0206"));
+    assert_eq!(taf.groups.len(), 4);
+    assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0108"));
+    assert_eq!(taf.groups[0].valid_to.as_deref(), Some("0112"));
+    assert_eq!(taf.groups[3].valid_from.as_deref(), Some("020300"));
+}
+
+#[test]
+fn pirep_fixture_resolves_direct_coordinates_without_synthesizing_fixes() {
+    let result = enrich_product(
+        "PIREPS-latlonloc.txt",
+        include_bytes!("fixtures/products/specialized/pirep/PIREPS-latlonloc.txt"),
+    );
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_pirep)
+        .expect("PIREP artifact");
+    assert_eq!(bulletin.reports.len(), 3);
+    assert!(
+        bulletin
+            .reports
+            .iter()
+            .all(|report| report.location.is_some())
+    );
+    let southern = bulletin.reports[2]
+        .location
+        .as_ref()
+        .expect("southern hemisphere location");
+    assert!(southern.lat < 0.0);
+    assert!(southern.lon > 0.0);
+
+    let result = enrich_product(
+        "PIREPS-PRCUS.txt",
+        include_bytes!("fixtures/products/specialized/pirep/PIREPS-PRCUS.txt"),
+    );
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_pirep)
+        .expect("PRCUS PIREP artifact");
+    assert_eq!(
+        bulletin.reports[1].location_raw.as_deref(),
+        Some("GTF209006")
+    );
+    assert!(bulletin.reports[1].location.is_none());
+}
+
+#[test]
+fn sigmet_fixture_preserves_cancellation_header_and_explicit_geometry() {
+    let result = enrich_product(
+        "SIGA0A.txt",
+        include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGA0A.txt"),
+    );
+    assert!(result.issues.is_empty());
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_sigmet)
+        .expect("SIGMET artifact");
+    let section = &bulletin.sections[0];
+    assert_eq!(section.origin.as_deref(), Some("KZNY"));
+    assert_eq!(section.series.as_deref(), Some("ALFA"));
+    assert_eq!(section.identifier.as_deref(), Some("4"));
+    assert_eq!(section.valid_from.as_deref(), Some("111915"));
+    assert_eq!(section.valid_to.as_deref(), Some("112315"));
+    assert_eq!(
+        section
+            .geometry
+            .as_ref()
+            .expect("explicit polygon")
+            .points
+            .len(),
+        4
+    );
+
+    let result = enrich_product(
+        "SIGA0B.txt",
+        include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGA0B.txt"),
+    );
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_sigmet)
+        .expect("SIGMET cancellation artifact");
+    let section = &bulletin.sections[0];
+    assert!(section.is_cancellation);
+    assert_eq!(section.series.as_deref(), Some("BRAVO"));
+    assert_eq!(section.identifier.as_deref(), Some("3"));
+    assert_eq!(section.valid_from.as_deref(), Some("111915"));
+    assert_eq!(section.valid_to.as_deref(), Some("111930"));
+
+    let result = enrich_product(
+        "SIGP0A_line.txt",
+        include_bytes!("fixtures/products/wmo/sigmet_bulletin/SIGP0A_line.txt"),
+    );
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_sigmet)
+        .expect("SIGMET line artifact");
+    assert!(bulletin.sections[0].geometry.is_none());
+}
+
+#[test]
+fn hml_fixture_preserves_every_document_and_aamc1_tide_height() {
+    let result = enrich_product(
+        "202603100002-KMTR-SRUS56-HMLMTR.txt",
+        include_bytes!("fixtures/products/specialized/hml/202603100002-KMTR-SRUS56-HMLMTR.txt"),
+    );
+    let bulletin = result
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_hml)
+        .expect("HML artifact");
+    assert_eq!(bulletin.documents.len(), 211);
+    let row_count = bulletin
+        .documents
+        .iter()
+        .flat_map(|document| document.observed.iter().chain(document.forecast.iter()))
+        .map(|series| series.rows.len())
+        .sum::<usize>();
+    assert_eq!(row_count, 414);
+
+    let aamc = bulletin
+        .documents
+        .iter()
+        .find(|document| document.station_id == "AAMC1")
+        .expect("AAMC1 station");
+    assert_eq!(
+        aamc.quality.as_deref(),
+        Some("not manually quality-controlled")
+    );
+    assert_eq!(aamc.quality_trace.as_deref(), Some("observed"));
+    let observed = aamc.observed.as_ref().expect("AAMC1 observed series");
+    assert_eq!(observed.primary_name.as_deref(), Some("Tide Height"));
+    assert_eq!(observed.primary_units.as_deref(), Some("ft"));
+    assert_eq!(observed.secondary_name.as_deref(), Some("Flow"));
+    assert_eq!(observed.secondary_units.as_deref(), Some("kcfs"));
+    assert_eq!(observed.rows[0].valid, "2026-03-09T23:24:00-00:00");
+    assert_eq!(observed.rows[0].primary, Some(4.22));
+    assert_eq!(observed.rows[0].secondary, None);
+}
