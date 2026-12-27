@@ -213,7 +213,7 @@ Each surviving match becomes one logical alert event with:
 
 Product rules, silences and simulations read the filter facts saved with each source event. They do not reopen the latest product or its blob. Missing or invalid facts prevent evaluation. Follow the [fresh archive procedure](server-mode.md#incident-identity-and-upgrades).
 
-A product delivery key includes the rule, product ID and SHA-256 digest of the original bytes. An identical retransmission shares a key. A correction with different bytes can trigger a new delivery, subject to cooldown and silence rules. Use `transmission=operational` for rules that require positive operational status.
+A product delivery key includes the rule, product ID and SHA-256 digest of the original bytes. An identical retransmission of the same product shares a key. Different Weather Wire message IDs create separate products and can trigger separate deliveries, even when the bytes match. A correction with different bytes can trigger a new delivery, subject to cooldown and silence rules. Use `transmission=operational` for rules that require positive operational status.
 
 Incident snapshots include `event_year`. The source ID is `office/phenomena/significance/etn/event_year:action`. An exact product replay does not create a second incident change.
 

@@ -96,13 +96,19 @@ Only operational VTEC records (status `O`) contribute to incidents. A `NEW` reco
 4. Recreate the alert configuration. Check rule simulations before enabling deliveries. Replayed products create source events. A new archive does not retain previous delivery keys.
 5. To roll back, stop the new processes. Restart the previous version with its original database and payload location.
 
+### Weather Wire archive upgrade
+
+**Migration 0014 changes the product key.** For archives at migration 0009 or later, stop all writers and workers before you start the new version. Back up the database and payloads together. The new index does not support the old writer. Start the new server and check a known product before you restart the workers.
+
+The archive keeps existing product IDs. It cannot recover overwritten revisions. After new messages arrive, the old key can reject valid products. To roll back, stop the new processes and restore the backup separately. Keep the newer archive for reconciliation.
+
 ## Archive shutdown and recovery
 
 The archive queue is in memory. A live product or a successful download does not prove that the database committed the product. A full queue evicts the oldest waiting request. By default, the worker drops a request after three failed retryable attempts at either the blob or metadata stage. No durable spool restores missing work after a crash.
 
 Ctrl-C and Unix SIGTERM start shutdown. After product processing stops, the server rejects new archive requests and drains accepted writes in order. The worker has 10 seconds, or 1 second after a prior processing failure. This deadline applies only to persistence. Compose allows 20 seconds for the server to stop.
 
-If the worker times out, check the logs for pending requests and writes in progress. A pending request did not start. An interrupted write can leave an object without metadata or a committed transaction without confirmation. Check the archive by filename and source timestamp and verify the stored payload before you resubmit missing products from a retained source. Do not delete an object because a write timed out. An exact replay does not emit another incident change. Within one archive, the same rule and product revision share a delivery key.
+If the worker times out, check the logs for pending requests and writes in progress. A pending request did not start. An interrupted write can leave an object without metadata or a committed transaction without confirmation. Check the filename and source timestamp. For Weather Wire, also check the message ID if present. Distinct IDs identify different products even within the same second. QBT and messages without IDs retain the filename and timestamp key. Verify the stored payload before you resubmit missing products from a retained source. Do not delete an object because a write timed out. An exact replay does not emit another incident change. Within one archive, the same rule and product revision share a delivery key.
 
 ## Situation queries
 
