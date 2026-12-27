@@ -682,7 +682,7 @@ fn project_wind_hail(info: &CapInfo, issues: &mut Vec<ProductParseIssue>) -> Vec
         match parse_numeric_value(
             value,
             WindHailKind::MaxWindGust,
-            &["MPH", "KT", "KTS"],
+            &["MPH", "KT", "KTS", "KN", "KNOT", "KNOTS"],
             Some("MPH"),
             "invalid_wind_hail_wind_value",
             value,
@@ -704,7 +704,7 @@ fn project_wind_hail(info: &CapInfo, issues: &mut Vec<ProductParseIssue>) -> Vec
         match parse_numeric_value(
             value,
             WindHailKind::MaxHailSize,
-            &["IN"],
+            &["IN", "INCH", "INCHES"],
             Some("IN"),
             "invalid_wind_hail_hail_value",
             value,
@@ -853,6 +853,22 @@ mod tests {
             explicit[0].fire_zones["ME"][0].name,
             Some("Quebec-Maine Borderlands")
         );
+    }
+
+    #[test]
+    fn marine_knots_match_the_text_threshold() {
+        for unit in ["knots", "KNOT", "kt", "KTS", "kn"] {
+            let plan = crate::body::body_extraction_plan(FULL_PLAN);
+            let sample = CAP_WARNING.replace("60 MPH", &format!("34 {unit}"));
+            let result = parse_cap_body_with_issues(&sample, &plan, Some(Utc::now()));
+            let body = result.body.unwrap();
+            let entries = &body.as_vtec_event().unwrap().segments[0].wind_hail;
+            let gust = entries
+                .iter()
+                .find(|e| e.kind == WindHailKind::MaxWindGust)
+                .unwrap();
+            assert_eq!(gust.guaranteed_lower_bound(), Some(34.0 * 1.150_779));
+        }
     }
 
     #[test]

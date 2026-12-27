@@ -281,7 +281,11 @@ where
         if next.is_empty() || starts_new_section_header(next) {
             break;
         }
-        if is_ugc_start(next) && has_ugc_expiration_suffix(&compact_ugc_text(next)) {
+        // A trailing separator allows a wrapped list to continue in another state.
+        if !combined.ends_with(['-', ','])
+            && is_ugc_start(next)
+            && has_ugc_expiration_suffix(&compact_ugc_text(next))
+        {
             break;
         }
         combined.push_str(&compact_ugc_text(next));
@@ -765,6 +769,18 @@ IAC001-\n\
         assert!(sections.is_empty());
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].code, "invalid_ugc_format");
+    }
+
+    #[test]
+    fn wrapped_prefix_does_not_start_a_new_header() {
+        let (sections, issues) = parse_ugc_sections_with_issues(
+            "ANZ530>543-DCZ001-MDZ008-011-013-014-016>018-504-506-508-\nVAZ053>057-527-282000-",
+            test_valid_time(),
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].marine_zones["AN"].len(), 14);
+        assert_eq!(sections[0].zones["VA"].len(), 6);
     }
 
     #[test]
