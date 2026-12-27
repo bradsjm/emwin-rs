@@ -629,7 +629,7 @@ pub(crate) fn classify_text_rwr(
         return None;
     }
     let title = context.title.unwrap_or(RWR_TEXT_SPEC.title);
-    let (bulletin, issues) = parse_rwr_bulletin(context.body_text);
+    let (bulletin, issues) = parse_rwr_bulletin(&context.header.afos, context.body_text);
     match bulletin {
         Some(bulletin) => Some(ClassificationCandidate::Rwr(RwrCandidate {
             header: context.header.clone(),

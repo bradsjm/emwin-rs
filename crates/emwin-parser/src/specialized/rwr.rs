@@ -54,6 +54,9 @@ pub struct RwrSection {
 pub struct RwrObservation {
     /// Station or city name from the CITY column.
     pub station: String,
+    /// Four-character station identifier in the Alaska layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station_id: Option<String>,
     /// Sky condition and present weather text; missing when reported as unavailable.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sky_weather: Option<String>,
@@ -96,10 +99,19 @@ pub struct RwrWind {
     /// Gust speed in miles per hour when reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gust_mph: Option<u16>,
+    /// Alaska station winds are in knots rather than miles per hour.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speed_kt: Option<u16>,
+    /// Gust speed for the Alaska station layout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gust_kt: Option<u16>,
 }
 
 /// Parses a roundup body and retains non-fatal row and timestamp issues.
-pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<ProductParseIssue>) {
+pub(crate) fn parse_rwr_bulletin(
+    afos: &str,
+    text: &str,
+) -> (Option<RwrBulletin>, Vec<ProductParseIssue>) {
     let normalized = text.replace('\r', "");
     let mut issues = Vec::new();
     let mut bulletin = RwrBulletin {
@@ -166,6 +178,46 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
             }
             continue;
         }
+        // A bare marine heading, unlike a populated table, has no columns to decode.
+        if trimmed == "STATION/POSITION" {
+            table = None;
+            continue;
+        }
+        // Legends and non-observation footers close the preceding table.
+        if trimmed.starts_with(">>>") && trimmed.contains("KEY")
+            || trimmed.starts_with("***** THE ABOVE OBSERVATIONS")
+            || trimmed.starts_with("NOTE:")
+            || trimmed.starts_with("...") && trimmed.ends_with("...")
+        {
+            table = None;
+            pending_name = None;
+        }
+        if let Some(Table::City(CityLayout::Alaska)) = table {
+            if trimmed.starts_with("Station ")
+                && trimmed.ends_with(" not found in any database list")
+            {
+                continue;
+            }
+            // Alaska prints only one heading above all of its geographic groups.
+            if trimmed
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || "./- ".contains(c))
+                && !trimmed.contains("  ")
+                && lines
+                    .clone()
+                    .find(|l| !l.trim().is_empty())
+                    .is_some_and(|next| next.starts_with("Station ") || next.get(4..5) == Some(" "))
+            {
+                bulletin.sections.push(RwrSection {
+                    name: Some(trimmed.to_string()),
+                    ugc_header: None,
+                    ugc_codes: Vec::new(),
+                    observations: Vec::new(),
+                    marine_observations: Vec::new(),
+                });
+                continue;
+            }
+        }
         if is_table_header(trimmed) {
             // A layout switch alone does not end the region or its UGC list.
             let new_section = table.is_none() || pending_name.is_some();
@@ -174,7 +226,7 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
                 let Some(layout) = lines
                     .next_if(|l| l.contains("DIR/SP/G"))
                     .zip(lines.next_if(|l| l.contains("(DEG/")))
-                    .and_then(|(sub, units)| MarineLayout::new(raw_line, sub, units))
+                    .and_then(|(sub, units)| MarineLayout::new(afos, raw_line, sub, units))
                 else {
                     issues.push(ProductParseIssue::new(
                         "rwr_parse",
@@ -187,7 +239,13 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
                 };
                 Some(Table::Marine(layout))
             } else {
-                Some(Table::City)
+                Some(Table::City(if alaska_header(trimmed) {
+                    CityLayout::Alaska
+                } else if raw_line.find("TMP") == Some(28) && raw_line.find("WIND") == Some(40) {
+                    CityLayout::Wide
+                } else {
+                    CityLayout::Standard
+                }))
             };
             if new_section {
                 bulletin.sections.push(RwrSection {
@@ -215,7 +273,9 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
         if let (Some(layout), Some(section)) = (&table, bulletin.sections.last_mut()) {
             // Reject only the affected row when a column is invalid.
             let result = match layout {
-                Table::City => parse_rwr_row(raw_line).map(|row| section.observations.push(row)),
+                Table::City(layout) => {
+                    parse_rwr_row(raw_line, *layout).map(|row| section.observations.push(row))
+                }
                 Table::Marine(layout) => layout
                     .parse(raw_line)
                     .map(|row| section.marine_observations.push(row)),
@@ -278,16 +338,35 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
 
 /// Column layout of the current observation table.
 enum Table<'a> {
-    /// Standard land observations.
-    City,
+    /// Land observations with columns selected by their header.
+    City(CityLayout),
     /// Buoy and coastal observations with explicit units.
     Marine(MarineLayout<'a>),
+}
+
+/// Land tables differ in padding and the availability of dewpoint and station IDs.
+#[derive(Clone, Copy, PartialEq)]
+enum CityLayout {
+    /// Most CONUS and Hawaii tables.
+    Standard,
+    /// Extra padding before the Pendleton temperature column.
+    Wide,
+    /// ID, city, weather, temperature, humidity, wind, pressure, chill and visibility.
+    Alaska,
+}
+
+/// Identify the Alaska column signature rather than treating every ID list as data.
+fn alaska_header(line: &str) -> bool {
+    line.split_whitespace().eq([
+        "ID", "City", "Weather", "Temp", "Rh", "Wind", "Press", "Chill", "Vis",
+    ])
 }
 
 /// Detects the fixed-width station table header.
 fn is_table_header(line: &str) -> bool {
     (line.contains("CITY") && line.contains("SKY/WX") && line.contains("TMP"))
         || line.starts_with("STATION/POSITION")
+        || alaska_header(line)
 }
 
 /// Detects region labels that precede a station table.
@@ -328,10 +407,11 @@ fn looks_like_ugc_header(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.ends_with('-')
         && trimmed.len() >= 8
-        && trimmed
-            .split('-')
-            .next()
-            .is_some_and(|token| token.len() >= 5)
+        && trimmed.split('-').next().is_some_and(|token| {
+            token.len() >= 5
+                && matches!(token.as_bytes()[2], b'C' | b'Z' | b'M' | b'F')
+                && (token.as_bytes()[3].is_ascii_digit() || token.ends_with("ALL"))
+        })
         && trimmed
             .chars()
             .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-' || ch == '>')
@@ -359,7 +439,11 @@ fn parse_ugc_header(line: &str) -> Option<Vec<String>> {
         } else {
             (prefix.clone()?, token)
         };
-        expand_ugc_range(&state_class, numbers, &mut codes)?;
+        if numbers == "ALL" {
+            codes.push(format!("{state_class}ALL"));
+        } else {
+            expand_ugc_range(&state_class, numbers, &mut codes)?;
+        }
     }
     (!codes.is_empty()).then_some(codes)
 }
@@ -514,12 +598,36 @@ fn build_issue_time(
 }
 
 /// Parses one fixed-width observation row from an RWR table.
-fn parse_rwr_row(line: &str) -> Result<RwrObservation, String> {
+fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, String> {
+    // Numeric fields can start left of the centered header label.
+    let [sky, temp, dew, rh, wind_start, pres, remarks_start] = match layout {
+        CityLayout::Standard => [15, 24, 28, 32, 36, 46, 52],
+        CityLayout::Wide => [16, 28, 32, 36, 40, 48, 55],
+        CityLayout::Alaska => [22, 38, 43, 43, 47, 57, 64],
+    };
     let trimmed_end = line.trim_end();
     let raw = trimmed_end.trim_start().to_string();
-    if trimmed_end.to_ascii_uppercase().ends_with("NOT AVBL") {
+    // Keep the original identifier separate from the city label.
+    let (station_id, start) = if layout == CityLayout::Alaska {
+        // Reject short headings and honor all four ID characters.
+        let id = field(trimmed_end, 0, 4)?;
+        if id.len() != 4
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric())
+            || trimmed_end.as_bytes().get(4) != Some(&b' ')
+        {
+            return Err("Invalid Alaska station ID".into());
+        }
+        (Some(id.to_string()), 5)
+    } else {
+        (None, 0)
+    };
+    if let Some(unavailable) = ["NOT AVBL", "Not Available"].into_iter().find(|suffix| {
+        trimmed_end
+            .to_ascii_uppercase()
+            .ends_with(&suffix.to_ascii_uppercase())
+    }) {
         let station = trimmed_end
-            .get(..trimmed_end.len() - "NOT AVBL".len())
+            .get(start..trimmed_end.len() - unavailable.len())
             .ok_or_else(|| "RWR station column is malformed".to_string())?
             .trim()
             .to_string();
@@ -528,6 +636,7 @@ fn parse_rwr_row(line: &str) -> Result<RwrObservation, String> {
         }
         return Ok(RwrObservation {
             station,
+            station_id,
             sky_weather: None,
             temperature_f: None,
             dewpoint_f: None,
@@ -539,22 +648,22 @@ fn parse_rwr_row(line: &str) -> Result<RwrObservation, String> {
             raw,
         });
     }
-    if trimmed_end.len() < 46 {
+    if trimmed_end.len() < pres {
         return Err("RWR row is shorter than the observation table columns".to_string());
     }
-    let station = field(trimmed_end, 0, 15)?.trim().to_string();
+    let station = field(trimmed_end, start, sky)?.trim().to_string();
     if station.is_empty() {
         return Err("RWR row is missing a station".to_string());
     }
-    let sky_raw = field(trimmed_end, 15, 24)?.trim();
+    let sky_raw = field(trimmed_end, sky, temp)?.trim();
     let sky_weather = if is_missing_token(sky_raw) {
         None
     } else {
         Some(sky_raw.to_string())
     };
-    let temperature_f = parse_optional_i32(field(trimmed_end, 24, 28)?, "temperature")?;
-    let dewpoint_f = parse_optional_i32(field(trimmed_end, 28, 32)?, "dewpoint")?;
-    let rh_raw = field(trimmed_end, 32, 36)?.trim();
+    let temperature_f = parse_optional_i32(field(trimmed_end, temp, dew)?, "temperature")?;
+    let dewpoint_f = parse_optional_i32(field(trimmed_end, dew, rh)?, "dewpoint")?;
+    let rh_raw = field(trimmed_end, rh, wind_start)?.trim();
     let relative_humidity_percent = if is_missing_token(rh_raw) {
         None
     } else {
@@ -564,21 +673,28 @@ fn parse_rwr_row(line: &str) -> Result<RwrObservation, String> {
                 .map_err(|_| "RWR relative humidity is invalid".to_string())?,
         )
     };
-    let wind_raw = field(trimmed_end, 36, 46)?.trim();
+    let wind_raw = field(trimmed_end, wind_start, pres)?.trim();
     let wind = if is_missing_token(wind_raw) {
         None
     } else {
-        Some(parse_wind(wind_raw)?)
+        // Alaska winds keep the transmitted knots, with no rounding or conversion.
+        let mut wind = parse_wind(wind_raw)?;
+        if layout == CityLayout::Alaska {
+            wind.speed_kt = wind.speed_mph.take();
+            wind.gust_kt = wind.gust_mph.take();
+        }
+        Some(wind)
     };
-    let pressure_raw = field(trimmed_end, 46, 52)?.trim();
+    let pressure_raw = field(trimmed_end, pres, remarks_start)?.trim();
     let (pressure_inhg, pressure_tendency) = parse_pressure(pressure_raw)?;
     let remarks = trimmed_end
-        .get(52..)
+        .get(remarks_start..)
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
     Ok(RwrObservation {
         station,
+        station_id,
         sky_weather,
         temperature_f,
         dewpoint_f,
@@ -622,12 +738,21 @@ fn is_missing_token(value: &str) -> bool {
 
 /// Parses a wind token into compass direction, speed, and optional gust.
 fn parse_wind(value: &str) -> Result<RwrWind, String> {
-    if value.eq_ignore_ascii_case("CALM") {
+    // Some land tables print a gust after a slash even under calm sustained wind.
+    let (base, gust) = value
+        .split_once('/')
+        .map_or((value, None), |(s, g)| (s.trim(), Some(g.trim())));
+    if base.eq_ignore_ascii_case("CALM") {
         return Ok(RwrWind {
             raw: value.to_string(),
+            speed_kt: None,
+            gust_kt: None,
             direction: None,
             speed_mph: Some(0),
-            gust_mph: None,
+            gust_mph: gust
+                .map(str::parse)
+                .transpose()
+                .map_err(|_| "RWR gust is invalid")?,
         });
     }
     let captures = wind_re()
@@ -644,6 +769,8 @@ fn parse_wind(value: &str) -> Result<RwrWind, String> {
         .and_then(|value| value.as_str().parse::<u16>().ok());
     Ok(RwrWind {
         raw: value.to_string(),
+        speed_kt: None,
+        gust_kt: None,
         direction,
         speed_mph,
         gust_mph,
@@ -690,7 +817,7 @@ mod tests {
 
     #[test]
     fn parses_real_rwralyny_fixture() {
-        let (bulletin, issues) = parse_rwr_bulletin(RWRALYNY);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", RWRALYNY);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(
@@ -739,7 +866,7 @@ mod tests {
 
     #[test]
     fn parses_real_rwrmtmt_fixture() {
-        let (bulletin, issues) = parse_rwr_bulletin(RWRMTMT);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", RWRMTMT);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(
@@ -802,6 +929,7 @@ mod tests {
     #[test]
     fn mixed_tables_keep_units_times_and_wrapped_regions() {
         let (bulletin, issues) = parse_rwr_bulletin(
+            "RWR",
             "200 PM EST SUN DEC 27 2026
 FLZ001>003-
 005-272000-
@@ -858,7 +986,7 @@ BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
 64 E VA BEACH    1856   58 59                N/A     3/ 9   2/11
 BROKEN ROW
 DUCK PIER        1848   57      90/ 15/ 16 1021.2";
-        let (bulletin, issues) = parse_rwr_bulletin(&format!("{header}{rows}"));
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", &format!("{header}{rows}"));
         assert_eq!(issues.len(), 1);
         let sections = bulletin.unwrap().sections;
         let marine = &sections[0].marine_observations;
@@ -870,9 +998,9 @@ DUCK PIER        1848   57      90/ 15/ 16 1021.2";
             (Some(2), Some(11))
         );
         assert_eq!(marine[1].sea_f, None);
-        assert!(parse_rwr_bulletin(header).0.is_none());
+        assert!(parse_rwr_bulletin("RWR", header).0.is_none());
         assert!(
-            parse_rwr_bulletin(&format!("{}{rows}", header.replace("(F)", "(C)")))
+            parse_rwr_bulletin("RWR", &format!("{}{rows}", header.replace("(F)", "(C)")))
                 .0
                 .is_none()
         );
@@ -881,6 +1009,7 @@ DUCK PIER        1848   57      90/ 15/ 16 1021.2";
     #[test]
     fn marine_fields_keep_visibility_tendency_and_missing_gusts() {
         let (bulletin, issues) = parse_rwr_bulletin(
+            "RWR",
             "STATION/POSITION TEMP    WIND        PRES    VSBY  WAVE   SWELL
                  AIR SEA DIR/SP/G                  HT/PER HT/PER
                  (F)     (DEG/KT/KT) (MB)    (MI)  (FT/S) (FT/S)
@@ -904,6 +1033,83 @@ Apalach East Bay 1800   53      20/  9     1019.0",
     }
 
     #[test]
+    fn regional_layouts_retain_values_units_and_wildcards() {
+        let text = "ANZALL-DEZALL-\nMDZ001-272110-\nCITY            SKY/WX      TMP DP  RH  WIND    PRES   REMARKS\n#CLE ELUM HS    N/A         33  31  92  CALM    30.18S\nSTATION/POSITION";
+        let (bulletin, issues) = parse_rwr_bulletin("RWRPDT", text);
+        assert!(issues.is_empty(), "{issues:?}");
+        let s = &bulletin.unwrap().sections[0];
+        assert_eq!(s.ugc_codes, ["ANZALL", "DEZALL", "MDZ001"]);
+        let r = &s.observations[0];
+        assert_eq!(
+            (
+                r.temperature_f,
+                r.dewpoint_f,
+                r.relative_humidity_percent,
+                r.pressure_inhg
+            ),
+            (Some(33), Some(31), Some(92), Some(30.18))
+        );
+        assert_eq!(r.wind.as_ref().unwrap().speed_mph, Some(0));
+        let gust = super::parse_wind("CALM / 3").unwrap();
+        assert_eq!((gust.speed_mph, gust.gust_mph), (Some(0), Some(3)));
+        let text = "ID   City             Weather         Temp  Rh   Wind     Press  Chill  Vis\nN.SLOPE/NORTHWEST\nStation PATC not found in any database list\nPAKP Anaktuvuk        Cloudy           -14  78  NE03      29.19   -24    10\nPACD Cold Bay         Fog/Snow          29  92  SE23G31   29.14    14   3/4";
+        let (bulletin, issues) = parse_rwr_bulletin("RWRAK", text);
+        assert!(issues.is_empty(), "{issues:?}");
+        let rows = &bulletin.unwrap().sections[0].observations;
+        assert_eq!(rows[0].station_id.as_deref(), Some("PAKP"));
+        assert_eq!(rows[0].station, "Anaktuvuk");
+        assert_eq!(rows[0].temperature_f, Some(-14));
+        let wind = rows[1].wind.as_ref().unwrap();
+        assert_eq!(
+            (wind.speed_mph, wind.speed_kt, wind.gust_kt),
+            (None, Some(23), Some(31))
+        );
+    }
+
+    #[test]
+    fn directional_swell_is_not_a_period() {
+        for (afos, detail, unit, value, period, dir) in [
+            ("RWRHI", "HT/DIR", "(FT/D)", "10/340", None, Some(340)),
+            ("RWRHI", "HT/DIR", "(FT/D)", "10", None, None),
+            (
+                "RWRCHS",
+                "HT/PER/DIR",
+                "(FT/S/D)",
+                "2/ 90/11",
+                Some(11),
+                Some(90),
+            ),
+            (
+                "RWRILM",
+                "HT/PER/DIR",
+                "(FT/S/D)",
+                "2/ 30/11",
+                Some(11),
+                Some(30),
+            ),
+            (
+                "RWR",
+                "HT/PER/DIR",
+                "(FT/S/D)",
+                "2/11/ 90",
+                Some(11),
+                Some(90),
+            ),
+        ] {
+            let text = format!(
+                "KAHOOLAWE-\nSTATION/POSITION TIME  TEMP    WIND        PRES    WAVE   SWELL\n                       AIR SEA DIR/SP/G            HT/PER {detail}\n                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) {unit}\nBUOY 51002       1950   76 77   70/ 23/ 29 1021.3R  11/16  {value}"
+            );
+            let (bulletin, issues) = parse_rwr_bulletin(afos, &text);
+            assert!(issues.is_empty(), "{issues:?}");
+            let row = &bulletin.unwrap().sections[0].marine_observations[0];
+            assert_eq!(
+                (row.swell_period_s, row.swell_direction_degrees),
+                (period, dir)
+            );
+        }
+    }
+
+    #[test]
     fn expands_ugc_ranges() {
         let codes = parse_ugc_header("MTZ001>003-043-112100-").expect("ugc header");
         assert_eq!(codes, ["MTZ001", "MTZ002", "MTZ003", "MTZ043"]);
@@ -921,7 +1127,7 @@ Good           SUNNY     40  20  50 W10        30.10F
 BROKEN ROW
 Other          CLOUDY    35  25  65 CALM       30.00S
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin(text);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert_eq!(bulletin.sections[0].observations.len(), 2);
         assert!(issues.iter().any(|issue| issue.code == "invalid_rwr_row"));
@@ -952,7 +1158,7 @@ Note Summary
 CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
 Last           SUNNY     50  20  30 W5         30.05F
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin(text);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(bulletin.sections.len(), 3);
@@ -971,7 +1177,7 @@ National Weather Service Test
 CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
 Good           SUNNY     40  20  50 W10        30.10F
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin(text);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(bulletin.issued_at.is_none());
         assert_eq!(

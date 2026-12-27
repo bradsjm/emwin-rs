@@ -36,6 +36,9 @@ pub struct RwrMarineObservation {
     pub swell_height_ft: Option<u16>,
     /// Swell period in seconds.
     pub swell_period_s: Option<u16>,
+    /// Reported swell bearing in degrees when the header includes direction.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swell_direction_degrees: Option<u16>,
     /// Original observation line without trailing padding.
     pub raw: String,
 }
@@ -48,7 +51,7 @@ pub(super) struct MarineLayout<'a> {
 
 impl<'a> MarineLayout<'a> {
     /// Match optional columns without shifting adjacent values into a blank column.
-    pub(super) fn new(header: &'a str, detail: &str, units: &str) -> Option<Self> {
+    pub(super) fn new(afos: &str, header: &'a str, detail: &str, units: &str) -> Option<Self> {
         // Resolve AIR and SEA from the second line rather than splitting TEMP in half.
         let mut columns = vec![("STATION", 0)];
         for key in [
@@ -67,13 +70,24 @@ impl<'a> MarineLayout<'a> {
                     "WIND" => "(DEG/KT/KT)",
                     "PRES" => "(MB)",
                     "VSBY" => "(MI)",
-                    "WAVE" | "SWELL" => "(FT/S)",
+                    "SWELL" if detail.get(start..)?.starts_with("HT/PER/DIR") => "(FT/S/D)",
+                    "SWELL" if detail.get(start..)?.starts_with("HT/DIR") => "(FT/D)",
+                    "WAVE" | "SWELL" if detail.get(start..)?.starts_with("HT/PER") => "(FT/S)",
+                    "WAVE" | "SWELL" => return None,
                     _ => "",
                 };
                 if !unit.is_empty() && !units.get(start..)?.starts_with(unit) {
                     return None;
                 }
-                columns.push((key, start));
+                // Select the row decoder only after checking the published units.
+                let decoder = match unit {
+                    // CHS and ILM publish bearing before period despite the printed heading.
+                    "(FT/S/D)" if matches!(afos, "RWRCHS" | "RWRILM") => "HT/DIR/PER",
+                    "(FT/S/D)" => "HT/PER/DIR",
+                    "(FT/D)" => "HT/DIR",
+                    _ => key,
+                };
+                columns.push((decoder, start));
             }
         }
         if !detail.contains("DIR/SP/G")
@@ -127,9 +141,31 @@ impl<'a> MarineLayout<'a> {
                     "VSBY" => row.visibility_miles = Some(value.into()),
                     "WAVE" => [row.wave_height_ft, row.wave_period_s] = group(value)?,
                     "SWELL" => [row.swell_height_ft, row.swell_period_s] = group(value)?,
+                    "HT/DIR" if !value.contains('/') => {
+                        row.swell_height_ft =
+                            Some(value.parse().map_err(|_| "Invalid swell height")?)
+                    }
+                    "HT/DIR" => [row.swell_height_ft, row.swell_direction_degrees] = group(value)?,
+                    "HT/DIR/PER" => {
+                        [
+                            row.swell_height_ft,
+                            row.swell_direction_degrees,
+                            row.swell_period_s,
+                        ] = group(value)?
+                    }
+                    "HT/PER/DIR" => {
+                        [
+                            row.swell_height_ft,
+                            row.swell_period_s,
+                            row.swell_direction_degrees,
+                        ] = group(value)?
+                    }
                     _ => unreachable!("layout only includes known columns"),
                 }
             }
+        }
+        if row.swell_direction_degrees.is_some_and(|d| d > 360) {
+            return Err("Invalid marine swell direction".into());
         }
         Ok(row)
     }
