@@ -4,6 +4,28 @@ use common::{assert_family, assert_specialized, enrich, fixture_cases};
 use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
+fn river_report_preserves_revisions_wind_and_missing_values() {
+    let p = enrich_product("RR3ACR.TXT", b"SRAK58 PACR 271915\nRR3ACR\n.AR AYSA2 20261227 Z DH1700/DC202612271700/TAIRZ 17/\n.A CCSA2 20261227 DH1900/DC2612271915/QRIRZZ -9999 :ICE\n.A JREA2 20261227 Z DH1900/US 4/UD 267/UP 5/\n");
+    assert!(p.issues.is_empty(), "{:?}", p.issues);
+    let obs = &p
+        .parsed
+        .as_ref()
+        .and_then(ProductArtifact::as_shef)
+        .expect("RR3 observations")
+        .observations;
+    assert_eq!(obs.len(), 5);
+    assert!(obs[0].raw.starts_with(".AR "));
+    assert_eq!(obs[0].format, ShefFormat::Ar);
+    assert_eq!(
+        obs[0].observed_at.as_deref(),
+        Some("2026-12-27T17:00:00+00:00")
+    );
+    assert_eq!(obs[1].value, ShefValue::Missing);
+    assert_eq!(obs[3].parameter, "UD");
+    assert_eq!(obs[3].value, ShefValue::Measured { value: 267. });
+}
+
+#[test]
 fn shef_corpus_routes_to_structured_bulletins() {
     for case in fixture_cases("specialized", "shef") {
         let enrichment = enrich(&case);

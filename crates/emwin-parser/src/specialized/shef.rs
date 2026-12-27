@@ -18,6 +18,8 @@ pub struct ShefBulletin {
 pub enum ShefFormat {
     /// Single-station multiple-parameter `.A` statement.
     A,
+    /// Revision of a single-station statement, encoded as `.AR`.
+    Ar,
     /// Multiple-station header-driven `.B` block.
     B,
     /// Single-station evenly spaced `.E` series.
@@ -224,8 +226,14 @@ pub(crate) fn parse_shef_bulletin(
                 issues.push(shef_issue("unsupported_shef_encoding", reason, trimmed));
                 index += 1;
             }
-            FormatParse::Supported(ShefFormat::A) => {
-                parse_a_statement(trimmed, reference_time, &mut observations, &mut issues);
+            FormatParse::Supported(format @ (ShefFormat::A | ShefFormat::Ar)) => {
+                parse_a_statement(
+                    trimmed,
+                    format,
+                    reference_time,
+                    &mut observations,
+                    &mut issues,
+                );
                 index += 1;
             }
             FormatParse::Supported(ShefFormat::E) => {
@@ -319,6 +327,9 @@ fn parse_format(line: &str) -> FormatParse {
     let Some(first) = rest.chars().next() else {
         return FormatParse::Unsupported("SHEF line is missing the format designator".to_string());
     };
+    if upper.split_whitespace().next() == Some("AR") {
+        return FormatParse::Supported(ShefFormat::Ar);
+    }
     let second = rest.chars().nth(1);
     if second.is_some_and(|ch| !ch.is_ascii_whitespace()) {
         let designator = rest.split_whitespace().next().unwrap_or(rest);
@@ -340,18 +351,18 @@ fn parse_format(line: &str) -> FormatParse {
     FormatParse::Supported(format)
 }
 
-/// Parses a `.A` statement into observations.
+/// Parses original and revised single-station observations.
 fn parse_a_statement(
     line: &str,
+    format: ShefFormat,
     reference_time: DateTime<Utc>,
     observations: &mut Vec<ShefObservation>,
     issues: &mut Vec<ProductParseIssue>,
 ) {
     let raw_line = line.trim();
     let code_part = raw_line.split(':').next().unwrap_or("").trim();
-    let Some(rest) = strip_statement_prefix(code_part, b'A') else {
-        return;
-    };
+    // The classifier has validated the complete .A or .AR designator.
+    let (_, rest) = split_token(code_part);
     let (station_token, rest) = split_token(rest.trim_start());
     let station = station_token.to_ascii_uppercase();
     if !is_valid_locid(&station) {
@@ -445,14 +456,7 @@ fn parse_a_statement(
         match parse_shef_value(raw_value, &parameter, state.qualifier.as_deref()) {
             Ok((value, raw_value, qualifier)) => {
                 observations.push(build_observation(
-                    &station,
-                    ShefFormat::A,
-                    &state,
-                    &parameter,
-                    value,
-                    raw_value,
-                    qualifier,
-                    raw_line,
+                    &station, format, &state, &parameter, value, raw_value, qualifier, raw_line,
                 ));
             }
             Err(message) => issues.push(shef_issue(
@@ -1645,7 +1649,7 @@ BIST2 0.25, BNFT2 0.08
 
     #[test]
     fn rejects_unsupported_format_and_keeps_valid_statement() {
-        let text = ".AR TEST1 0102 Z DH08/HG 5.0\n.A TEST1 0102 Z DH08/HG 6.0\n.G BAD\n";
+        let text = ".AR1 TEST1 0102 Z DH08/HG 5.0\n.A TEST1 0102 Z DH08/HG 6.0\n.G BAD\n";
         let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
         let bulletin = bulletin.expect("SHEF bulletin");
         assert_eq!(bulletin.observations.len(), 1);

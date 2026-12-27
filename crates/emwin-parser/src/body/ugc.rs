@@ -265,6 +265,13 @@ fn collect_ugc_candidate<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
+    // Indented advisory lists in forecast discussions end with a period, not a purge time.
+    if first_line.starts_with(char::is_whitespace)
+        && let Some(list) = first_line.trim().strip_suffix('.')
+        && expand_ugc_block(list).is_some()
+    {
+        return None;
+    }
     let mut combined = compact_ugc_text(first_line);
 
     while !has_ugc_expiration_suffix(&combined) {
@@ -759,6 +766,15 @@ IAC001-\n\
         assert!(sections.is_empty());
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].code, "invalid_ugc_format");
+    }
+
+    #[test]
+    fn indented_discussion_lists_do_not_consume_headers() {
+        let text = "     MEZ011-015>017-029>032.\n     High Wind Watch for\n     ANZ050>052-080-081.\nMEZ011-272100-\n";
+        let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].zones["ME"][0].id, 11);
     }
 
     #[test]

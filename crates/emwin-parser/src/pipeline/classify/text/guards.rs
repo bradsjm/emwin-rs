@@ -23,25 +23,27 @@ pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
 
 /// Detects whether an RR-series generic product carries a SHEF statement.
 pub(crate) fn looks_like_shef_text_product(afos: &str, body_text: &str) -> bool {
-    matches!(afos.get(..3), Some("RR6" | "RR7" | "RRA" | "RRM" | "RRS"))
-        && body_text.lines().any(|line| {
-            let trimmed = line.trim_start();
-            let mut chars = trimmed.chars();
-            if chars.next() != Some('.') {
-                return false;
-            }
-            let Some(kind) = chars.next() else {
-                return false;
-            };
-            if !matches!(kind.to_ascii_uppercase(), 'A' | 'B' | 'E') {
-                return false;
-            }
-            let next = chars.next();
-            next.is_none()
-                || next.is_some_and(|ch| ch.is_ascii_whitespace())
-                || matches!(next, Some('R' | 'r'))
-                || next.is_some_and(|ch| ch.is_ascii_digit())
-        })
+    matches!(
+        afos.as_bytes(),
+        [b'R', b'R', b'1'..=b'9' | b'A' | b'M' | b'S', ..]
+    ) && body_text.lines().any(|line| {
+        let trimmed = line.trim_start();
+        let mut chars = trimmed.chars();
+        if chars.next() != Some('.') {
+            return false;
+        }
+        let Some(kind) = chars.next() else {
+            return false;
+        };
+        if !matches!(kind.to_ascii_uppercase(), 'A' | 'B' | 'E') {
+            return false;
+        }
+        let next = chars.next();
+        next.is_none()
+            || next.is_some_and(|ch| ch.is_ascii_whitespace())
+            || matches!(next, Some('R' | 'r'))
+            || next.is_some_and(|ch| ch.is_ascii_digit())
+    })
 }
 
 /// Detects whether AFOS text resembles an FD bulletin.
