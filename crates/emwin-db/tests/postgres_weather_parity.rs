@@ -7,7 +7,14 @@ use emwin_service::{
     FileEventFilter, FileFilterInput, FilterFactsV1, ProductListQuery, SourceKind,
 };
 
-const CASES: [(&str, &[u8], u64); 5] = [
+const CASES: [(&str, &[u8], u64); 6] = [
+    (
+        "SMWMFL.TXT",
+        include_bytes!(
+            "../../emwin-parser/tests/fixtures/products/generic/special_marine_warning/SMWMFL.txt"
+        ),
+        1490319420,
+    ),
     (
         "SVSCTPPA.TXT",
         include_bytes!(
@@ -70,6 +77,10 @@ async fn scopes_agree_before_and_after_snapshot_and_persistence() {
             }};
         }
         match filename {
+            "SMWMFL.TXT" => {
+                verify!(true,marine_zone:"AMZ630",vtec_action:"NEW");
+                verify!(false,zone:"AMZ630");
+            }
             "SVSCTPPA.TXT" => {
                 verify!(true,county:"PAC013",vtec_action:"CAN",transmission:"operational");
                 verify!(false,county:"PAC013",vtec_action:"CON");

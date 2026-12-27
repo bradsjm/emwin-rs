@@ -22,9 +22,9 @@ fn geometry(code: &str, fire: bool) -> PersistResult<Option<Vec<u8>>> {
         .as_ref()
         .map_err(|e| PersistError::InvalidConfig(e.clone()))?
         .clone();
-    // Internally the parser marks marine and fire zones M and F. NWS uses Z.
+    // The fire catalog uses Z for areas marked F by the parser.
     let mut key = code.to_owned();
-    if matches!(key.as_bytes().get(2), Some(b'M' | b'F')) {
+    if key.as_bytes().get(2) == Some(&b'F') {
         key.replace_range(2..3, "Z");
     }
     if fire {
@@ -109,8 +109,8 @@ mod tests {
         for (code, fire) in [
             ("PAC013", false),
             ("IAZ001", false),
-            ("AMM650", false),
-            ("PZM900", false),
+            ("AMZ650", false),
+            ("PZZ900", false),
             ("WAZ658", true),
         ] {
             assert!(geometry(code, fire).unwrap().is_some(), "{code}");

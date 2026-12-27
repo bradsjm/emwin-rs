@@ -569,7 +569,8 @@ fn collect_ugc_rows(
             UgcBucketSpec {
                 area_kind: "marine_zone",
                 bucket: &section.marine_zones,
-                code_prefix: 'M',
+                // Marine bulletins and public product summaries use the NWS zone code.
+                code_prefix: 'Z',
             },
         ] {
             push_ugc_bucket(
