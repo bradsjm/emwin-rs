@@ -38,6 +38,20 @@ pub(super) async fn connect_pool(config: &PostgresConfig) -> PersistResult<PgPoo
         .connect_with(options)
         .await?;
 
+    // Refuse a populated legacy archive before SQLx can run older pending rebuilds.
+    let legacy: bool = sqlx::query_scalar(
+        "SELECT to_regclass('products') IS NOT NULL
+        AND to_regclass('incident_area_history') IS NULL",
+    )
+    .fetch_one(&pool)
+    .await?;
+    if legacy
+        && sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM products)")
+            .fetch_one(&pool)
+            .await?
+    {
+        return Err(PersistError::InvalidConfig("Weather history requires a fresh archive database. Keep the previous archive separate.".into()));
+    }
     super::MIGRATOR.run(&pool).await?;
     sqlx::query_scalar::<_, String>("SELECT postgis_version()")
         .fetch_one(&pool)
