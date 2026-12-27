@@ -964,6 +964,251 @@
     "latitude": 0.0,
     "longitude": 0.0
   },
+  "AMZ040": {
+    "name": "Caribbean N of 18N W of 85W including Yucatan Basin",
+    "latitude": 19.8353,
+    "longitude": -86.0853
+  },
+  "AMZ041": {
+    "name": "Caribbean N of 20N E of 85W",
+    "latitude": 20.8555,
+    "longitude": -81.7064
+  },
+  "AMZ042": {
+    "name": "Caribbean from 18N-20N between 80W-85W including Cayman Basin",
+    "latitude": 18.9974,
+    "longitude": -82.504
+  },
+  "AMZ043": {
+    "name": "Caribbean from 18N-20N between 76W-80W",
+    "latitude": 19.0145,
+    "longitude": -78.1419
+  },
+  "AMZ044": {
+    "name": "Caribbean approaches to the Windward Passage",
+    "latitude": 19.0297,
+    "longitude": -74.8135
+  },
+  "AMZ045": {
+    "name": "Gulf of Honduras",
+    "latitude": 16.9893,
+    "longitude": -86.5072
+  },
+  "AMZ046": {
+    "name": "Caribbean from 15N to 18N between 80W and 85W",
+    "latitude": 16.6224,
+    "longitude": -82.2981
+  },
+  "AMZ047": {
+    "name": "Caribbean from 15N to 18N between 76W and 80W",
+    "latitude": 16.4782,
+    "longitude": -78.0182
+  },
+  "AMZ048": {
+    "name": "Caribbean from 15N to 18N between 72W and 76W",
+    "latitude": 16.4924,
+    "longitude": -74.002
+  },
+  "AMZ049": {
+    "name": "Caribbean N of 15N between 68W and 72W",
+    "latitude": 16.4894,
+    "longitude": -69.95
+  },
+  "AMZ050": {
+    "name": "Caribbean N of 15N between 64W and 68W",
+    "latitude": 16.0,
+    "longitude": -66.0
+  },
+  "AMZ051": {
+    "name": "Offshore Waters Leeward Islands",
+    "latitude": 17.0118,
+    "longitude": -62.0058
+  },
+  "AMZ052": {
+    "name": "Tropical N Atlantic from 15N to 19N between 55W and 60W",
+    "latitude": 17.0,
+    "longitude": -57.5
+  },
+  "AMZ053": {
+    "name": "W Central Caribbean from 11N to 15N W of 80W",
+    "latitude": 12.9334,
+    "longitude": -81.6506
+  },
+  "AMZ054": {
+    "name": "Caribbean from 11N to 15N between 76W and 80W including Colombia Basin",
+    "latitude": 12.9935,
+    "longitude": -77.9996
+  },
+  "AMZ055": {
+    "name": "Caribbean from 11N to 15N between 72W and 76W",
+    "latitude": 13.2295,
+    "longitude": -74.134
+  },
+  "AMZ056": {
+    "name": "Caribbean S of 15N between 68W and 72W",
+    "latitude": 13.3941,
+    "longitude": -69.8959
+  },
+  "AMZ057": {
+    "name": "Caribbean S of 15N between 64W and 68W including Venezuela Basin",
+    "latitude": 12.8439,
+    "longitude": -66.007
+  },
+  "AMZ058": {
+    "name": "Offshore Waters Windward Islands including Trinidad and Tobago",
+    "latitude": 12.4431,
+    "longitude": -61.8169
+  },
+  "AMZ059": {
+    "name": "Tropical N Atlantic from 11N and 15N between 55W and 60W",
+    "latitude": 12.9997,
+    "longitude": -57.4961
+  },
+  "AMZ060": {
+    "name": "SW Caribbean S of 11N W of 80W",
+    "latitude": 10.1827,
+    "longitude": -81.4672
+  },
+  "AMZ061": {
+    "name": "SW Caribbean S of 11N E of 80W including the approaches to the Panama Canal",
+    "latitude": 10.1618,
+    "longitude": -77.7061
+  },
+  "AMZ062": {
+    "name": "Tropical N Atlantic from 7N and 11N between 55W and 60W",
+    "latitude": 9.1228,
+    "longitude": -57.3391
+  },
+  "AMZ063": {
+    "name": "Atlantic from 29N to 31N W of 77W",
+    "latitude": 30.0387,
+    "longitude": -78.5925
+  },
+  "AMZ064": {
+    "name": "Atlantic from 29N to 31N between 74W and 77W",
+    "latitude": 30.0037,
+    "longitude": -75.4999
+  },
+  "AMZ065": {
+    "name": "Atlantic from 29N to 31N between 70W and 74W",
+    "latitude": 30.002,
+    "longitude": -72.0013
+  },
+  "AMZ066": {
+    "name": "Atlantic from 29N to 31N between 65W and 70W",
+    "latitude": 30.0,
+    "longitude": -67.5
+  },
+  "AMZ067": {
+    "name": "Atlantic from 29N to 31N between 60W and 65W",
+    "latitude": 30.0,
+    "longitude": -62.5
+  },
+  "AMZ068": {
+    "name": "Atlantic from 29N to 31N between 55W and 60W",
+    "latitude": 30.0,
+    "longitude": -57.5
+  },
+  "AMZ069": {
+    "name": "Atlantic from 27N to 29N W of 77W",
+    "latitude": 28.0441,
+    "longitude": -78.198
+  },
+  "AMZ070": {
+    "name": "Atlantic from 27N to 29N between 74W and 77W",
+    "latitude": 28.0,
+    "longitude": -75.5
+  },
+  "AMZ071": {
+    "name": "Atlantic from 27N to 29N between 70W and 74W",
+    "latitude": 28.0,
+    "longitude": -72.0
+  },
+  "AMZ072": {
+    "name": "Atlantic from 27N to 29N between 65W and 70W",
+    "latitude": 28.0,
+    "longitude": -67.5
+  },
+  "AMZ073": {
+    "name": "Atlantic from 27N to 29N between 60W and 65W",
+    "latitude": 28.0,
+    "longitude": -62.5
+  },
+  "AMZ074": {
+    "name": "Atlantic from 27N to 29N between 55W and 60W",
+    "latitude": 28.0,
+    "longitude": -57.5
+  },
+  "AMZ075": {
+    "name": "Northern Bahamas from 24N to 27N",
+    "latitude": 25.2522,
+    "longitude": -77.3003
+  },
+  "AMZ076": {
+    "name": "Atlantic from 22N to 27N E of Bahamas to 70W",
+    "latitude": 26.0556,
+    "longitude": -73.0278
+  },
+  "AMZ077": {
+    "name": "Atlantic from 22N to 27N between 65W and 70W",
+    "latitude": 26.0,
+    "longitude": -67.5
+  },
+  "AMZ078": {
+    "name": "Atlantic from 25N to 27N between 60W and 65W",
+    "latitude": 26.0,
+    "longitude": -62.5
+  },
+  "AMZ079": {
+    "name": "Atlantic from 25N to 27N between 55W and 60W",
+    "latitude": 26.0,
+    "longitude": -57.5
+  },
+  "AMZ080": {
+    "name": "Central Bahamas including Cay Sal Bank",
+    "latitude": 23.052,
+    "longitude": -76.2734
+  },
+  "AMZ081": {
+    "name": "Atlantic from 22N to 25N E of Bahamas to 70W",
+    "latitude": 23.7111,
+    "longitude": -71.8665
+  },
+  "AMZ082": {
+    "name": "Atlantic from 22N to 25N between 65W and 70W",
+    "latitude": 23.5,
+    "longitude": -67.5
+  },
+  "AMZ083": {
+    "name": "Atlantic from 22N to 25N between 60W and 65W",
+    "latitude": 23.5,
+    "longitude": -62.5
+  },
+  "AMZ084": {
+    "name": "Atlantic from 22N to 25N between 55W and 60W",
+    "latitude": 23.5,
+    "longitude": -57.5
+  },
+  "AMZ085": {
+    "name": "Atlantic S of 22N W of 70W including approaches to the Windward Passage",
+    "latitude": 21.1413,
+    "longitude": -72.7941
+  },
+  "AMZ086": {
+    "name": "Atlantic S of 22N between 65W and 70W including Puerto Rico Trench",
+    "latitude": 20.6675,
+    "longitude": -67.5217
+  },
+  "AMZ087": {
+    "name": "Atlantic from 19N to 22N between 60W and 65W",
+    "latitude": 20.5428,
+    "longitude": -62.4311
+  },
+  "AMZ088": {
+    "name": "Atlantic from 19N to 22N between 55W and 60W",
+    "latitude": 20.5,
+    "longitude": -57.5
+  },
   "AMZ131": {
     "name": "Alligator River",
     "latitude": 35.8324,
@@ -1034,6 +1279,31 @@
     "latitude": 34.1398,
     "longitude": -76.6018
   },
+  "AMZ180": {
+    "name": "Waters from Currituck Beach Light to Oregon Inlet NC from 20 to 60 NM",
+    "latitude": 36.0167,
+    "longitude": -74.8319
+  },
+  "AMZ182": {
+    "name": "Waters from Oregon Inlet to Cape Hatteras NC from 20 to 60 NM",
+    "latitude": 35.4156,
+    "longitude": -74.6912
+  },
+  "AMZ184": {
+    "name": "Waters from Cape Hatteras to Ocracoke Inlet NC from 20 to 60 NM",
+    "latitude": 34.7592,
+    "longitude": -74.9877
+  },
+  "AMZ186": {
+    "name": "Waters from Ocracoke Inlet to Cape Lookout NC from 20 to 60 NM",
+    "latitude": 34.4033,
+    "longitude": -75.679
+  },
+  "AMZ188": {
+    "name": "Waters from Cape Lookout  to Surf City NC from 20 to 60 NM",
+    "latitude": 33.997,
+    "longitude": -76.4208
+  },
   "AMZ230": {
     "name": "Albemarle Sound",
     "latitude": 36.0352,
@@ -1084,10 +1354,25 @@
     "latitude": 33.1002,
     "longitude": -78.6653
   },
+  "AMZ280": {
+    "name": "Waters from Surf City NC to Little River Inlet SC from 20 to 60 NM",
+    "latitude": 33.5675,
+    "longitude": -77.3464
+  },
+  "AMZ284": {
+    "name": "Waters from Little River Inlet SC to South Santee River SC from 20 to 60 NM",
+    "latitude": 33.1015,
+    "longitude": -78.2879
+  },
   "AMZ330": {
     "name": "Charleston Harbor",
     "latitude": 32.7736,
     "longitude": -79.9025
+  },
+  "AMZ340": {
+    "name": "Charleston Harbor",
+    "latitude": 32.7734,
+    "longitude": -79.9028
   },
   "AMZ350": {
     "name": "Coastal waters from South Santee River to Edisto Beach SC out 20 nm",
@@ -1104,6 +1389,21 @@
     "latitude": 31.6166,
     "longitude": -80.9421
   },
+  "AMZ360": {
+    "name": "Coastal waters from South Santee River to Edisto Beach SC out 20 NM",
+    "latitude": 32.7026,
+    "longitude": -79.6015
+  },
+  "AMZ362": {
+    "name": "Coastal waters from Edisto Beach SC to Savannah GA out 20 NM",
+    "latitude": 32.1846,
+    "longitude": -80.4233
+  },
+  "AMZ364": {
+    "name": "Coastal waters from Savannah GA to Altamaha Sound GA out 20 nm, including Grays Reef National Marine Sanctuary",
+    "latitude": 31.6241,
+    "longitude": -80.9436
+  },
   "AMZ370": {
     "name": "Waters from South Santee River SC to Edisto Beach SC extending from 20 nm to 40 nm",
     "latitude": 32.5297,
@@ -1118,6 +1418,21 @@
     "name": "Waters from Savannah GA to Altamaha Sound GA extending from 20 nm to 60 nm",
     "latitude": 31.4712,
     "longitude": -80.4295
+  },
+  "AMZ380": {
+    "name": "Waters from South Santee River SC to Edisto Beach SC extending from 20 to 60 NM",
+    "latitude": 32.4763,
+    "longitude": -79.0663
+  },
+  "AMZ382": {
+    "name": "Waters from Edisto Beach SC to Savannah GA extending from 20 to 60 NM",
+    "latitude": 31.9465,
+    "longitude": -79.8947
+  },
+  "AMZ384": {
+    "name": "Waters from Savannah GA to Altamaha Sound GA extending from 20 to 60 NM",
+    "latitude": 31.4697,
+    "longitude": -80.4313
   },
   "AMZ450": {
     "name": "Coastal waters from Altamaha Sound to Fernandina Beach FL out 20 NM",
@@ -1289,6 +1604,16 @@
     "latitude": 43.687,
     "longitude": -68.1856
   },
+  "ANZ080": {
+    "name": "Waters from Eastport ME to Schoodic Point ME from 25 to 60 NM or the Hague Line",
+    "latitude": 43.7758,
+    "longitude": -67.6206
+  },
+  "ANZ081": {
+    "name": "Waters from Schoodic Point ME to Stonington ME from 25 to 60 NM",
+    "latitude": 43.5388,
+    "longitude": -68.1462
+  },
   "ANZ150": {
     "name": "Coastal Waters from Stonington ME to Port Clyde ME out 25 NM",
     "latitude": 43.8291,
@@ -1328,6 +1653,21 @@
     "name": "Waters from Cape Elizabeth ME to Merrimack River MA from 25 to 40 nm",
     "latitude": 43.0551,
     "longitude": -69.7926
+  },
+  "ANZ180": {
+    "name": "Waters from Stonington ME to Port Clyde ME from 25 to 60 NM",
+    "latitude": 43.3714,
+    "longitude": -68.6836
+  },
+  "ANZ182": {
+    "name": "Waters from Port Clyde ME to Cape Elizabeth ME from 25 to 60 NM",
+    "latitude": 43.2139,
+    "longitude": -69.2019
+  },
+  "ANZ184": {
+    "name": "Waters from Cape Elizabeth ME to Merrimack River MA from 25 to 60 NM",
+    "latitude": 43.0369,
+    "longitude": -69.7072
   },
   "ANZ230": {
     "name": "Boston Harbor",
@@ -1414,6 +1754,26 @@
     "latitude": 40.7124,
     "longitude": -71.0166
   },
+  "ANZ280": {
+    "name": "Ocean Waters from the Merrimack River to Plymouth from 40 to 60 NM",
+    "latitude": 42.5906,
+    "longitude": -69.4676
+  },
+  "ANZ281": {
+    "name": "Ocean Waters from Provincetown to Nantucket from 20 to 60 NM",
+    "latitude": 41.5073,
+    "longitude": -69.105
+  },
+  "ANZ282": {
+    "name": "Ocean Waters from Marthas Vineyard to Nantucket from 25 to 60 NM",
+    "latitude": 40.6108,
+    "longitude": -69.8698
+  },
+  "ANZ283": {
+    "name": "Ocean Waters from Montauk NY to Marthas Vineyard from 25 to 60 NM",
+    "latitude": 40.5663,
+    "longitude": -70.9199
+  },
   "ANZ331": {
     "name": "Long Island Sound East of New Haven CT/Port Jefferson NY to the Mouth of the Connecticut River",
     "latitude": 41.1272,
@@ -1473,6 +1833,21 @@
     "name": "Waters from Sandy Hook NJ to Fire Island Inlet out 20 to 40 nm",
     "latitude": 40.1112,
     "longitude": -73.3044
+  },
+  "ANZ380": {
+    "name": "Waters from Moriches Inlet NY to Montauk Point NY from 20 to 60 NM",
+    "latitude": 40.3002,
+    "longitude": -71.9323
+  },
+  "ANZ383": {
+    "name": "Waters from Fire Island Inlet NY to Moriches Inlet NY from 20 to 60 NM",
+    "latitude": 40.0561,
+    "longitude": -72.7431
+  },
+  "ANZ385": {
+    "name": "Waters from Sandy Hook NJ to Fire Island Inlet NY out 20 to 60 NM",
+    "latitude": 40.0264,
+    "longitude": -73.2332
   },
   "ANZ430": {
     "name": "Delaware Bay waters north of East Point NJ to Slaughter Beach DE",
@@ -1538,6 +1913,31 @@
     "name": "Waters from Cape May NJ to Fenwick Island DE out 20 to 40 nm",
     "latitude": 38.5248,
     "longitude": -74.4566
+  },
+  "ANZ480": {
+    "name": "Waters from Sandy Hook NJ to Manasquan Inlet NJ from 20 to 40 NM",
+    "latitude": 40.0489,
+    "longitude": -73.5601
+  },
+  "ANZ481": {
+    "name": "Waters from Manasquan Inlet NJ to Little Egg Inlet NJ from 20 to 60 NM",
+    "latitude": 39.5503,
+    "longitude": -73.3706
+  },
+  "ANZ482": {
+    "name": "Waters from Little Egg Inlet NJ to Great Egg Inlet NJ from 20 to 60 NM",
+    "latitude": 39.1221,
+    "longitude": -73.5931
+  },
+  "ANZ483": {
+    "name": "Waters from Great Egg Inlet NJ to Cape May NJ from 20 to 60 NM",
+    "latitude": 38.8414,
+    "longitude": -73.9124
+  },
+  "ANZ485": {
+    "name": "Waters from Cape May NJ to Fenwick Island DE from 20 to 60 NM",
+    "latitude": 38.4533,
+    "longitude": -74.2106
   },
   "ANZ530": {
     "name": "Chesapeake Bay north of Pooles Island MD",
@@ -1654,6 +2054,11 @@
     "latitude": 36.9562,
     "longitude": -76.4015
   },
+  "ANZ639": {
+    "name": "James River from JRB to HRBT, Including the Elizabeth River",
+    "latitude": 36.9434,
+    "longitude": -76.3967
+  },
   "ANZ650": {
     "name": "Coastal waters from Fenwick Island DE to Chincoteague VA out 20 nm",
     "latitude": 38.1864,
@@ -1703,6 +2108,121 @@
     "name": "Waters from NC VA border to Currituck Beach Light NC from 20 to 40 nm",
     "latitude": 36.3848,
     "longitude": -75.2854
+  },
+  "ANZ680": {
+    "name": "Waters from Fenwick Island DE to Chintoteague VA from 20 to 60 NM",
+    "latitude": 38.017,
+    "longitude": -74.4038
+  },
+  "ANZ682": {
+    "name": "Waters from Chincoteague VA to Parramore Island VA from 20 to 60 NM",
+    "latitude": 37.6085,
+    "longitude": -74.6963
+  },
+  "ANZ684": {
+    "name": "Waters from Parramore Island VA to Cape Charles Light VA from 20 to 60 NM",
+    "latitude": 37.2059,
+    "longitude": -75.0042
+  },
+  "ANZ686": {
+    "name": "Waters from Cape Charles Light to Virginia - North Carolina Border from 20 to 60 NM",
+    "latitude": 36.7751,
+    "longitude": -75.1331
+  },
+  "ANZ688": {
+    "name": "Waters from NC VA border to Currituck Beach Light NC from 20 to 60 NM",
+    "latitude": 36.389,
+    "longitude": -75.0195
+  },
+  "ANZ800": {
+    "name": "Gulf of Maine to the Hague Line",
+    "latitude": 42.7207,
+    "longitude": -68.1903
+  },
+  "ANZ805": {
+    "name": "Georges Bank between Cape Cod and 68W north of 1000 FM",
+    "latitude": 40.9985,
+    "longitude": -68.4505
+  },
+  "ANZ810": {
+    "name": "South of New England between the Great South Channel and Montauk Point to 1000 FM",
+    "latitude": 39.9963,
+    "longitude": -69.9901
+  },
+  "ANZ815": {
+    "name": "South of Long Island between Montauk Point and Sandy Hook to 1000 FM",
+    "latitude": 39.7421,
+    "longitude": -71.7414
+  },
+  "ANZ820": {
+    "name": "Hudson Canyon to Baltimore Canyon to 1000 FM",
+    "latitude": 38.8875,
+    "longitude": -72.939
+  },
+  "ANZ825": {
+    "name": "Baltimore Canyon to Cape Charles Light to 100 NM offshore",
+    "latitude": 37.353,
+    "longitude": -74.0672
+  },
+  "ANZ828": {
+    "name": "Cape Charles Light to Currituck Beach Light to 100 NM offshore",
+    "latitude": 36.2433,
+    "longitude": -74.2091
+  },
+  "ANZ830": {
+    "name": "Currituck Beach Light to Cape Hatteras to 100 NM offshore",
+    "latitude": 35.0964,
+    "longitude": -74.1079
+  },
+  "ANZ833": {
+    "name": "Cape Hatteras to Cape Fear to 100 NM Offshore.",
+    "latitude": 33.9999,
+    "longitude": -75.0148
+  },
+  "ANZ835": {
+    "name": "Cape Fear to 31N to 1000 FM",
+    "latitude": 32.0772,
+    "longitude": -77.8334
+  },
+  "ANZ900": {
+    "name": "Georges Bank between 68W and the Hague Line",
+    "latitude": 41.1965,
+    "longitude": -67.2767
+  },
+  "ANZ905": {
+    "name": "East of 69W to the Hague Line between 1000 FM and 39N",
+    "latitude": 39.7202,
+    "longitude": -66.9319
+  },
+  "ANZ910": {
+    "name": "East of 69W and south of 39N to 250 NM offshore",
+    "latitude": 38.2676,
+    "longitude": -67.796
+  },
+  "ANZ915": {
+    "name": "Between 1000FM and 38.5 N west of 69 W",
+    "latitude": 39.0449,
+    "longitude": -70.6412
+  },
+  "ANZ920": {
+    "name": "Baltimore Canyon to 69W east of 1000 FM and south of 38.5N to 250 NM offshore",
+    "latitude": 37.7611,
+    "longitude": -70.9018
+  },
+  "ANZ925": {
+    "name": "Baltimore Canyon to Hatteras Canyon between 100 NM and 250 NM offshore",
+    "latitude": 35.9585,
+    "longitude": -72.0569
+  },
+  "ANZ930": {
+    "name": "Hatteras Canyon to Cape Fear between 100 NM and 250 NM offshore",
+    "latitude": 33.6481,
+    "longitude": -72.9443
+  },
+  "ANZ935": {
+    "name": "Cape Fear to 31N east of 1000 FM to 250 NM offshore",
+    "latitude": 31.9686,
+    "longitude": -74.936
   },
   "ARZ000": {
     "name": "Any County",
@@ -5924,6 +6444,16 @@
     "latitude": 24.7152,
     "longitude": -81.7214
   },
+  "GMZ040": {
+    "name": "NW Gulf of America including Stetson Bank",
+    "latitude": 26.9942,
+    "longitude": -94.9385
+  },
+  "GMZ041": {
+    "name": "SW Louisiana Offshore Waters including Flower Garden Bank Marine Sanctuary",
+    "latitude": 27.2459,
+    "longitude": -92.5713
+  },
   "GMZ042": {
     "name": "Hawk Channel from Ocean Reef to Craig Key out to the reef",
     "latitude": 25.0562,
@@ -5938,6 +6468,36 @@
     "name": "Hawk Channel from west end of Seven Mile Bridge to Halfmoon Shoal out to the reef",
     "latitude": 24.5358,
     "longitude": -81.874
+  },
+  "GMZ045": {
+    "name": "W Central Gulf of America from 22N to 26N between 91W and 94W",
+    "latitude": 24.0,
+    "longitude": -92.5
+  },
+  "GMZ046": {
+    "name": "Central Gulf of America from 22N to 26N between 87W and 91W",
+    "latitude": 24.0,
+    "longitude": -89.0
+  },
+  "GMZ047": {
+    "name": "SE Gulf of America from 22N to 26N E of 87W including Straits of Florida",
+    "latitude": 24.1581,
+    "longitude": -84.9564
+  },
+  "GMZ048": {
+    "name": "SW Gulf of America S of 22N W of 94W",
+    "latitude": 20.4548,
+    "longitude": -95.4306
+  },
+  "GMZ049": {
+    "name": "Central Bay of Campeche",
+    "latitude": 20.2412,
+    "longitude": -93.0234
+  },
+  "GMZ050": {
+    "name": "E Bay of Campeche including Campeche Bank",
+    "latitude": 20.8272,
+    "longitude": -90.5815
   },
   "GMZ052": {
     "name": "Straits of Florida from Ocean Reef to Craig Key out 20 NM",
@@ -5958,6 +6518,21 @@
     "name": "Straits of Florida from Halfmoon Shoal to 20 NM west of Dry Tortugas out 20 NM",
     "latitude": 24.326,
     "longitude": -82.8898
+  },
+  "GMZ056": {
+    "name": "N Central Gulf of America Offshore Waters",
+    "latitude": 27.2456,
+    "longitude": -88.7861
+  },
+  "GMZ057": {
+    "name": "NE Gulf of America N of 26N E of 87W",
+    "latitude": 27.3821,
+    "longitude": -85.3184
+  },
+  "GMZ058": {
+    "name": "W Central Gulf of America from 22N to 26N W of 94W",
+    "latitude": 23.9352,
+    "longitude": -95.8107
   },
   "GMZ072": {
     "name": "Straits of Florida from Ocean Reef to Craig Key 20 to 60 NM out",
@@ -6134,20 +6709,40 @@
     "latitude": 28.6577,
     "longitude": -91.7011
   },
+  "GMZ529": {
+    "name": "Lake Maurepas",
+    "latitude": 30.2508,
+    "longitude": -90.5023
+  },
   "GMZ530": {
     "name": "Lake Pontchartrain and Lake Maurepas",
     "latitude": 30.1924,
     "longitude": -90.1731
+  },
+  "GMZ531": {
+    "name": "Lake Pontchartrain",
+    "latitude": 30.184,
+    "longitude": -90.1257
   },
   "GMZ532": {
     "name": "Mississippi Sound",
     "latitude": 30.2571,
     "longitude": -88.9966
   },
+  "GMZ533": {
+    "name": "Lake Salvador and Lake Cataouatche",
+    "latitude": 29.7236,
+    "longitude": -90.2219
+  },
   "GMZ534": {
     "name": "Lake Borgne",
     "latitude": 30.019,
     "longitude": -89.6555
+  },
+  "GMZ535": {
+    "name": "Breton Sound",
+    "latitude": 29.5772,
+    "longitude": -89.3925
   },
   "GMZ536": {
     "name": "Chandeleur Sound",
@@ -6159,15 +6754,40 @@
     "latitude": 29.579,
     "longitude": -89.3914
   },
+  "GMZ541": {
+    "name": "Terrebonne Bay",
+    "latitude": 29.1848,
+    "longitude": -90.4879
+  },
+  "GMZ543": {
+    "name": "Barataria Bay",
+    "latitude": 29.3653,
+    "longitude": -89.8797
+  },
   "GMZ550": {
     "name": "Coastal Waters from Port Fourchon LA to Lower Atchafalaya River LA out 20 nm",
     "latitude": 28.9745,
     "longitude": -90.7078
   },
+  "GMZ551": {
+    "name": "Coastal Waters from Port Fourchon LA to Lower Atchafalaya River LA out 20 nm",
+    "latitude": 28.9427,
+    "longitude": -90.7561
+  },
   "GMZ552": {
     "name": "Coastal waters from the Southwest Pass of the Mississippi River to Port Fourchon Louisiana out 20 NM",
     "latitude": 29.0066,
     "longitude": -89.7238
+  },
+  "GMZ553": {
+    "name": "Coastal waters from the Southwest Pass of the Mississippi River to Port Fourchon Louisiana out 20 NM",
+    "latitude": 28.9659,
+    "longitude": -89.6994
+  },
+  "GMZ554": {
+    "name": "Coastal Waters from Boothville LA to Southwest Pass of the Mississippi River out 20 nm",
+    "latitude": 29.0902,
+    "longitude": -88.9875
   },
   "GMZ555": {
     "name": "Coastal Waters from Boothville LA to Southwest Pass of the Mississippi River out 20 nm",
@@ -6274,10 +6894,20 @@
     "latitude": 29.924,
     "longitude": -84.0258
   },
+  "GMZ735": {
+    "name": "St. Andrews Bay Waterways",
+    "latitude": 30.1788,
+    "longitude": -85.6599
+  },
   "GMZ750": {
     "name": "Coastal waters from Okaloosa-Walton County Line to Mexico Beach out 20 NM",
     "latitude": 29.992,
     "longitude": -85.8786
+  },
+  "GMZ751": {
+    "name": "Coastal waters from Okaloosa-Walton County Line to Mexico Beach out 20 NM",
+    "latitude": 29.9799,
+    "longitude": -85.8928
   },
   "GMZ752": {
     "name": "Coastal Waters from Mexico Beach to Apalachicola out 20 NM",
@@ -17754,6 +18384,11 @@
     "latitude": 18.7058,
     "longitude": -155.3363
   },
+  "PHZ180": {
+    "name": "Hawaiian Offshore Waters",
+    "latitude": 20.7172,
+    "longitude": -157.4724
+  },
   "PKZ000": {
     "name": "Any Zone",
     "latitude": 0.0,
@@ -17818,6 +18453,61 @@
     "name": "Yakutat Bay",
     "latitude": 59.7479,
     "longitude": -139.7032
+  },
+  "PKZ311": {
+    "name": "Gulf of Alaska North of 57 Degrees North and East of 144 W",
+    "latitude": 57.7377,
+    "longitude": -141.9074
+  },
+  "PKZ312": {
+    "name": "Gulf of Alaska South of 57 Degrees North and East of 144 W",
+    "latitude": 55.9642,
+    "longitude": -140.5758
+  },
+  "PKZ351": {
+    "name": "Gulf of Alaska Offshore North of 57N and West of 144W",
+    "latitude": 57.8347,
+    "longitude": -146.8108
+  },
+  "PKZ352": {
+    "name": "Gulf of Alaska Offshore South of 57N North of 55N and West of 144W",
+    "latitude": 55.9624,
+    "longitude": -148.1238
+  },
+  "PKZ411": {
+    "name": "Bering Sea Offshore  West of 180 and East of the International Date Line",
+    "latitude": 55.8835,
+    "longitude": 177.0484
+  },
+  "PKZ412": {
+    "name": "Bering Sea Offshore 171W to 180 and North of 56N",
+    "latitude": 57.5223,
+    "longitude": -175.4995
+  },
+  "PKZ413": {
+    "name": "Bering Sea Offshore 171W to 180 and South of 56N",
+    "latitude": 54.7174,
+    "longitude": -175.7346
+  },
+  "PKZ414": {
+    "name": "Bering Sea Offshore East of 171W",
+    "latitude": 56.896,
+    "longitude": -167.6504
+  },
+  "PKZ500": {
+    "name": "Western US Arctic Offshore",
+    "latitude": 71.8611,
+    "longitude": -165.9835
+  },
+  "PKZ505": {
+    "name": "Central US Arctic Offshore",
+    "latitude": 73.4404,
+    "longitude": -157.5491
+  },
+  "PKZ510": {
+    "name": "Eastern US Arctic Offshore",
+    "latitude": 72.677,
+    "longitude": -146.4418
   },
   "PKZ641": {
     "name": "Dixon Entrance to Cape Decision out to 15 NM",
@@ -18089,6 +18779,11 @@
     "latitude": 60.376,
     "longitude": -153.8547
   },
+  "PKZ768": {
+    "name": "Unimak Pass",
+    "latitude": 54.2031,
+    "longitude": -165.4256
+  },
   "PKZ770": {
     "name": "Cape Sarichef to Nikoski Bering Side out to 15 NM",
     "latitude": 53.8595,
@@ -18323,6 +19018,111 @@
     "name": "Any County",
     "latitude": 0.0,
     "longitude": 0.0
+  },
+  "PMZ009": {
+    "name": "Mexico Border S to 30N to 60 NM offshore",
+    "latitude": 31.223,
+    "longitude": -116.9726
+  },
+  "PMZ011": {
+    "name": "East Pacific Within 270 NM S of 30N to Punta Eugenia",
+    "latitude": 28.7051,
+    "longitude": -117.6374
+  },
+  "PMZ013": {
+    "name": "Punta Eugenia to Cabo San Lazaro to 250 NM offshore",
+    "latitude": 25.4873,
+    "longitude": -115.6987
+  },
+  "PMZ014": {
+    "name": "Cabo San Lazaro to Cabo San Lucas to 250 nm offshore N of 20N",
+    "latitude": 22.0056,
+    "longitude": -112.8454
+  },
+  "PMZ016": {
+    "name": "From 17N to 20N between 110W and 115W, including the Revillagigedo Islands",
+    "latitude": 18.4993,
+    "longitude": -112.8016
+  },
+  "PMZ017": {
+    "name": "Northern Gulf of California",
+    "latitude": 30.0547,
+    "longitude": -113.5047
+  },
+  "PMZ019": {
+    "name": "Central Gulf of California",
+    "latitude": 27.0202,
+    "longitude": -111.0721
+  },
+  "PMZ021": {
+    "name": "Southern Gulf of California",
+    "latitude": 24.7385,
+    "longitude": -109.3566
+  },
+  "PMZ022": {
+    "name": "N of 20N and E of 110W including Entrance to the Gulf of California",
+    "latitude": 21.7796,
+    "longitude": -107.7657
+  },
+  "PMZ024": {
+    "name": "Colima and Jalisco out 300 nm offshore S of 20N and E of 110W",
+    "latitude": 18.1853,
+    "longitude": -107.3736
+  },
+  "PMZ025": {
+    "name": "Mexico - Michoachan and Guerrero to 250 NM offshore",
+    "latitude": 15.8382,
+    "longitude": -102.9289
+  },
+  "PMZ026": {
+    "name": "Oaxaca W of Puerto Angel out 250 nm",
+    "latitude": 14.1577,
+    "longitude": -99.3282
+  },
+  "PMZ028": {
+    "name": "Oaxaca E of Puerto Angel out 300 nm including the Gulf of Tehuantepec",
+    "latitude": 13.3696,
+    "longitude": -96.3014
+  },
+  "PMZ029": {
+    "name": "Offshore Chiapas E of 94W",
+    "latitude": 14.5109,
+    "longitude": -93.4013
+  },
+  "PMZ111": {
+    "name": "Guatemala and El Salvador to 250 NM offshore",
+    "latitude": 11.9042,
+    "longitude": -92.1288
+  },
+  "PMZ113": {
+    "name": "El Salvador to North Costa Rica Including the Gulfs of Fonseca and Papagayo",
+    "latitude": 10.0954,
+    "longitude": -88.5968
+  },
+  "PMZ115": {
+    "name": "North Costa Rica to West Panama to 250 NM offshore",
+    "latitude": 6.6618,
+    "longitude": -84.4744
+  },
+  "PMZ117": {
+    "name": "East Panama and Colombia Including Gulf of Panama",
+    "latitude": 4.6695,
+    "longitude": -79.6597
+  },
+  "PMZ119": {
+    "name": "Ecuador Including Gulf of Guayaquil to 250 NM offshore",
+    "latitude": -0.9455,
+    "longitude": -82.2093
+  },
+  "PMZ121": {
+    "name": "Ecuador between 250 and 500 NM Offshore",
+    "latitude": -0.8815,
+    "longitude": -86.3025
+  },
+  "PMZ123": {
+    "name": "Offshore Galapagos Islands",
+    "latitude": -0.892,
+    "longitude": -90.4254
   },
   "PMZ151": {
     "name": "Guam Coastal Waters",
@@ -18769,6 +19569,16 @@
     "latitude": 33.5355,
     "longitude": -119.7735
   },
+  "PZZ740": {
+    "name": "Coastal Waters from San Mateo Point to the Mexican Border and out to 10 nm",
+    "latitude": 32.9414,
+    "longitude": -117.4094
+  },
+  "PZZ745": {
+    "name": "Waters from San Mateo point to the Mexican Border Extending 10 to 60 nm out including San Clemente Island",
+    "latitude": 32.8539,
+    "longitude": -117.949
+  },
   "PZZ750": {
     "name": "Coastal Waters from San Mateo Point to the Mexican Border and out to 30 nm",
     "latitude": 32.9324,
@@ -18778,6 +19588,101 @@
     "name": "Waters from San Mateo point to the Mexican Border Extending 30 to 60 nm out including San Clemente Island",
     "latitude": 32.8057,
     "longitude": -118.1241
+  },
+  "PZZ800": {
+    "name": "Cape Flattery to Cape Shoalwater between 60 NM and 150 NM offshore",
+    "latitude": 47.5947,
+    "longitude": -126.9189
+  },
+  "PZZ805": {
+    "name": "Cape Shoalwater to Cape Lookout between 60 NM and 150 NM offshore",
+    "latitude": 45.9189,
+    "longitude": -126.3375
+  },
+  "PZZ810": {
+    "name": "Cape Lookout to Florence, OR between 60 NM and 150 NM offshore",
+    "latitude": 44.5287,
+    "longitude": -126.3446
+  },
+  "PZZ815": {
+    "name": "Florence, OR to Point St. George between 60 NM and 150 NM offshore",
+    "latitude": 42.8893,
+    "longitude": -126.6655
+  },
+  "PZZ820": {
+    "name": "Point St. George to Point Arena between 60 NM and 150 NM offshore",
+    "latitude": 40.2889,
+    "longitude": -126.3613
+  },
+  "PZZ825": {
+    "name": "Point Arena to Pigeon Point between 60 NM and 150 NM offshore",
+    "latitude": 37.9372,
+    "longitude": -125.3887
+  },
+  "PZZ830": {
+    "name": "Pigeon Point to Point Piedras Blancas between 60 NM and 150 NM offshore",
+    "latitude": 36.321,
+    "longitude": -124.2301
+  },
+  "PZZ835": {
+    "name": "Point Piedras Blancas to Santa Cruz Island, CA between 60 NM and 150 NM offshore",
+    "latitude": 34.541,
+    "longitude": -122.8842
+  },
+  "PZZ840": {
+    "name": "Santa Cruz Island, CA to San Clemente Island, CA between 60 NM and 150 NM offshore",
+    "latitude": 32.5989,
+    "longitude": -120.256
+  },
+  "PZZ900": {
+    "name": "Cape Flattery to Cape Shoalwater between 150 NM and 250 NM offshore",
+    "latitude": 47.6233,
+    "longitude": -129.3384
+  },
+  "PZZ905": {
+    "name": "Cape Shoalwater to Cape Lookout between 150 NM and 250 NM offshore",
+    "latitude": 45.919,
+    "longitude": -128.6552
+  },
+  "PZZ910": {
+    "name": "Cape Lookout to Florence, OR between 150 NM and 250 NM offshore",
+    "latitude": 44.5387,
+    "longitude": -128.5837
+  },
+  "PZZ915": {
+    "name": "Florence, OR to Point St. George between 150 NM and 250 NM offshore",
+    "latitude": 42.8895,
+    "longitude": -128.8492
+  },
+  "PZZ920": {
+    "name": "Point St. George to Point Arena between 150 NM and 250 NM offshore",
+    "latitude": 40.2048,
+    "longitude": -128.4979
+  },
+  "PZZ925": {
+    "name": "Point Arena to Pigeon Point between 150 NM and 250 NM offshore",
+    "latitude": 37.7108,
+    "longitude": -127.4812
+  },
+  "PZZ930": {
+    "name": "Pigeon Point to Point Piedras Blancas between 150 NM and 250 NM offshore",
+    "latitude": 36.0182,
+    "longitude": -126.2475
+  },
+  "PZZ935": {
+    "name": "Point Piedras Blancas to Santa Cruz Island, CA between 150 NM and 250 NM offshore",
+    "latitude": 34.1584,
+    "longitude": -124.8594
+  },
+  "PZZ940": {
+    "name": "Santa Cruz Island, CA to 120W between 150 NM and 250 NM offshore",
+    "latitude": 31.6985,
+    "longitude": -122.2667
+  },
+  "PZZ945": {
+    "name": "San Clemente Island, CA to 30N from 60 NM offshore west to 120W",
+    "latitude": 30.7536,
+    "longitude": -118.6468
   },
   "RIZ000": {
     "name": "Any County",

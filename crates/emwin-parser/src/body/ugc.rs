@@ -265,9 +265,8 @@ fn collect_ugc_candidate<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
-    // Indented advisory lists in forecast discussions end with a period, not a purge time.
-    if first_line.starts_with(char::is_whitespace)
-        && let Some(list) = first_line.trim().strip_suffix('.')
+    // Advisory lists in discussions end with a period, not a purge time.
+    if let Some(list) = first_line.trim().strip_suffix('.')
         && expand_ugc_block(list).is_some()
     {
         return None;
@@ -769,8 +768,17 @@ IAC001-\n\
     }
 
     #[test]
-    fn indented_discussion_lists_do_not_consume_headers() {
-        let text = "     MEZ011-015>017-029>032.\n     High Wind Watch for\n     ANZ050>052-080-081.\nMEZ011-272100-\n";
+    fn marine_zone_has_current_nws_metadata() {
+        let sections = parse_ugc_sections("GMZ751-752-755-281000-", test_valid_time());
+        let first = &sections[0].marine_zones["GM"][0];
+        assert_eq!(first.id,751);
+        assert!(first.name.as_deref().unwrap().contains("Mexico Beach"));
+        assert!(first.lat.unwrap()>29. && first.lon.unwrap() < -85.);
+    }
+
+    #[test]
+    fn discussion_lists_do_not_consume_headers() {
+        let text = "     MEZ011-015>017-029>032.\n     High Wind Watch for\n     ANZ050>052-080-081.\nGAZ005>009-013>016.\nMEZ011-272100-\n";
         let (sections, issues) = parse_ugc_sections_with_issues(text, test_valid_time());
         assert!(issues.is_empty(), "{issues:?}");
         assert_eq!(sections.len(), 1);

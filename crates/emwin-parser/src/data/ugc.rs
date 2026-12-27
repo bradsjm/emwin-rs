@@ -10,7 +10,7 @@ pub const UGC_COUNTY_SOURCE_PATH: &str = "crates/emwin-parser/data/ugc_counties.
 pub const UGC_ZONE_SOURCE_PATH: &str = "crates/emwin-parser/data/ugc_zones.json";
 pub const UGC_COUNTY_ENTRY_COUNT: usize = 3327;
 /// Public, marine and retained historical codes including the April 2026 NWS additions.
-pub const UGC_ZONE_ENTRY_COUNT: usize = 4770;
+pub const UGC_ZONE_ENTRY_COUNT: usize = 4951;
 
 #[derive(Debug, Deserialize)]
 struct RawUgcLocationEntry {

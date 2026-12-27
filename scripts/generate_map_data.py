@@ -88,8 +88,8 @@ def main():
     zones = {"public": {}, "fire": {}}
     for source, digest in SOURCES.items():
         for key, geometry, row in records(source, digest):
-            if source.startswith(("WSOM/z_", "WSOM/fz")):
-                # The two editions have separate names and representative locations.
+            if source.startswith("WSOM/"):
+                # Public, coastal and offshore forecasts share the non-fire lookup.
                 catalog = zones["fire" if key.startswith("fire/") else "public"]
                 catalog.setdefault(key.removeprefix("fire/"), {
                     "name": row.NAME, "latitude": row.LAT, "longitude": row.LON,
