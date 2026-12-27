@@ -574,8 +574,14 @@ pub(crate) fn classify_text_spc_outlook(
         &SPC_OUTLOOK_TEXT_SPEC,
         |context| {
             parsed(
-                parse_spc_outlook_bulletin(context.body_text, Some(context.header.afos.as_str()))
-                    .ok_or(SupportedFamilyFailure::ParseFailure)?,
+                parse_spc_outlook_bulletin(
+                    context.body_text,
+                    Some(context.header.afos.as_str()),
+                    context
+                        .reference_time
+                        .unwrap_or(context.source_reference_time),
+                )
+                .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
         |parts, bulletin, _issues| {

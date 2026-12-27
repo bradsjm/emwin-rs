@@ -5,6 +5,7 @@ use crate::geo::{
     LongitudeHemisphere, decode_packed_longitude, polygon_is_degenerate, polygon_self_intersects,
     valid_geo_coordinate,
 };
+use chrono::{DateTime, TimeDelta, Utc};
 use regex::Regex;
 use serde::Serialize;
 use std::sync::LazyLock;
@@ -37,9 +38,11 @@ pub struct SpcOutlookDay {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub valid_from: Option<String>,
+    /// Inclusive UTC start of this forecast day.
+    pub valid_from: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub valid_to: Option<String>,
+    /// Exclusive UTC end of this forecast day.
+    pub valid_to: Option<DateTime<Utc>>,
     pub outlooks: Vec<SpcOutlookArea>,
 }
 
@@ -59,6 +62,7 @@ struct AttributedArea {
 pub(crate) fn parse_spc_outlook_bulletin(
     text: &str,
     afos: Option<&str>,
+    reference: DateTime<Utc>,
 ) -> Option<SpcOutlookBulletin> {
     let normalized = text.replace('\r', "");
     let compact = normalized.trim().to_string();
@@ -74,27 +78,48 @@ pub(crate) fn parse_spc_outlook_bulletin(
     } else {
         SpcOutlookFormat::Points
     };
-    let (valid_from, valid_to) = VALID_RE
-        .captures(&compact)
-        .map(|captures| {
-            (
-                captures
-                    .name("from")
-                    .map(|value| value.as_str().to_string()),
-                captures.name("to").map(|value| value.as_str().to_string()),
+    // Resolve the envelope against issuance, including month and year boundaries.
+    let window = VALID_RE.captures(&compact).and_then(|captures| {
+        // Both captures consist of exactly six ASCII digits and the UTC suffix.
+        let instant = |s: &str| {
+            crate::time::resolve_day_time_nearest(
+                reference,
+                s[..2].parse().ok()?,
+                s[2..4].parse().ok()?,
+                s[4..6].parse().ok()?,
             )
-        })
-        .unwrap_or((None, None));
+        };
+        // SPC lists the entire range once, before the daily sections.
+        let start = instant(&captures["from"])?;
+        // Do not derive a daily forecast from an inverted period.
+        let end = instant(&captures["to"])?;
+        (start < end).then_some((start, end))
+    });
 
     let areas = parse_outlook_areas(&compact, &product_days);
     let mut days: Vec<SpcOutlookDay> = product_days
         .iter()
-        .map(|&day| SpcOutlookDay {
-            day,
-            cycle: None,
-            valid_from: valid_from.clone(),
-            valid_to: valid_to.clone(),
-            outlooks: Vec::new(),
+        .enumerate()
+        .map(|(offset, &day)| {
+            // Only multiday products split at successive 24-hour boundaries.
+            let validity = window.and_then(|(start, end)| {
+                // Single-day forecasts can be shorter than 24 hours.
+                let from = start.checked_add_signed(TimeDelta::days(offset as i64))?;
+                // Clip the last day to the stated end of the product.
+                let to = if product_days.len() == 1 {
+                    end
+                } else {
+                    end.min(from.checked_add_signed(TimeDelta::days(1))?)
+                };
+                (from < to).then_some((from, to))
+            });
+            SpcOutlookDay {
+                day,
+                cycle: None,
+                valid_from: validity.map(|v| v.0),
+                valid_to: validity.map(|v| v.1),
+                outlooks: Vec::new(),
+            }
         })
         .collect();
     for attributed in areas {
@@ -413,7 +438,13 @@ static THRESHOLD_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 #[cfg(test)]
 mod tests {
-    use super::{SpcOutlookFormat, SpcOutlookKind, parse_spc_outlook_bulletin};
+    use super::{SpcOutlookFormat, SpcOutlookKind};
+    fn parse_spc_outlook_bulletin(
+        text: &str,
+        afos: Option<&str>,
+    ) -> Option<super::SpcOutlookBulletin> {
+        super::parse_spc_outlook_bulletin(text, afos, "2026-03-05T00:00:00Z".parse().unwrap())
+    }
 
     #[test]
     fn parses_convective_points_product_with_western_longitude_recovery() {
@@ -478,8 +509,14 @@ SEVERE WEATHER OUTLOOK POINTS DAY 5
             (32.22, -90.14)
         );
         for day in &bulletin.days {
-            assert_eq!(day.valid_from.as_deref(), Some("091200Z"));
-            assert_eq!(day.valid_to.as_deref(), Some("141200Z"));
+            assert_eq!(
+                day.valid_from.unwrap().format("%d%H%MZ").to_string(),
+                format!("{:02}1200Z", day.day + 5)
+            );
+            assert_eq!(
+                day.valid_to.unwrap().format("%d%H%MZ").to_string(),
+                format!("{:02}1200Z", day.day + 6)
+            );
         }
     }
 
@@ -663,7 +700,13 @@ VALID TIME 071300Z - 081200Z
                 .iter()
                 .any(|area| area.threshold == "SIGN" && !area.polygons.is_empty())
         );
-        assert_eq!(month.days[0].valid_from.as_deref(), Some("011200Z"));
-        assert_eq!(month.days[0].valid_to.as_deref(), Some("021200Z"));
+        assert_eq!(
+            month.days[0].valid_from.unwrap().to_rfc3339(),
+            "2026-03-01T12:00:00+00:00"
+        );
+        assert_eq!(
+            month.days[0].valid_to.unwrap().to_rfc3339(),
+            "2026-03-02T12:00:00+00:00"
+        );
     }
 }
