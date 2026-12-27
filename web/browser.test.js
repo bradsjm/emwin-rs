@@ -1,0 +1,258 @@
+import { test, expect, beforeAll, afterAll } from 'bun:test'
+import { chromium } from 'playwright-core'
+import { productShapes } from './geometry.js'
+import { identity, matches } from './weather.js'
+
+let server,
+  upstream,
+  browser,
+  origin,
+  archiveError = false
+const enc = new TextEncoder(),
+  feeds = {},
+  reads = [],
+  errors = []
+const key = { office: 'KOUN', phenomena: 'TO', significance: 'W', etn: 42, event_year: 2026 }
+const sampleFeature = {
+  type: 'Feature',
+  id: identity(key),
+  geometry: {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [-98, 35],
+        [-97, 36],
+        [-96, 35],
+        [-98, 35],
+      ],
+    ],
+  },
+  properties: {
+    incident: key,
+    office: 'KOUN',
+    product_id: 3,
+    source_timestamp_utc: 1750000000,
+    weather: { areas: [{ ugc_code: 'OKC027', action: 'NEW' }] },
+  },
+}
+beforeAll(async () => {
+  upstream = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url),
+        path = url.pathname.split('/').at(-1)
+      if (url.pathname.includes('/streams/')) {
+        return new Response(
+          new ReadableStream({
+            start(ctrl) {
+              feeds[path] = ctrl
+              ctrl.enqueue(enc.encode(': open\n\n'))
+            },
+          }),
+          { headers: { 'Content-Type': 'text/event-stream' } },
+        )
+      }
+      reads.push(url)
+      if (archiveError) return new Response(null, { status: 503 })
+      if (path === 'products')
+        return Response.json({
+          items: [{ product_id: 4, title: 'Observed wind', source_timestamp_utc: 1750000000 }],
+        })
+      if (path === '4')
+        return Response.json({
+          product: {
+            filename: 'SVR.txt',
+            title: 'Observed wind',
+            product_id: 4,
+            source_timestamp_utc: 1750000000,
+            product_json: {
+              issues: [{ code: 'partial', message: '<b>parser text</b>', line: 'bad source line' }],
+            },
+          },
+        })
+      if (path === 'raw') return new Response(null, { status: 404 })
+      if (path === 'summary')
+        return Response.json({
+          active_incident_count: 1,
+          active_incidents_by_phenomena: [],
+          top_offices: [],
+          top_states: [],
+        })
+      return Response.json({ features: path === 'warnings' ? [sampleFeature] : [] })
+    },
+  })
+  server = Bun.spawn(['bun', 'server.js'], {
+    stdout: 'pipe',
+    env: { ...process.env, PORT: '0', EMWIN_API: upstream.url.origin },
+  })
+  const { value } = await server.stdout.getReader().read()
+  origin = new TextDecoder().decode(value).split(' ').at(-1).trim()
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM || '/usr/bin/chromium',
+    args: ['--no-sandbox'],
+  })
+})
+afterAll(async () => {
+  await browser?.close()
+  server?.kill()
+  upstream?.stop(true)
+  expect(errors).toEqual([])
+})
+async function open(url = '?mode=demo', width = 1366) {
+  const p = await browser.newPage({ viewport: { width, height: 830 } })
+  p.setDefaultTimeout(4500)
+  p.on('pageerror', (e) => errors.push(e.message))
+  await p.goto(origin + url)
+  return p
+}
+const click = (p, name) => p.getByRole('button', { name, exact: true }).first().click()
+const see = (p, text) => p.getByText(text, { exact: false }).first().waitFor()
+test('geometry uses lat-lon, closes rings and never invents a county position', () => {
+  const points = [
+    [35, -98],
+    [35, -97],
+    [36, -98],
+  ]
+  const from = (body) => productShapes({ product_json: { body } })
+  expect(from({ latlon: [{ points }] })[0].geometry.coordinates[0]).toEqual([
+    [-98, 35],
+    [-97, 35],
+    [-98, 36],
+    [-98, 35],
+  ])
+  expect(from({ segments: [{ ugc_sections: [{ counties: { OK: [{ lat: 0, lon: 0 }] } }] }] })).toEqual([])
+  expect(
+    from({ segments: [{ polygons: [{ points }], time_mot_loc: [{ points: [[35, -97]] }] }] }).map(
+      (f) => f.geometry.type,
+    ),
+  ).toEqual(['Polygon', 'Point'])
+  expect(
+    productShapes({
+      product_json: {
+        artifact: { data: { days: [{ day: 2, outlooks: [{ threshold: 'SLGT', polygons: [{ points }] }] }] } },
+      },
+    })[0].properties.label,
+  ).toContain('SLGT')
+  expect(matches(sampleFeature, { state: 'OK', office: 'OUN', hazard: 'TO' })).toBe(true)
+  expect(matches(sampleFeature, { state: 'KS' })).toBe(false)
+  expect(identity(key)).not.toBe(identity({ ...key, event_year: 2027 }))
+})
+test('map, partial cancellation, issue line, raw source, download and deep link', async () => {
+  const p = await open()
+  await p.locator('.item').first().click()
+  await click(p, 'Earlier bulletin')
+  await see(p, 'CAN cancelled')
+  await click(p, 'Areas')
+  expect(await p.locator('#workspace').innerText()).not.toContain('OKC049')
+  await click(p, 'Timeline')
+  await p.locator('.timeline.chosen .item').click()
+  await click(p, 'Issues')
+  await see(p, 'OKC027-087-')
+  await click(p, 'Geometry')
+  await p.locator('.inset canvas').first().waitFor()
+  await click(p, 'Raw')
+  await see(p, 'EXERCISE ONLY')
+  const download = p.waitForEvent('download')
+  await p.getByRole('link', { name: /Download/ }).click()
+  expect((await download).suggestedFilename()).toContain('3101')
+  await p.reload()
+  await see(p, 'EXERCISE ONLY')
+  await click(p, 'Incident')
+  await see(p, 'CAN cancelled')
+  await p.close()
+}, 20000)
+test('hotspot, filtering, time controls, viewport search, layers and mobile navigation', async () => {
+  const p = await open('?mode=demo', 390)
+  await see(p, 'Tornado warning')
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
+  await click(p, 'Hotspots')
+  await p.locator('.item').first().click()
+  await see(p, 'Observed reports')
+  await click(p, 'All hotspots')
+  await click(p, 'All')
+  await click(p, 'Reset map')
+  await click(p, 'Map filters')
+  await p.locator('[name=hazard]').selectOption('TO')
+  await click(p, 'Apply filters')
+  await see(p, 'Tornado warning')
+  expect(await p.locator('.item').allTextContents()).not.toContainEqual(
+    expect.stringContaining('thunderstorm'),
+  )
+  await click(p, 'Map filters')
+  await click(p, 'Reset')
+  await click(p, 'Map layers')
+  await p.getByLabel('Warnings', { exact: true }).uncheck()
+  await click(p, 'Close controls')
+  expect(await p.locator('.item').allTextContents()).not.toContainEqual(
+    expect.stringContaining('Tornado warning'),
+  )
+  await click(p, '15m')
+  await click(p, 'Window')
+  await p.getByLabel('Forecast lead time').selectOption('24')
+  await click(p, 'Close time controls')
+  await p.locator('.search input').fill('35.7,-97')
+  await p.keyboard.press('Enter')
+  await p.waitForURL(/view=35\.7/)
+  await p.reload()
+  await see(p, 'Demo')
+  await p.locator('.place span').first().waitFor()
+  expect(new URL(p.url()).searchParams.get('view')).toStartWith('35.7')
+  await click(p, 'Products')
+  await click(p, 'Next page')
+  await see(p, 'Page 2')
+  await p.locator('.item').first().click()
+  await click(p, 'Back')
+  await see(p, 'Page 2')
+  await p.locator('header nav button').nth(1).click()
+  await click(p, 'Search')
+  await p.locator('input[name=etn]').fill('42')
+  await click(p, 'Apply search')
+  await see(p, 'KOUN/TO/W/42/2026')
+  await p.close()
+}, 20000)
+test('SSE refresh, freeze, recovery, API errors, filters and optional geometry', async () => {
+  const p = await open('')
+  await see(p, 'Tornado warning')
+  await waitForLive(p)
+  const refreshed = p.waitForResponse((r) => r.url().includes('/summary?'), { timeout: 7000 })
+  feeds.incidents.enqueue(enc.encode('event: warning\ndata: {"message":"Missing changes"}\n\n'))
+  await see(p, 'Missing changes')
+  await refreshed
+  await click(p, 'Dismiss warning')
+  feeds.products.close()
+  await see(p, 'Reconnecting')
+  await waitForLive(p)
+  await click(p, 'Pause live')
+  await see(p, 'Paused')
+  await p.locator('progress').waitFor({ state: 'hidden' })
+  expect(reads.some((u) => u.searchParams.has('active_at'))).toBe(true)
+  await click(p, 'Resume live')
+  await waitForLive(p)
+  archiveError = true
+  await click(p, 'Refresh')
+  await see(p, 'Archive unavailable')
+  archiveError = false
+  await click(p, 'Retry')
+  await see(p, 'Tornado warning')
+  await click(p, 'Products')
+  await click(p, 'Search')
+  await p.locator('[name=office]').fill('oun')
+  await p.getByLabel('Within a radius').check()
+  for (const [name, v] of Object.entries({ lat: '35', lon: '-97', distance_miles: '10' }))
+    await p.locator('[name=' + name + ']').fill(v)
+  const filtered = p.waitForResponse((r) => r.url().includes('office=OUN'))
+  await click(p, 'Apply search')
+  expect(new URL((await filtered).url()).searchParams.get('distance_miles')).toBe('10')
+  await p.locator('.item').first().click()
+  await click(p, 'Geometry')
+  await see(p, 'No mapped geometry')
+  await click(p, 'Issues')
+  await see(p, '<b>parser text</b>')
+  await click(p, 'Raw')
+  await see(p, 'Not found')
+  await p.close()
+}, 30000)
+async function waitForLive(p) {
+  await p.getByRole('button', { name: 'Live', exact: true }).waitFor({ timeout: 9000 })
+}

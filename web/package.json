@@ -1,0 +1,22 @@
+{
+  "name": "emwin-map",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.js",
+    "start": "bun run build && bun server.js",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "6.0.1",
+    "leaflet": "1.9.4",
+    "lucide": "1.96.0",
+    "preact": "11.3.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1",
+    "topojson-client": "3.1.0",
+    "us-atlas": "3.0.1",
+    "world-atlas": "2.0.2"
+  }
+}
