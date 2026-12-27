@@ -622,11 +622,10 @@ pub(crate) fn classify_text_spc_outlook(
 pub(crate) fn classify_text_rwr(
     context: &TextClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
-    if !matches_routed_text_family(
-        context,
-        TextProductRouting::Generic,
-        looks_like_rwr_text_product,
-    ) {
+    // MAROBS has no catalog PIL. Only its observed roundup layout qualifies.
+    if !(context.has_routing(TextProductRouting::Generic) || context.header.afos == "MAROBS")
+        || !looks_like_rwr_text_product(&context.header.afos, context.body_text)
+    {
         return None;
     }
     let title = context.title.unwrap_or(RWR_TEXT_SPEC.title);

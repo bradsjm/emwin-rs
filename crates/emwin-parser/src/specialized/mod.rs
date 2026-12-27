@@ -57,7 +57,7 @@ pub use mcd::{McdBulletin, McdCenter, McdMostProbableTags};
 pub use metar::{MetarBulletin, MetarReport, MetarReportKind, MetarSkyCondition, MetarWind};
 pub use mos::{MosBulletin, MosForecastRow, MosSection};
 pub use pirep::{PirepBulletin, PirepKind, PirepReport};
-pub use rwr::{RwrBulletin, RwrObservation, RwrSection, RwrWind};
+pub use rwr::{RwrBulletin, RwrMarineObservation, RwrObservation, RwrSection, RwrWind};
 pub use saw::{SawAction, SawBulletin};
 pub use sel::SelBulletin;
 pub use shef::{ShefBulletin, ShefFormat, ShefObservation, ShefValue};

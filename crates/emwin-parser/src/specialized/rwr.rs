@@ -1,5 +1,9 @@
 //! Parsing for Regional Weather Roundup (RWR) observation tables.
 
+mod marine;
+use marine::MarineLayout;
+pub use marine::RwrMarineObservation;
+
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use regex::Regex;
 use serde::Serialize;
@@ -40,6 +44,9 @@ pub struct RwrSection {
     pub ugc_codes: Vec<String>,
     /// Station observations in source order.
     pub observations: Vec<RwrObservation>,
+    /// Marine station and buoy reports use separate columns and units.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub marine_observations: Vec<RwrMarineObservation>,
 }
 
 /// One station observation row from a roundup table.
@@ -64,7 +71,7 @@ pub struct RwrObservation {
     pub wind: Option<RwrWind>,
     /// Sea-level pressure in inches of mercury.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pressure_inhg: Option<f32>,
+    pub pressure_inhg: Option<f64>,
     /// Pressure tendency code (`F`, `R`, or `S`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pressure_tendency: Option<String>,
@@ -83,12 +90,12 @@ pub struct RwrWind {
     /// Compass direction or `VRB` when reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub direction: Option<String>,
-    /// Sustained wind speed in knots.
+    /// Sustained wind speed in miles per hour.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub speed_kt: Option<u16>,
-    /// Gust speed in knots when reported.
+    pub speed_mph: Option<u16>,
+    /// Gust speed in miles per hour when reported.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub gust_kt: Option<u16>,
+    pub gust_mph: Option<u16>,
 }
 
 /// Parses a roundup body and retains non-fatal row and timestamp issues.
@@ -105,53 +112,127 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
     let mut pending_name: Option<String> = None;
     let mut pending_ugc_header: Option<String> = None;
     let mut pending_ugc_codes: Vec<String> = Vec::new();
-    let mut in_table = false;
+    // Select the layout at each header even without a section delimiter.
+    let mut table = None;
+    // Look ahead for wrapped lists and consecutive table headings.
+    let mut lines = normalized.lines().peekable();
+    // Keep explanatory paragraphs out of section titles.
     let mut in_note = false;
-
-    for raw_line in normalized.lines() {
+    while let Some(raw_line) = lines.next() {
+        // Keep original spacing for column decoding.
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
             in_note = false;
             continue;
         }
         if trimmed.starts_with("$$") {
-            in_table = false;
+            in_note = false;
+            table = None;
+            pending_ugc_header = None;
+            pending_ugc_codes.clear();
+            pending_name = None;
+            continue;
+        }
+        if looks_like_ugc_header(trimmed) {
+            table = None;
+            pending_name = None;
+            // Join wrapped zone lists through their six-digit purge time.
+            let mut header = trimmed.to_string();
+            while !header
+                .rsplit('-')
+                .nth(1)
+                .is_some_and(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_digit()))
+                && let Some(next) = lines.next_if(|l| {
+                    l.trim().ends_with('-')
+                        && l.trim().bytes().all(|b| {
+                            b.is_ascii_digit() || b.is_ascii_uppercase() || matches!(b, b'-' | b'>')
+                        })
+                })
+            {
+                header.push_str(next.trim());
+            }
+            pending_ugc_codes.clear();
+            pending_ugc_header = None;
+            if let Some(codes) = parse_ugc_header(&header) {
+                pending_ugc_header = Some(header);
+                pending_ugc_codes = codes;
+            } else {
+                issues.push(ProductParseIssue::new(
+                    "rwr_parse",
+                    "invalid_rwr_ugc_header",
+                    "could not parse RWR UGC header",
+                    Some(header),
+                ));
+            }
             continue;
         }
         if is_table_header(trimmed) {
-            in_table = true;
+            table = if trimmed.starts_with("STATION/POSITION") {
+                // Validate the labels and units before assigning any measurement.
+                let Some(layout) = lines
+                    .next_if(|l| l.contains("DIR/SP/G"))
+                    .zip(lines.next_if(|l| l.contains("(DEG/")))
+                    .and_then(|(sub, units)| MarineLayout::new(raw_line, sub, units))
+                else {
+                    issues.push(ProductParseIssue::new(
+                        "rwr_parse",
+                        "invalid_rwr_header",
+                        "Unrecognized marine roundup columns or units",
+                        Some(trimmed.into()),
+                    ));
+                    table = None;
+                    continue;
+                };
+                Some(Table::Marine(layout))
+            } else {
+                Some(Table::City)
+            };
             bulletin.sections.push(RwrSection {
                 name: pending_name.take(),
                 ugc_header: pending_ugc_header.take(),
                 ugc_codes: std::mem::take(&mut pending_ugc_codes),
                 observations: Vec::new(),
+                marine_observations: Vec::new(),
             });
             continue;
         }
-        if in_table {
-            match parse_rwr_row(raw_line) {
-                Ok(observation) => {
-                    if let Some(section) = bulletin.sections.last_mut() {
-                        section.observations.push(observation);
-                    }
-                }
-                Err(message) => issues.push(ProductParseIssue::new(
+        // A title within a table requires a new header after any blank lines.
+        if table.is_some()
+            && looks_like_section_label(trimmed)
+            && !trimmed.contains("  ")
+            && lines
+                .clone()
+                .find(|l| !l.trim().is_empty())
+                .is_some_and(|l| is_table_header(l.trim()))
+        {
+            pending_name = Some(trimmed.into());
+            continue;
+        }
+        if let (Some(layout), Some(section)) = (&table, bulletin.sections.last_mut()) {
+            // Reject only the affected row when a column is invalid.
+            let result = match layout {
+                Table::City => parse_rwr_row(raw_line).map(|row| section.observations.push(row)),
+                Table::Marine(layout) => layout
+                    .parse(raw_line)
+                    .map(|row| section.marine_observations.push(row)),
+            };
+            if let Err(message) = result {
+                issues.push(ProductParseIssue::new(
                     "rwr_parse",
                     "invalid_rwr_row",
                     message,
                     Some(trimmed.to_string()),
-                )),
+                ));
             }
             continue;
         }
-        if trimmed.to_ascii_uppercase().starts_with("NOTE:") {
+        let upper = trimmed.to_ascii_uppercase();
+        if upper.starts_with("NOTE:") {
             in_note = true;
-            continue;
         }
         if in_note {
             continue;
         }
-        let upper = trimmed.to_ascii_uppercase();
         if bulletin.title.is_none() && upper.contains("WEATHER ROUNDUP") {
             bulletin.title = Some(trimmed.to_string());
             continue;
@@ -175,21 +256,6 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
             }
             continue;
         }
-        if let Some(codes) = parse_ugc_header(trimmed) {
-            pending_ugc_header = Some(trimmed.to_string());
-            pending_ugc_codes = codes;
-            pending_name = None;
-            continue;
-        }
-        if looks_like_ugc_header(trimmed) {
-            issues.push(ProductParseIssue::new(
-                "rwr_parse",
-                "invalid_rwr_ugc_header",
-                "could not parse RWR UGC header",
-                Some(trimmed.to_string()),
-            ));
-            continue;
-        }
         if pending_ugc_header.is_some() && pending_name.is_none() {
             pending_name = Some(trimmed.to_string());
             continue;
@@ -199,16 +265,25 @@ pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<Produc
         }
     }
 
-    bulletin
-        .sections
-        .retain(|section| !section.observations.is_empty());
+    bulletin.sections.retain(|section| {
+        !section.observations.is_empty() || !section.marine_observations.is_empty()
+    });
     let parsed = (!bulletin.sections.is_empty()).then_some(bulletin);
     (parsed, issues)
 }
 
+/// Column layout of the current observation table.
+enum Table<'a> {
+    /// Standard land observations.
+    City,
+    /// Buoy and coastal observations with explicit units.
+    Marine(MarineLayout<'a>),
+}
+
 /// Detects the fixed-width station table header.
 fn is_table_header(line: &str) -> bool {
-    line.contains("CITY") && line.contains("SKY/WX") && line.contains("TMP")
+    (line.contains("CITY") && line.contains("SKY/WX") && line.contains("TMP"))
+        || line.starts_with("STATION/POSITION")
 }
 
 /// Detects region labels that precede a station table.
@@ -440,7 +515,7 @@ fn parse_rwr_row(line: &str) -> Result<RwrObservation, String> {
     let raw = trimmed_end.trim_start().to_string();
     if trimmed_end.to_ascii_uppercase().ends_with("NOT AVBL") {
         let station = trimmed_end
-            .get(..15.min(trimmed_end.len()))
+            .get(..trimmed_end.len() - "NOT AVBL".len())
             .ok_or_else(|| "RWR station column is malformed".to_string())?
             .trim()
             .to_string();
@@ -537,7 +612,7 @@ fn parse_optional_i32(value: &str, name: &str) -> Result<Option<i32>, String> {
 fn is_missing_token(value: &str) -> bool {
     matches!(
         value.to_ascii_uppercase().as_str(),
-        "" | "N/A" | "NA" | "M" | "MM" | "-" | "--" | "NOT AVBL"
+        "" | "N/A" | "NA" | "MISG" | "M" | "MM" | "-" | "--" | "NOT AVBL"
     )
 }
 
@@ -547,8 +622,8 @@ fn parse_wind(value: &str) -> Result<RwrWind, String> {
         return Ok(RwrWind {
             raw: value.to_string(),
             direction: None,
-            speed_kt: Some(0),
-            gust_kt: None,
+            speed_mph: Some(0),
+            gust_mph: None,
         });
     }
     let captures = wind_re()
@@ -557,17 +632,17 @@ fn parse_wind(value: &str) -> Result<RwrWind, String> {
     let direction = captures
         .name("direction")
         .map(|value| value.as_str().to_string());
-    let speed_kt = captures
+    let speed_mph = captures
         .name("speed")
         .and_then(|value| value.as_str().parse::<u16>().ok());
-    let gust_kt = captures
+    let gust_mph = captures
         .name("gust")
         .and_then(|value| value.as_str().parse::<u16>().ok());
     Ok(RwrWind {
         raw: value.to_string(),
         direction,
-        speed_kt,
-        gust_kt,
+        speed_mph,
+        gust_mph,
     })
 }
 
@@ -581,7 +656,7 @@ fn wind_re() -> &'static Regex {
 }
 
 /// Parses pressure and its optional tendency code.
-fn parse_pressure(value: &str) -> Result<(Option<f32>, Option<String>), String> {
+fn parse_pressure(value: &str) -> Result<(Option<f64>, Option<String>), String> {
     if is_missing_token(value) {
         return Ok((None, None));
     }
@@ -593,7 +668,7 @@ fn parse_pressure(value: &str) -> Result<(Option<f32>, Option<String>), String> 
         _ => (value, None),
     };
     let pressure = number
-        .parse::<f32>()
+        .parse::<f64>()
         .ok()
         .filter(|value| value.is_finite())
         .ok_or_else(|| "RWR pressure is invalid".to_string())?;
@@ -641,8 +716,8 @@ mod tests {
         assert_eq!(albany.relative_humidity_percent, Some(43));
         let wind = albany.wind.as_ref().expect("wind");
         assert_eq!(wind.direction.as_deref(), Some("W"));
-        assert_eq!(wind.speed_kt, Some(20));
-        assert_eq!(wind.gust_kt, Some(29));
+        assert_eq!(wind.speed_mph, Some(20));
+        assert_eq!(wind.gust_mph, Some(29));
         assert_eq!(albany.pressure_inhg, Some(29.86));
         assert_eq!(albany.pressure_tendency.as_deref(), Some("R"));
         assert_eq!(albany.remarks.as_deref(), Some("WCI  21"));
@@ -717,6 +792,84 @@ mod tests {
                 .observations
                 .iter()
                 .any(|observation| observation.station == "Atlanta")
+        );
+    }
+
+    #[test]
+    fn mixed_tables_keep_units_times_and_wrapped_regions() {
+        let (bulletin, issues) = parse_rwr_bulletin(
+            "200 PM EST SUN DEC 27 2026
+FLZ001>003-
+005-272000-
+PANHANDLE FLORIDA
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+PENSACOLA      MOSUNNY   62  48  60 NW18G28   30.07F
+DAL-EXECUTIVE  FAIR      53  32  44 MISG      30.37F
+STATION/POSITION SKY/WX   TEMP    WIND        PRES    WAVE   SWELL
+                          AIR SEA DIR/SP/G            HT/PER HT/PER
+                          (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S)
+30.1N   87.5W              60 66  300/ 17/ 23 1018.6    3/ 5
+SOUTHEAST MONTANA
+
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        let sections = bulletin.unwrap().sections;
+        assert_eq!(sections.len(), 3);
+        assert_eq!(
+            sections[0].ugc_codes,
+            ["FLZ001", "FLZ002", "FLZ003", "FLZ005"]
+        );
+        let wind = sections[0].observations[0].wind.as_ref().unwrap();
+        assert_eq!((wind.speed_mph, wind.gust_mph), (Some(18), Some(28)));
+        assert!(sections[0].observations[1].wind.is_none());
+        assert!(
+            serde_json::to_value(&sections[0])
+                .unwrap()
+                .get("marine_observations")
+                .is_none()
+        );
+        let buoy = &sections[1].marine_observations[0];
+        assert_eq!((buoy.air_f, buoy.sea_f), (Some(60), Some(66)));
+        assert_eq!(
+            (buoy.direction_degrees, buoy.speed_kt, buoy.gust_kt),
+            (Some(300), Some(17), Some(23))
+        );
+        assert_eq!(buoy.pressure_mb, Some(1018.6));
+        assert_eq!(
+            (buoy.wave_height_ft, buoy.wave_period_s),
+            (Some(3), Some(5))
+        );
+        assert_eq!(sections[2].name.as_deref(), Some("SOUTHEAST MONTANA"));
+    }
+
+    #[test]
+    fn marine_tables_validate_units_and_recover_after_bad_rows() {
+        let header = "STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   SWELL
+                       AIR SEA DIR/SP/G            HT/PER HT/PER
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S)";
+        let rows = "
+64 E VA BEACH    1856   58 59                N/A     3/ 9   2/11
+BROKEN ROW
+DUCK PIER        1848   57      90/ 15/ 16 1021.2";
+        let (bulletin, issues) = parse_rwr_bulletin(&format!("{header}{rows}"));
+        assert_eq!(issues.len(), 1);
+        let sections = bulletin.unwrap().sections;
+        let marine = &sections[0].marine_observations;
+        assert_eq!(marine.len(), 2);
+        assert_eq!(marine[0].time_utc.as_deref(), Some("1856"));
+        assert_eq!(marine[0].speed_kt, None);
+        assert_eq!(
+            (marine[0].swell_height_ft, marine[0].swell_period_s),
+            (Some(2), Some(11))
+        );
+        assert_eq!(marine[1].sea_f, None);
+        assert!(parse_rwr_bulletin(header).0.is_none());
+        assert!(
+            parse_rwr_bulletin(&format!("{}{rows}", header.replace("(F)", "(C)")))
+                .0
+                .is_none()
         );
     }
 

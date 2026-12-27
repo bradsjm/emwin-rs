@@ -771,9 +771,9 @@ IAC001-\n\
     fn marine_zone_has_current_nws_metadata() {
         let sections = parse_ugc_sections("GMZ751-752-755-281000-", test_valid_time());
         let first = &sections[0].marine_zones["GM"][0];
-        assert_eq!(first.id,751);
+        assert_eq!(first.id, 751);
         assert!(first.name.as_deref().unwrap().contains("Mexico Beach"));
-        assert!(first.lat.unwrap()>29. && first.lon.unwrap() < -85.);
+        assert!(first.lat.unwrap() > 29. && first.lon.unwrap() < -85.);
     }
 
     #[test]
