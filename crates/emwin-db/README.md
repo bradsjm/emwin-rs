@@ -30,7 +30,7 @@ The public crate surface stays narrow. These modules are internal implementation
 
 ## Operations
 
-Read the [incident upgrade instructions](../../docs/server-mode.md#incident-identity-and-upgrades) before migration 0008. The worker drains its queue on shutdown, but writes can still be lost. See [archive recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
+Use a fresh archive for migration 0009. Read the [cutover instructions](../../docs/server-mode.md#incident-identity-and-upgrades) before connecting. The embedded NWS boundary edition is 2026-04-16. Run `uv run --script scripts/generate_map_data.py` from the workspace root to rebuild the display boundaries from the pinned public archives. The worker drains its queue on shutdown, but writes can still be lost. See [archive recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
 
 ## Validation
 

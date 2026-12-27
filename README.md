@@ -197,7 +197,8 @@ Authentication notes:
 Archive/incident notes:
 
 - Use the UTC event year after the ETN in incident links and CLI lookups. Replace old links and cursors. See [incident upgrades](docs/server-mode.md#incident-identity-and-upgrades).
-- Use [situation queries](docs/server-mode.md#situation-queries) for warning and bulletin layers, hotspots and regional summaries.
+- Read the [cutover instructions](docs/server-mode.md#incident-identity-and-upgrades) before startup. Use a fresh archive database and a separate payload location.
+- Use [situation queries](docs/server-mode.md#situation-queries) for warning and bulletin layers, hotspots and regional summaries. Check the geometry source before displaying a boundary.
 - Archive writes can fail or expire in the queue. See [archive shutdown and recovery](docs/server-mode.md#archive-shutdown-and-recovery) before you resubmit a product.
 
 - `/v1/incidents`, `/v1/products/*`, and `/v1/issues/*` require `--persist-database-url`; they return `503` when Postgres-backed archive metadata is not configured.

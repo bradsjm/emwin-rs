@@ -88,7 +88,13 @@ Use the event year after the event tracking number (ETN). For example, request `
 
 Only operational VTEC records (status `O`) contribute to incidents. A `NEW` record uses the UTC year of issue. For other actions, a matching start time takes precedence. Otherwise, a continuing event can keep its year across January 1 if its validity includes the issue time. If neither rule applies, the server uses the start year or, without a start, the issue year.
 
-Stop writers and workers and back up the database before migration 0008. It rebuilds incidents from retained products and updates existing alert snapshots without creating historical alerts. It cannot restore overwritten product versions. To undo the migration, restore the backup. Do not merge reused ETNs.
+**Migration 0009 requires a fresh archive.** Do not point this version at a populated older database. The new area history, observation times and alert snapshots cannot be recovered from the old projections.
+
+1. Stop the old writers and alert workers. Keep the old database, payloads and configuration together for rollback.
+2. Configure an empty PostgreSQL database with PostGIS and a separate payload location. Use the same new database for the server, queries and alert worker.
+3. Start the server. Verify the archive status at `/v1/health` and check a known product and its location. A new archive has no historical coverage until it receives source products.
+4. Recreate the alert configuration. Check rule simulations before enabling deliveries. Replayed products create source events. A new archive does not retain previous delivery keys.
+5. To roll back, stop the new processes. Restart the previous version with its original database and payload location.
 
 ## Archive shutdown and recovery
 
@@ -96,19 +102,39 @@ The archive queue is in memory. A live product or a successful download does not
 
 Ctrl-C and Unix SIGTERM start shutdown. After product processing stops, the server rejects new archive requests and drains accepted writes in order. The worker has 10 seconds, or 1 second after a prior processing failure. This deadline applies only to persistence. Compose allows 20 seconds for the server to stop.
 
-If the worker times out, check the logs for pending requests and writes in progress. A pending request did not start. An interrupted write can leave an object without metadata or a committed transaction without confirmation. Check the archive by filename and source timestamp and verify the stored payload before you resubmit missing products from a retained source. Do not delete an object because a write timed out. An exact replay does not emit another incident change, but product notifications can recur.
+If the worker times out, check the logs for pending requests and writes in progress. A pending request did not start. An interrupted write can leave an object without metadata or a committed transaction without confirmation. Check the archive by filename and source timestamp and verify the stored payload before you resubmit missing products from a retained source. Do not delete an object because a write timed out. An exact replay does not emit another incident change. Within one archive, the same rule and product revision share a delivery key.
 
 ## Situation queries
 
 These read-only routes require archive metadata and use the same bearer token as other `/v1` routes. Use RFC 3339 timestamps. The default cutoff is now. An activity window excludes its start and includes its end. Supply all four coordinates for a bounding box: `min_lat`, `max_lat`, `min_lon` and `max_lon`. Each minimum must be less than its maximum.
 
 - `GET /v1/situation/layers/{layer}` returns a GeoJSON feature collection with `layer` and `generated_at`. Use `active_at` for `warnings` or `watches`. Use `start` and `end` for `lsr` and `mcd` (default 6 hours) or `ero` and `spc_outlook` (default 24 hours). The box is optional. The default `limit` is 1000 (1 to 2000).
-- `GET /v1/situation/hotspots` requires a box. It returns full GeoJSON cell polygons for activity inside the box. The default geohash `precision` is 4 (2 to 6). The default `limit` is 50 (1 to 200). Cells rank by active incidents, updated incidents, warning products, local storm report bulletins and severe products, then by cell code.
+- `GET /v1/situation/hotspots` requires a box. It returns full GeoJSON cell polygons for activity inside the box. The default geohash `precision` is 4 (2 to 6). The default `limit` is 50 (1 to 200). Cells rank by active incidents, updated incidents, warning products, individual storm reports and severe products, then by cell code.
 - `GET /v1/situation/summary` returns JSON counts and rankings. Filter by `office`, `state` or a box. The default `top_n` is 5 (1 to 10). The office and state lists count distinct incidents with activity in the window. Without a box, records need no geometry.
 
-Hotspots and summaries accept `end` and a positive `window_minutes` (default 60). A new incident has its first product in the window. An update is any later product, including a cancellation. An incident can count in both groups. Each metric counts each incident or product once per region or cell. A severe product reports wind of at least 70 mph or hail of at least 2 inches.
+Hotspots and summaries accept `end` and a positive `window_minutes` (default 60). A new incident has its first product in the window. An update is any later product, including a cancellation. An incident can count in both groups. Count each incident, report or severe product once per region or cell. A severe product reports wind of at least 70 mph or hail of at least 2 inches.
 
-Situation queries select the last operational product for each incident at the cutoff before they check status and validity. Maps use only its matching segment polygons. Other layers use stored report points or outlook and discussion polygons. If an older record lacks geometry, reprocess its original product to populate the map. Empty results return 200. Invalid selectors return 400. Missing archive configuration returns 503.
+For warnings and watches, the latest operational action for each area determines its status at the cutoff. A cancellation in one county does not cancel adjacent counties. Use `area_changes` on the incident product timeline to inspect each transition. An event without an area code does not acquire an inferred county.
+
+All layer features include `properties.weather`. Read `geometry_sources` before styling the map:
+
+- `product` means the bulletin supplied the outline. `repaired_product` identifies a repaired shape. `clipped_product` excludes areas that no longer belong to that segment.
+- `administrative` uses simplified NWS county, forecast, fire or marine boundaries. Use `areas[].boundary_edition` to label the edition. The same edition applies to historical queries. This is not a historical boundary archive.
+- `approximate_watch` is a national watch outline, not exact county coverage. `watch_product_id` links the matching watch notice. Motion and measurement entries identify their product and segment. The server does not extrapolate a storm position.
+- `report` means an observation point. The report window uses `observed_at`, not the bulletin timestamp. Reports with unresolved times remain in product detail.
+- `station_boundary` identifies a rainfall outlook derived from station offsets. `forecast_boundary` identifies an SPC contour closed along the forecast domain. Treat both as approximations.
+
+For discussions and outlooks, `end` limits which issuances the server knows about. The default interval selects overlapping validity periods. To select one forecast instant instead, replace `start` with `valid_at`. The validity interval includes `valid_from` and excludes `valid_to`. For example:
+
+```text
+GET /v1/situation/layers/spc_outlook?end=2026-03-07T13:00:00Z&valid_at=2026-03-07T15:00:00Z
+```
+
+Use the forecast day, category and threshold from each outlook feature. A newer outlook for the same day and validity end replaces the earlier one, even if the new outlook has no polygons. An empty layer can mean no activity, missing input or unresolved geography. Check product details and extraction metrics before treating it as an all-clear. Empty results return 200. Invalid selectors return 400. Missing archive configuration returns 503.
+
+### Extraction metrics
+
+`GET /v1/metrics` includes `extraction_totals` and `extraction_families`. These counters describe products processed since startup, not archived rows. Compare `parsed` and `partial` with `expected_extraction_total`. Check `unstructured`, `unsupported`, `malformed` and `unknown` separately. Compare missing geometry and unknown area counts with `required_geometry_total` and `ugc_identifiers_total` only when the denominators are positive. These counters measure extraction, not the accuracy of individual coordinates.
 
 ## Resource and Query Notes
 
@@ -126,7 +152,9 @@ Situation queries select the last operational product for each incident at the c
 - `/v1/issues/{issue_id}` fetches one archived issue row.
 - Archive resource endpoints accept flat query parameters such as `office=MKX`, `lat=41.42`, and `source_timestamp_after=1775586000`.
 - `filename` treats only `*` as a wildcard. Use `office=OAX` for products and `office=KOAX` for incidents.
-- `distance_miles` must be finite and greater than zero. Wind and hail thresholds can match different observations in the same product.
+- `distance_miles` must be finite and greater than zero. Wind and hail thresholds can match different observations in the same segment. The selected measurement kind must meet its minimum. A report of less than 0.75 inches never establishes a minimum of 0.75 inches.
+- Product filters require one segment or report to satisfy the geographic, event and measurement criteria. For example, `county=PAC013&vtec_action=CON` excludes a bulletin that cancels PAC013 and continues elsewhere. An unsegmented product forms one group.
+- Use `transmission=operational` to require explicit operational status. Other values are `test`, `exercise`, `experimental`, `system`, `draft` and `unknown`. An explicit nonoperational CAP status takes precedence over embedded operational VTEC. Omit the filter to include all statuses. Products without status evidence may have useful data but do not match `operational`.
 - Nested query forms such as `filters.office=...` and `filters[office]=...` are rejected with `400`.
 - Archive boolean filters accept `true`, `false`, `1`, or `0`; other non-empty values return `400`.
 - Archive size ranges where `min_size > max_size` return `400`.
@@ -157,7 +185,7 @@ Selected query parameters:
 - `has_issues`, `issue_kind`, `issue_code`
 - `has_vtec`, `has_ugc`, `has_hvtec`, `has_latlon`, `has_time_mot_loc`, `has_wind_hail`
 - `state`, `county`, `zone`, `fire_zone`, `marine_zone`
-- `vtec_phenomena`, `vtec_significance`, `vtec_action`, `vtec_office`, `etn`
+- `vtec_phenomena`, `vtec_significance`, `vtec_action`, `vtec_office`, `etn`, `transmission`
 - `hvtec_nwslid`, `hvtec_severity`, `hvtec_cause`, `hvtec_record`
 - `wind_hail_kind`, `min_wind_mph`, `min_hail_inches`
 - `lat`, `lon`, `distance_miles`

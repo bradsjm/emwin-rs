@@ -211,8 +211,11 @@ Each surviving match becomes one logical alert event with:
 - rendered payload snapshot
 - severity and labels
 
-Product alert delivery keys are stable for the product source identity.
-Incident snapshots include `event_year`. The source ID is `office/phenomena/significance/etn/event_year:action`. Migration 0008 updates existing incident sources in place. If the product no longer matches, it uses the UTC year of the snapshot's latest product. It preserves claims, delivery records and processing state. An exact product replay does not create a second incident change.
+Product rules, silences and simulations read the filter facts saved with each source event. They do not reopen the latest product or its blob. Missing or invalid facts prevent evaluation. Follow the [fresh archive procedure](server-mode.md#incident-identity-and-upgrades).
+
+A product delivery key includes the rule, product ID and SHA-256 digest of the original bytes. An identical retransmission shares a key. A correction with different bytes can trigger a new delivery, subject to cooldown and silence rules. Use `transmission=operational` for rules that require positive operational status.
+
+Incident snapshots include `event_year`. The source ID is `office/phenomena/significance/etn/event_year:action`. An exact product replay does not create a second incident change.
 
 Incident alert delivery keys include the durable source event id so repeated updates for the same incident/action are not discarded by the delivery-key uniqueness constraint after cooldown expires.
 

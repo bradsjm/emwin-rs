@@ -39,7 +39,9 @@ The crate currently supports:
   - SEL bulletins
   - CF6 climate bulletins
   - DSM collectives
-  - HML bulletins
+  - HML bulletins with document and row diagnostics
+  - Regional weather roundups (`RWR`) with fixed-width station tables
+  - SHEF observations in supported `.A`, `.B` and `.E` forms of `RR6`, `RR7`, `RRA`, `RRM` and `RRS`
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins
   - MCD/MPD bulletins
@@ -288,7 +290,9 @@ The core entrypoints are:
 
 - `parse_text_product(bytes) -> Result<TextProductHeader, ParserError>`
 - `enrich_header(&TextProductHeader) -> TextProductEnrichment`
-- `enrich_product(filename, bytes) -> ProductEnrichment`
+- `enrich_product_at(filename, bytes, reference_time) -> ProductEnrichment` for ingestion and replay. Supply the UTC source timestamp to resolve partial dates.
+- `enrich_product(filename, bytes) -> ProductEnrichment` uses a filename timestamp or the Unix epoch. Do not use this fallback for undated historical inputs.
+- `ProductEnrichment::extraction_quality()` reports the outcome and missing identifiers or shapes.
 - body parsers such as:
   - `parse_ugc_sections`
   - `parse_vtec_codes`
@@ -315,6 +319,8 @@ The core entrypoints are:
 - `mcd`
 - `ero`
 - `spc_outlook`
+- `rwr`
+- `shef`
 
 ## Installation
 
@@ -487,6 +493,12 @@ These fixtures are consumed only by integration tests under `tests/` to ground
 real-product corpus coverage. Unit tests under `src/**` should use inline or
 module-local samples and must not import files from `tests/**`. See
 `tests/README.md` for the test-corpus organization rules.
+
+## Map references and limitations
+
+Use `uv run --script scripts/generate_outlook_data.py` from the workspace root to rebuild the pinned IEM station and forecast domain data. See `data/IEM-LICENSE`. The separate `data/awc-20261227.json` snapshot adds US METAR stations from the [NOAA Aviation Weather Center](https://aviationweather.gov/data/cache/stations.cache.xml.gz). It stores latitude and longitude for domestic K-prefixed stations absent from the IEM table, without the K prefix.
+
+The parser omits unresolved rainfall paths instead of connecting their neighboring points. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF local times without a supported UTC reference remain unresolved. Unsupported revisions and continuations produce diagnostics.
 
 ## Current Limitations
 

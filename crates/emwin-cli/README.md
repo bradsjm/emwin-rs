@@ -127,6 +127,8 @@ When `EMWIN_OUTPUT_DIR` uses an object-store URL such as `s3://bucket/prefix` or
 
 Archive query mode:
 
+Use the [new archive database](../../docs/server-mode.md#incident-identity-and-upgrades) for queries. Add `--transmission operational` to restrict a product query to confirmed operational transmissions.
+
 ```bash
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX --event-year 2025
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001 2025
