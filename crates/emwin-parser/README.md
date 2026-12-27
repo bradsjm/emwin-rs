@@ -40,7 +40,7 @@ The crate currently supports:
   - CF6 climate bulletins
   - DSM collectives
   - HML bulletins with document and row diagnostics
-  - Regional weather roundups (`RWR`) and marine observations (`MAROBS`) with fixed-width tables
+  - Regional weather roundups (`RWR`), city roundups in `OSO` reports, and marine observations (`MAROBS`) with fixed-width tables
   - SHEF observations in supported `.A`, `.AR`, `.B` and `.E` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins

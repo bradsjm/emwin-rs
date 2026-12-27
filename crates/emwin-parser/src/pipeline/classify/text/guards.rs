@@ -16,6 +16,15 @@ pub(crate) fn matches_routed_text_family(
 
 /// Detects whether a generic-routed weather roundup carries an observation table.
 pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
+    // Some OSO reports repeat a city roundup. Other mesonet layouts use different units.
+    if afos.starts_with("OSO") {
+        return body_text.to_ascii_uppercase().contains("WEATHER ROUNDUP")
+            && body_text.lines().any(|line| {
+                line.trim_start().starts_with("CITY ")
+                    && line.contains("SKY/WX")
+                    && line.contains("TMP")
+            });
+    }
     (afos.starts_with("RWR") || afos == "MAROBS")
         && ((body_text.contains("STATION/POSITION") && body_text.contains("DIR/SP/G"))
             || body_text.to_ascii_uppercase().contains("WEATHER ROUNDUP")

@@ -35,6 +35,24 @@ fn airport_weather_warning_corpus_uses_generic_body() {
 }
 
 #[test]
+fn other_surface_observations_require_a_roundup_table() {
+    let table=b"SXUS52 KTAE 271915\nOSOTAE\nNorth Florida Weather Roundup\nCITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS\nBILLINGS       MOSUNNY   41  22  46 W13       30.12F";
+    let p = emwin_parser::enrich_product("OSOTAE.TXT", table);
+    assert_eq!(p.family, Some("rwr_bulletin"));
+    assert_eq!(p.pil.as_deref(), Some("OSO"));
+    assert_eq!(
+        p.parsed.unwrap().as_rwr().unwrap().sections[0]
+            .observations
+            .len(),
+        1
+    );
+    let other=b"SXUS52 KILM 271915\nOSOILM\nLOCAL MESONET OBSERVATIONS\n.SELECTED COASTAL OBSERVATIONS...\nOBS    ---WIND MPH---";
+    let p = emwin_parser::enrich_product("OSOILM.TXT", other);
+    assert_eq!(p.family, Some("nws_text_product"));
+    assert!(p.issues.is_empty());
+}
+
+#[test]
 fn marine_only_roundup_routes_without_a_title() {
     for afos in ["RWRBOY", "MAROBS"] {
         let input = format!(
