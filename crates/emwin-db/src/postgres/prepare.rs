@@ -135,6 +135,8 @@ pub(super) struct ProductPolygonRow {
     pub(super) segment_index: Option<i32>,
     pub(super) polygon_index: i32,
     pub(super) polygon_wkt: String,
+    /// Preserve forecast labels even when the polygon occurs on multiple days.
+    pub(super) forecast: Option<Value>,
 }
 
 #[derive(Debug)]
@@ -149,6 +151,12 @@ pub(super) struct ProductWindHailRow {
 
 #[derive(Debug)]
 pub(super) struct ProductSearchPointRow {
+    /// Correlate bulletin points with their hazard segment.
+    pub(super) segment_index: Option<i32>,
+    /// Resolve report time before applying map windows.
+    pub(super) observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Keep the state on the reporting point for spatial matching.
+    pub(super) report_state: Option<String>,
     pub(super) source_kind: String,
     pub(super) source_index: i32,
     pub(super) latitude: f64,
@@ -309,15 +317,14 @@ fn collect_artifact_geometry(
     prepared: &mut PreparedProduct,
     artifact: &ProductArtifact,
 ) -> PersistResult<()> {
-    // Match exact parser WKT so a body polygon retains its segment ownership.
-    let mut add_polygon = |wkt: &str| -> PersistResult<()> {
-        if !prepared.polygons.iter().any(|row| row.polygon_wkt == wkt) {
-            prepared.polygons.push(ProductPolygonRow {
-                segment_index: None,
-                polygon_index: usize_to_i32(prepared.polygons.len(), "polygon_index")?,
-                polygon_wkt: wkt.to_owned(),
-            });
-        }
+    // A shared ring can carry several forecast thresholds. Do not collapse those records.
+    let mut add_polygon = |wkt: &str, weather: Value| -> PersistResult<()> {
+        prepared.polygons.push(ProductPolygonRow {
+            segment_index: None,
+            polygon_index: usize_to_i32(prepared.polygons.len(), "polygon_index")?,
+            polygon_wkt: wkt.to_owned(),
+            forecast: Some(weather),
+        });
         Ok(())
     };
     match artifact {
@@ -326,6 +333,9 @@ fn collect_artifact_geometry(
                 prepared.search_points.push(ProductSearchPointRow {
                     source_kind: "lsr".into(),
                     source_index: usize_to_i32(index, "report_index")?,
+                    segment_index: None,
+                    observed_at: report.valid.parse().ok(),
+                    report_state: report.state.clone(),
                     latitude: report.latitude,
                     longitude: report.longitude,
                 });
@@ -333,22 +343,45 @@ fn collect_artifact_geometry(
         }
         ProductArtifact::Mcd(mcd) => {
             if let Some(p) = &mcd.polygon {
-                add_polygon(&p.wkt)?;
+                add_polygon(
+                    &p.wkt,
+                    serde_json::json!({
+                        "geometry_sources":["product"], "center":mcd.center,
+                        "discussion_number":mcd.discussion_number,"concerning":mcd.concerning,
+                        "is_correction":mcd.is_correction,"watch_probability_percent":mcd.watch_probability_percent,
+                        "valid_from":mcd.valid_from,"valid_to":mcd.valid_to
+                    }),
+                )?;
             }
         }
         ProductArtifact::Ero(ero) => {
-            for p in ero.outlooks.iter().flat_map(|area| &area.polygons) {
-                add_polygon(&p.wkt)?;
+            for area in &ero.outlooks {
+                for p in &area.polygons {
+                    add_polygon(
+                        &p.wkt,
+                        serde_json::json!({
+                            "geometry_sources":["station_boundary"], "day":ero.day,"cycle":ero.cycle,
+                            "category":area.category,"threshold":area.threshold,
+                            "valid_from":ero.valid_from,"valid_to":ero.valid_to
+                        }),
+                    )?;
+                }
             }
         }
         ProductArtifact::SpcOutlook(spc) => {
-            for p in spc
-                .days
-                .iter()
-                .flat_map(|day| &day.outlooks)
-                .flat_map(|area| &area.polygons)
-            {
-                add_polygon(&p.wkt)?;
+            for day in &spc.days {
+                for area in &day.outlooks {
+                    for p in &area.polygons {
+                        add_polygon(
+                            &p.wkt,
+                            serde_json::json!({
+                                "geometry_sources":["product"],"product_kind":spc.product_kind,
+                                "day":day.day,"cycle":day.cycle,"category":area.category,
+                                "threshold":area.threshold,"valid_from":day.valid_from,"valid_to":day.valid_to
+                            }),
+                        )?;
+                    }
+                }
             }
         }
         _ => {}
@@ -387,6 +420,7 @@ fn collect_vtec_event_rows(
                 segment_index,
                 polygon_index: usize_to_i32(polygon_index, "polygon_index")?,
                 polygon_wkt: polygon.wkt.clone(),
+                forecast: None,
             });
         }
         for (entry_index, entry) in segment.time_mot_loc.iter().enumerate() {
@@ -437,6 +471,7 @@ fn collect_generic_rows(
                 segment_index,
                 polygon_index: usize_to_i32(polygon_index, "polygon_index")?,
                 polygon_wkt: polygon.wkt.clone(),
+                forecast: None,
             });
         }
     }
@@ -534,6 +569,9 @@ fn push_ugc_bucket(
             if let (Some(latitude), Some(longitude)) = (area.lat, area.lon) {
                 search_points.push(ProductSearchPointRow {
                     source_kind: spec.area_kind.to_string(),
+                    segment_index,
+                    observed_at: None,
+                    report_state: None,
                     source_index: section_index,
                     latitude,
                     longitude,
@@ -591,6 +629,9 @@ fn push_hvtec_row(
     if let (Some(latitude), Some(longitude)) = (latitude, longitude) {
         search_points.push(ProductSearchPointRow {
             source_kind: "hvtec".to_string(),
+            segment_index,
+            observed_at: None,
+            report_state: None,
             source_index: hvtec_index,
             latitude,
             longitude,
@@ -619,6 +660,9 @@ fn push_time_mot_loc_row(
     for point in &entry.points {
         search_points.push(ProductSearchPointRow {
             source_kind: "time_mot_loc".to_string(),
+            segment_index,
+            observed_at: None,
+            report_state: None,
             source_index: entry_index,
             latitude: point.0,
             longitude: point.1,

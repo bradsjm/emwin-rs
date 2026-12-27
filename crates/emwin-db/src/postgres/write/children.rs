@@ -207,13 +207,14 @@ async fn insert_product_polygons(
         return Ok(());
     }
     let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO product_polygons (product_id, segment_index, polygon_index, polygon_wkt, polygon_geom) ",
+        "INSERT INTO product_polygons (product_id, segment_index, polygon_index, polygon_wkt, forecast, polygon_geom) ",
     );
     builder.push_values(rows, |mut row, polygon| {
         row.push_bind(product_id)
             .push_bind(polygon.segment_index)
             .push_bind(polygon.polygon_index)
             .push_bind(&polygon.polygon_wkt)
+            .push_bind(&polygon.forecast)
             .push("ST_GeomFromText(")
             .push_bind_unseparated(&polygon.polygon_wkt)
             .push_unseparated(", 4326)");
@@ -255,12 +256,15 @@ async fn insert_product_search_points(
         return Ok(());
     }
     let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO product_search_points (product_id, source_kind, source_index, latitude, longitude, point_geom) ",
+        "INSERT INTO product_search_points (product_id, source_kind, source_index, segment_index, observed_at, report_state, latitude, longitude, point_geom) ",
     );
     builder.push_values(rows, |mut row, point| {
         row.push_bind(product_id)
             .push_bind(&point.source_kind)
             .push_bind(point.source_index)
+            .push_bind(point.segment_index)
+            .push_bind(point.observed_at)
+            .push_bind(&point.report_state)
             .push_bind(point.latitude)
             .push_bind(point.longitude)
             .push("ST_SetSRID(ST_MakePoint(")
