@@ -143,12 +143,16 @@ pub(crate) fn csv_values(
 pub(crate) fn csv_numbers(
     raw: Option<&str>,
 ) -> Result<Option<BTreeSet<u32>>, FileFilterInputError> {
+    // Collect unique ETN values while ignoring empty separators.
     let mut values = BTreeSet::new();
+    // Inspect each comma-delimited segment instead of dropping failures.
     for token in raw.into_iter().flat_map(|value| value.split(',')) {
+        // Trim whitespace and skip empty comma segments.
         let token = token.trim();
         if token.is_empty() {
             continue;
         }
+        // Reject tokens that cannot be represented by the live ETN filter type.
         let value = token.parse::<u32>().map_err(|err| {
             FileFilterInputError::new(format!("invalid etn value `{token}`: {err}"))
         })?;

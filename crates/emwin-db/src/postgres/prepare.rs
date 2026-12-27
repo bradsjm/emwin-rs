@@ -690,8 +690,11 @@ fn push_hvtec_row(
     hvtec_index: i32,
     hvtec: &HvtecCode,
 ) {
+    // Store the severity in the snake_case archive filter spelling.
     let severity = hvtec_severity_label(hvtec.severity);
+    // Store the cause in the snake_case archive filter spelling.
     let cause = hvtec_cause_label(hvtec.cause);
+    // Store the record status in the snake_case archive filter spelling.
     let record = hvtec_record_label(hvtec.record);
     let latitude = hvtec.location.as_ref().map(|location| location.latitude);
     let longitude = hvtec.location.as_ref().map(|location| location.longitude);
