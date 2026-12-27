@@ -32,14 +32,14 @@ pub(super) async fn replace_children(
 
     insert_product_issues(tx, product_id, &prepared.issues).await?;
     insert_product_vtec(tx, product_id, &prepared.vtec).await?;
-    // Reconcile both removed and newly supplied operational keys.
-    let incident_changes = super::incidents::reconcile_incidents(tx, product_id, keys).await?;
     insert_product_ugc_areas(tx, product_id, &prepared.ugc_areas).await?;
     insert_product_hvtec(tx, product_id, &prepared.hvtec).await?;
     insert_product_time_mot_loc(tx, product_id, &prepared.time_mot_loc).await?;
     insert_product_polygons(tx, product_id, &prepared.polygons).await?;
     insert_product_wind_hail(tx, product_id, &prepared.wind_hail).await?;
     insert_product_search_points(tx, product_id, &prepared.search_points).await?;
+    // Rebuild incident areas after all child rows, including UGC associations, are present.
+    let incident_changes = super::incidents::reconcile_incidents(tx, product_id, keys).await?;
     Ok(incident_changes)
 }
 
