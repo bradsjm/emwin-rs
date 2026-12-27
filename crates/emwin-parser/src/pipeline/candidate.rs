@@ -343,6 +343,8 @@ pub(crate) struct TafCandidate {
     pub(crate) body_request: Option<BodyContributionRequest>,
     /// Parsed TAF bulletin payload.
     pub(crate) bulletin: TafBulletin,
+    /// Non-fatal parse issues emitted during TAF parsing.
+    pub(crate) issues: Vec<ProductParseIssue>,
 }
 
 /// Parsed regional weather roundup candidate.

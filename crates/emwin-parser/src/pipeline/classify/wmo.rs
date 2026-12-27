@@ -202,12 +202,12 @@ pub(super) fn classify_wmo_taf(
         |context| looks_like_taf_wmo_bulletin(context.body_text),
         &TAF_WMO_SPEC,
         |context| {
-            parsed(
+            parsed_with_issues(
                 parse_taf_bulletin(context.body_text)
                     .ok_or(super::common::SupportedFamilyFailure::ParseFailure)?,
             )
         },
-        |parts, bulletin, _issues| {
+        |parts, bulletin, issues| {
             ClassificationCandidate::Taf(TafCandidate {
                 source: ProductEnrichmentSource::WmoBulletin,
                 header: None,
@@ -216,6 +216,7 @@ pub(super) fn classify_wmo_taf(
                 bbb_kind: None,
                 body_request: None,
                 bulletin,
+                issues,
             })
         },
     )

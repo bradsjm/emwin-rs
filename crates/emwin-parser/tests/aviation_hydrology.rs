@@ -1,4 +1,4 @@
-use emwin_parser::{ProductArtifact, enrich_product};
+use emwin_parser::{ExtractionOutcome, ProductArtifact, ProductEnrichmentSource, enrich_product};
 
 #[test]
 fn taf_fixture_keeps_fm_minute_precision_and_complete_reports() {
@@ -83,6 +83,47 @@ fn taf_fixture_resolves_legacy_alaska_groups() {
     assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0108"));
     assert_eq!(taf.groups[0].valid_to.as_deref(), Some("0112"));
     assert_eq!(taf.groups[3].valid_from.as_deref(), Some("020300"));
+}
+
+#[test]
+fn collective_taf_reports_dropped_report_issue() {
+    let cases: [(&str, &[u8], ProductEnrichmentSource); 2] = [
+        (
+            "FTXX01.TXT",
+            &b"FTXX01 KWBC 281600\nTAF\nTTPP 281600Z 2818/2918 10005KT 8000 SCT016=\nTAF BAD=\nTAF TTCP 281600Z 2818/2918 10008KT 9999 FEW016=\n"[..],
+            ProductEnrichmentSource::WmoBulletin,
+        ),
+        (
+            "TAFHKY.TXT",
+            &b"000 \nFTUS42 KGSP 281600\nTAFHKY\nTAF\nTTPP 281600Z 2818/2918 10005KT 8000 SCT016=\nTAF BAD=\nTAF TTCP 281600Z 2818/2918 10008KT 9999 FEW016=\n"[..],
+            ProductEnrichmentSource::TextHeader,
+        ),
+    ];
+    for (filename, body, expected_source) in cases {
+        let result = enrich_product(filename, body);
+        assert_eq!(result.source, expected_source, "{filename}");
+        let taf = result
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_taf)
+            .expect("TAF artifact");
+        assert_eq!(taf.reports.len(), 2, "{filename}");
+        assert_eq!(taf.reports[0].station, "TTPP", "{filename}");
+        assert_eq!(taf.reports[1].station, "TTCP", "{filename}");
+        let issues = result
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "invalid_taf_report")
+            .collect::<Vec<_>>();
+        assert_eq!(issues.len(), 1, "{filename}");
+        assert_eq!(issues[0].kind, "taf_parse", "{filename}");
+        assert_eq!(issues[0].line.as_deref(), Some("TAF BAD"), "{filename}");
+        assert_eq!(
+            result.extraction_quality().outcome,
+            ExtractionOutcome::Partial,
+            "{filename}"
+        );
+    }
 }
 
 #[test]

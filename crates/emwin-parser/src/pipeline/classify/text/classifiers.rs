@@ -129,12 +129,12 @@ pub(crate) fn classify_text_taf(
         looks_like_taf_text_product,
         &TAF_TEXT_SPEC,
         |context| {
-            parsed(
+            parsed_with_issues(
                 parse_taf_bulletin(context.body_text)
                     .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
-        |parts, bulletin, _issues| {
+        |parts, bulletin, issues| {
             ClassificationCandidate::Taf(TafCandidate {
                 source: ProductEnrichmentSource::TextHeader,
                 header: Some(parts.header),
@@ -143,6 +143,7 @@ pub(crate) fn classify_text_taf(
                 bbb_kind: parts.bbb_kind,
                 body_request: None,
                 bulletin,
+                issues,
             })
         },
     )

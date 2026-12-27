@@ -382,6 +382,7 @@ pub(super) fn assemble_from_taf(candidate: TafCandidate, filename: &str) -> Prod
         bbb_kind,
         body_request: _body_request,
         bulletin,
+        issues,
     } = candidate;
 
     build_enrichment(EnrichmentBase {
@@ -397,7 +398,7 @@ pub(super) fn assemble_from_taf(candidate: TafCandidate, filename: &str) -> Prod
         bbb_kind,
         body: None,
         parsed: Some(ProductArtifact::Taf(bulletin)),
-        issues: Vec::new(),
+        issues,
     })
 }
 

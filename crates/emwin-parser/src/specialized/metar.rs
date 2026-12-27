@@ -366,6 +366,8 @@ fn parse_metar_body(
     let mut dewpoint_c = None;
     let mut altimeter = None;
     let mut remarks_tokens = Vec::new();
+    // Track trend groups so their conditions are skipped until remarks.
+    let mut in_trend = false;
     let mut in_remarks = false;
 
     // Limit visibility lookbehind to the observation body.
@@ -375,12 +377,21 @@ fn parse_metar_body(
             remarks_tokens.push(token.to_string());
             continue;
         }
+        // Trend groups precede remarks, so skip their conditions until `RMK`.
+        if in_trend {
+            if token == "RMK" {
+                in_trend = false;
+                in_remarks = true;
+            }
+            continue;
+        }
         if token == "COR" {
             correction = true;
             continue;
         }
         if matches!(token.as_str(), "TEMPO" | "BECMG" | "NOSIG") {
-            break;
+            in_trend = true;
+            continue;
         }
         if token == "RMK" {
             in_remarks = true;
@@ -787,5 +798,25 @@ mod tests {
         assert!(report.weather.is_empty());
         assert_eq!(report.sky_conditions.len(), 1);
         assert_eq!(report.sky_conditions[0].cover, "SCT");
+    }
+
+    #[test]
+    fn captures_remarks_after_trend_groups() {
+        for (trend, remark) in [
+            ("TEMPO 4000 SHRA BKN020TCU", "AO2"),
+            ("BECMG 0102 27010KT 4000 BR", "SLP123"),
+            ("NOSIG", "QNH1013"),
+        ] {
+            let text = format!("METAR LFBD 020100Z 26006KT 9999 SCT050 {trend} RMK {remark}=");
+            let (bulletin, issues) = parse_metar_bulletin(&text)
+                .expect("expected trend-bearing METAR report with remarks");
+
+            assert!(issues.is_empty());
+            let report = &bulletin.reports[0];
+            assert_eq!(report.visibility.as_deref(), Some("9999"));
+            assert!(report.weather.is_empty());
+            assert_eq!(report.sky_conditions.len(), 1);
+            assert_eq!(report.remarks.as_deref(), Some(remark));
+        }
     }
 }
