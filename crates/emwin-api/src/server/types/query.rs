@@ -54,6 +54,8 @@ pub(crate) struct ArchiveFilterParams {
     pub(crate) marine_zone: Option<String>,
     pub(crate) vtec_phenomena: Option<String>,
     pub(crate) vtec_significance: Option<String>,
+    /// Effective transmission classes, separated by commas.
+    pub(crate) transmission: Option<String>,
     pub(crate) vtec_action: Option<String>,
     pub(crate) vtec_office: Option<String>,
     #[schema(value_type = Option<i64>)]
@@ -130,6 +132,7 @@ impl ArchiveFilterParams {
             marine_zone: self.marine_zone,
             vtec_phenomena: self.vtec_phenomena,
             vtec_significance: self.vtec_significance,
+            transmission: self.transmission,
             vtec_action: self.vtec_action,
             vtec_office: self.vtec_office,
             etn: self.etn,

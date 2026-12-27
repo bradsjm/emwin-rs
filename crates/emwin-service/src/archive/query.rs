@@ -44,6 +44,8 @@ pub struct ArchiveFilterInput {
     pub marine_zone: Option<String>,
     pub vtec_phenomena: Option<String>,
     pub vtec_significance: Option<String>,
+    /// Filter on effective CAP or VTEC status within the matched segment.
+    pub transmission: Option<String>,
     pub vtec_action: Option<String>,
     pub vtec_office: Option<String>,
     pub etn: Option<String>,
@@ -112,6 +114,7 @@ impl ArchiveFilterInput {
             marine_zone: self.marine_zone,
             vtec_phenomena: self.vtec_phenomena,
             vtec_significance: self.vtec_significance,
+            transmission: self.transmission,
             vtec_action: self.vtec_action,
             vtec_office: self.vtec_office,
             etn: self.etn,
@@ -340,6 +343,8 @@ pub struct ProductListQuery {
     pub marine_zone: Option<String>,
     pub vtec_phenomena: Option<String>,
     pub vtec_significance: Option<String>,
+    /// Filter on effective CAP or VTEC status within the matched segment.
+    pub transmission: Option<String>,
     pub vtec_action: Option<String>,
     pub vtec_office: Option<String>,
     pub etn: Option<String>,
@@ -402,6 +407,7 @@ impl Default for ProductListQuery {
             marine_zone: None,
             vtec_phenomena: None,
             vtec_significance: None,
+            transmission: None,
             vtec_action: None,
             vtec_office: None,
             etn: None,

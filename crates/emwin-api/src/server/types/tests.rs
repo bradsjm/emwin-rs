@@ -64,6 +64,7 @@ fn empty_events_query() -> EventsQuery {
         marine_zone: None,
         vtec_phenomena: None,
         vtec_significance: None,
+        transmission: None,
         vtec_action: None,
         vtec_office: None,
         etn: None,

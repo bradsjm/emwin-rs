@@ -41,6 +41,8 @@ macro_rules! emwin_file_filter_fields {
             marine_zone, string;
             vtec_phenomena, string;
             vtec_significance, string;
+            // Select the effective CAP or VTEC transmission status.
+            transmission, string;
             vtec_action, string;
             vtec_office, string;
             etn, string;

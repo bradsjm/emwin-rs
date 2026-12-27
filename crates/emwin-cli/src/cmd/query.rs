@@ -276,6 +276,9 @@ pub(crate) struct ArchiveFilterArgs {
     vtec_significance: Option<String>,
     #[arg(long)]
     vtec_action: Option<String>,
+    /// Filter by CAP or VTEC status (operational, test, exercise, experimental, draft, system, unknown).
+    #[arg(long)]
+    transmission: Option<String>,
     #[arg(long)]
     vtec_office: Option<String>,
     /// One or more event tracking numbers separated by commas.
@@ -376,6 +379,7 @@ impl From<ArchiveFilterArgs> for ArchiveFilterInput {
             marine_zone: value.marine_zone,
             vtec_phenomena: value.vtec_phenomena,
             vtec_significance: value.vtec_significance,
+            transmission: value.transmission,
             vtec_action: value.vtec_action,
             vtec_office: value.vtec_office,
             etn: value.etn,
