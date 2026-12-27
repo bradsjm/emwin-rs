@@ -1,8 +1,7 @@
 //! Streams must reject invalid filters and deliver new events across server restarts.
 //! Testing serialized payloads alone cannot detect a stale reconnect ID suppressing delivery.
 use super::{
-    archive_issue_payload, empty_events_query, incident_event_payload, test_state,
-    test_state_with_archive,
+    archive_issue_payload, empty_events_query, incident_change, test_state, test_state_with_archive,
 };
 use crate::server::build_router;
 use crate::server::server_http::archive::archive_issue_handler;
@@ -238,13 +237,10 @@ async fn incident_events_handler_streams_incident_change_payloads() {
         .await
         .expect("response");
     assert_eq!(response.status(), StatusCode::OK);
-    state
-        .incident_event_tx
-        .send(crate::server::types::IncidentBroadcastEvent {
-            id: 1,
-            payload: incident_event_payload(),
-        })
-        .expect("stream subscribed");
+    emwin_live::test_support::publish_incident_change(
+        state.services.runtime.as_ref(),
+        incident_change(),
+    );
     let mut body = response.into_body().into_data_stream();
     let frame = tokio::time::timeout(std::time::Duration::from_secs(2), body.next())
         .await

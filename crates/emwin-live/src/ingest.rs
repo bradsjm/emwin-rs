@@ -1,9 +1,8 @@
 use crate::error::LiveResult;
-use crate::events::{publish, publish_incident_change};
+use crate::events::{publish, publish_incident_change, publish_incident_lagged};
 use crate::product_processor::ProductWorkItem;
 use crate::shared::lock_unpoisoned;
 use crate::types::{AppState, LiveEventKind, LiveTelemetry};
-use emwin_db::PostgresMetadataSink;
 use emwin_protocol::ingest::{
     IngestError, IngestEvent, IngestReceiver, IngestTelemetry, IngestWarning, ProductOrigin,
 };
@@ -40,12 +39,12 @@ pub(crate) async fn run_ingest_loop(
     Ok(())
 }
 
+/// Forward source lag in order, before any remaining changes.
 pub(crate) async fn run_incident_event_relay_loop(
-    sink: PostgresMetadataSink,
+    mut rx: tokio::sync::broadcast::Receiver<emwin_service::IncidentChange>,
     state: Arc<AppState>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> LiveResult<()> {
-    let mut rx = sink.subscribe_incident_changes();
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => break,
@@ -54,8 +53,9 @@ pub(crate) async fn run_incident_event_relay_loop(
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
                     if !state.quiet {
-                        tracing::info!("incident relay lagged dropped={dropped}");
+                        tracing::warn!(dropped,"incident relay lagged");
                     }
+                    publish_incident_lagged(&state, dropped);
                 }
             }
         }

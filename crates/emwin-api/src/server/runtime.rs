@@ -1,15 +1,12 @@
 use super::server_http;
-use super::types::{ApiServices, AppState, HttpServerOptions, IncidentEventPayload};
+use super::types::{ApiServices, AppState, HttpServerOptions};
 use crate::error::{ApiError, ApiResult};
-use emwin_service::IncidentBroadcastEvent;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, watch};
-
-const EVENT_CHANNEL_CAPACITY: usize = 4096;
+use tokio::sync::watch;
 
 /// Runs the HTTP server until shutdown is requested or a fatal server error occurs.
 pub async fn serve(options: HttpServerOptions, services: ApiServices) -> ApiResult<()> {
@@ -36,13 +33,12 @@ pub async fn serve(options: HttpServerOptions, services: ApiServices) -> ApiResu
         .map_err(|err| ApiError::invalid_argument(format!("invalid --bind value {bind}: {err}")))?;
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    // Share one live incident subscription source across all HTTP clients.
     let state = Arc::new(AppState {
         services: services.clone(),
-        incident_event_tx: broadcast::channel(EVENT_CHANNEL_CAPACITY).0,
         shutdown_rx: shutdown_rx.clone(),
         connected_clients: AtomicUsize::new(0),
         max_clients: max_clients.max(1),
-        next_incident_event_id: AtomicU64::new(1),
         openapi_auth_token,
         alerting_apprise_api_url,
         quiet,
@@ -53,13 +49,6 @@ pub async fn serve(options: HttpServerOptions, services: ApiServices) -> ApiResu
     let listener = TcpListener::bind(bind_addr).await?;
     super::log_info(quiet, &format!("server listening addr={bind_addr}"));
 
-    let incident_relay_task = services.subscribe_incident_changes().map(|rx| {
-        tokio::spawn(run_incident_relay_loop(
-            rx,
-            Arc::clone(&state),
-            shutdown_rx.clone(),
-        ))
-    });
     let stats_task = tokio::spawn(run_stats_loop(
         services.clone(),
         Arc::clone(&state),
@@ -80,57 +69,44 @@ pub async fn serve(options: HttpServerOptions, services: ApiServices) -> ApiResu
     };
     tokio::pin!(serve);
 
-    let mut shutdown_requested = false;
+    // Always signal the auxiliary tasks, even if installing the signal handler failed.
     let serve_result = tokio::select! {
-        result = &mut serve => result,
-        signal = tokio::signal::ctrl_c() => {
-            signal?;
-            shutdown_requested = true;
-            tracing::info!("shutdown signal received; waiting for server tasks to stop");
+        result = &mut serve => {
             let _ = shutdown_tx.send(true);
-            (&mut serve).await
+            result
+        },
+        signal = shutdown_signal() => {
+            let _ = shutdown_tx.send(true);
+            signal.and((&mut serve).await)
         }
     };
 
-    if !shutdown_requested {
-        let _ = shutdown_tx.send(true);
-    }
-
-    if let Some(task) = incident_relay_task {
-        await_task(task, "incident relay").await?;
-    }
-    await_task(stats_task, "stats").await?;
-    services.shutdown().await?;
-
-    if let Err(err) = serve_result {
-        return Err(ApiError::runtime(format!("http server failed: {err}")));
-    }
+    // Evaluate each cleanup step before returning the first failure.
+    serve_result
+        .map_err(ApiError::from)
+        .and(await_task(stats_task, "stats").await)
+        .and(services.shutdown().await.map_err(ApiError::from))?;
 
     tracing::info!("server stopped");
     Ok(())
 }
 
-async fn run_incident_relay_loop(
-    mut rx: broadcast::Receiver<IncidentBroadcastEvent>,
-    state: Arc<AppState>,
-    mut shutdown_rx: watch::Receiver<bool>,
-) -> ApiResult<()> {
-    loop {
+/// Wait for Ctrl-C or, on Unix, SIGTERM used by container stops.
+async fn shutdown_signal() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        // Container runtimes stop services with SIGTERM before forcing a kill.
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         tokio::select! {
-            _ = shutdown_rx.changed() => break,
-            received = rx.recv() => match received {
-                Ok(event) => super::publish_incident_change(
-                    &state,
-                    IncidentEventPayload::from_change(event.change),
-                ),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(dropped)) => {
-                    super::log_info(state.quiet, &format!("incident relay lagged dropped={dropped}"));
-                }
-            }
+            result = tokio::signal::ctrl_c() => result,
+            _ = terminate.recv() => Ok(()),
         }
     }
-    Ok(())
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
+    }
 }
 
 async fn run_stats_loop(

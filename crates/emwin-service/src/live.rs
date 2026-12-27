@@ -44,10 +44,21 @@ pub struct LiveBroadcastEvent {
     pub kind: LiveEventKind,
 }
 
+/// Broadcast emitted when incidents change or source events are lost.
 #[derive(Debug, Clone)]
-pub struct IncidentBroadcastEvent {
-    pub id: u64,
-    pub change: IncidentChange,
+pub enum IncidentBroadcastEvent {
+    /// A committed incident projection change with a stream-local identifier.
+    Change {
+        /// Identifier assigned only to changes.
+        id: u64,
+        /// Committed incident projection change.
+        change: IncidentChange,
+    },
+    /// Upstream loss with the number of dropped source changes.
+    Lagged {
+        /// Number of source changes dropped before fanout.
+        dropped: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

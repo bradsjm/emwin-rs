@@ -76,3 +76,34 @@ impl LiveRuntimeTestBuilder {
 pub fn runtime() -> LiveRuntimeTestBuilder {
     LiveRuntimeTestBuilder::default()
 }
+
+/// Returns the live incident broadcast capacity used by test runtimes.
+pub fn incident_broadcast_capacity() -> usize {
+    crate::types::INCIDENT_EVENT_CHANNEL_CAPACITY
+}
+
+/// Publishes a test incident change through the runtime's live channel.
+pub fn publish_incident_change(runtime: &LiveRuntime, change: emwin_service::IncidentChange) {
+    // Use the production publisher so change IDs and fanout match live ingest.
+    let state = runtime.test_app_state();
+    crate::events::publish_incident_change(&state, change);
+}
+
+/// Run the production relay against a finite, intentionally overfilled source.
+pub async fn relay_incidents(
+    runtime: &LiveRuntime,
+    rx: tokio::sync::broadcast::Receiver<emwin_service::IncidentChange>,
+) {
+    // Keep shutdown open until the test source closes.
+    let (_tx, shutdown) = tokio::sync::watch::channel(false);
+    crate::ingest::run_incident_event_relay_loop(rx, runtime.test_app_state(), shutdown)
+        .await
+        .expect("test incident source");
+}
+
+/// Publishes an upstream lag marker through the runtime's live channel.
+pub fn publish_incident_lagged(runtime: &LiveRuntime, dropped: u64) {
+    // Lag markers share the live channel without consuming a change ID.
+    let state = runtime.test_app_state();
+    crate::events::publish_incident_lagged(&state, dropped);
+}

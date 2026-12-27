@@ -1,16 +1,16 @@
-use crate::server::types::{
-    ApiServices, AppState, ArchiveIssuePayload, EventsQuery, IncidentEventPayload,
-    IncidentSummaryPayload,
+use crate::server::types::{ApiServices, AppState, ArchiveIssuePayload, EventsQuery};
+use emwin_service::{
+    ArchivedIssue, IncidentChange, IncidentChangeAction, IncidentChangeTrigger, IncidentSummary,
 };
-use emwin_service::{ArchivedIssue, IncidentChangeAction, IncidentChangeTrigger, IncidentSummary};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize};
-use tokio::sync::{broadcast, watch};
+use std::sync::atomic::AtomicUsize;
+use tokio::sync::watch;
 
 mod auth;
 mod docs;
 mod events_and_incidents;
 mod files;
+mod incident_streams;
 mod metrics;
 
 fn build_state(
@@ -21,11 +21,9 @@ fn build_state(
     let (_, shutdown_rx) = watch::channel(false);
     Arc::new(AppState {
         services: ApiServices::from_live_runtime(live),
-        incident_event_tx: broadcast::channel(32).0,
         shutdown_rx,
         connected_clients: AtomicUsize::new(0),
         max_clients,
-        next_incident_event_id: AtomicU64::new(1),
         openapi_auth_token: token,
         alerting_apprise_api_url: None,
         quiet: true,
@@ -120,15 +118,15 @@ fn empty_events_query() -> EventsQuery {
     }
 }
 
-fn incident_event_payload() -> IncidentEventPayload {
-    IncidentEventPayload {
+fn incident_change_with_etn(etn: i64) -> IncidentChange {
+    IncidentChange {
         action: IncidentChangeAction::Created,
         trigger: IncidentChangeTrigger::Persist,
-        incident: IncidentSummaryPayload::from_incident(IncidentSummary {
+        incident: IncidentSummary {
             office: "KOAX".to_string(),
             phenomena: "FF".to_string(),
             significance: "W".to_string(),
-            etn: 2001,
+            etn,
             event_year: 2025,
             current_status: "active".to_string(),
             latest_vtec_action: "NEW".to_string(),
@@ -139,8 +137,12 @@ fn incident_event_payload() -> IncidentEventPayload {
             first_product_id: 10,
             latest_product_id: 10,
             latest_product_timestamp_utc: chrono::Utc::now(),
-        }),
+        },
     }
+}
+
+fn incident_change() -> IncidentChange {
+    incident_change_with_etn(2001)
 }
 
 fn archive_issue_payload() -> ArchiveIssuePayload {

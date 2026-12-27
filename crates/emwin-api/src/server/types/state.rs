@@ -1,23 +1,15 @@
 #![allow(missing_docs)]
 
-use super::payloads::{IncidentEventPayload, TelemetryPayload};
+use super::payloads::TelemetryPayload;
 use emwin_db::PostgresMetadataSink;
 use emwin_service::{
-    ArchiveQueryService, CompletedFileMetadata,
-    IncidentBroadcastEvent as ServiceIncidentBroadcastEvent, LiveBroadcastEvent, LiveStatsSnapshot,
-    RetainedFile,
+    ArchiveQueryService, CompletedFileMetadata, LiveBroadcastEvent, LiveStatsSnapshot, RetainedFile,
 };
 use serde::Serialize;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::{broadcast, watch};
-
-#[derive(Debug, Clone)]
-pub(crate) struct IncidentBroadcastEvent {
-    pub(crate) id: u64,
-    pub(crate) payload: IncidentEventPayload,
-}
 
 pub(crate) type SharedLiveRuntime = Arc<emwin_live::LiveRuntime>;
 pub(crate) type SharedArchiveQueryService = Arc<dyn ArchiveQueryService>;
@@ -80,7 +72,7 @@ impl ApiServices {
 
     pub(crate) fn subscribe_incident_changes(
         &self,
-    ) -> Option<broadcast::Receiver<ServiceIncidentBroadcastEvent>> {
+    ) -> Option<broadcast::Receiver<emwin_service::IncidentBroadcastEvent>> {
         self.runtime.subscribe_incident_changes()
     }
 
@@ -286,11 +278,9 @@ impl emwin_service::ArchiveQueryService for NotConfiguredArchiveService {
 
 pub(crate) struct AppState {
     pub(crate) services: ApiServices,
-    pub(crate) incident_event_tx: broadcast::Sender<IncidentBroadcastEvent>,
     pub(crate) shutdown_rx: watch::Receiver<bool>,
     pub(crate) connected_clients: AtomicUsize,
     pub(crate) max_clients: usize,
-    pub(crate) next_incident_event_id: AtomicU64,
     pub(crate) openapi_auth_token: Option<String>,
     pub(crate) alerting_apprise_api_url: Option<String>,
     pub(crate) quiet: bool,

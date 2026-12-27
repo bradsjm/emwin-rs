@@ -13,6 +13,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::time::{Duration, Instant};
 use tokio::sync::broadcast;
 
+/// Capacity of the live incident broadcast channel shared with HTTP subscribers.
+pub(crate) const INCIDENT_EVENT_CHANNEL_CAPACITY: usize = 4096;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReceiverKind {
     Qbt,
@@ -68,7 +71,7 @@ impl AppState {
     ) -> Arc<Self> {
         Arc::new(Self {
             event_tx: broadcast::channel(4096).0,
-            incident_event_tx: broadcast::channel(4096).0,
+            incident_event_tx: broadcast::channel(INCIDENT_EVENT_CHANNEL_CAPACITY).0,
             retained_files: Mutex::new(RetainedFiles::new(
                 max_retained_files.max(1),
                 Duration::from_secs(file_retention_secs.max(1)),

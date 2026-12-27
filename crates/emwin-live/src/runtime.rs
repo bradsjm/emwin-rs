@@ -204,7 +204,7 @@ impl LiveRuntime {
                         shutdown_rx.clone(),
                     )),
                     incident_relay: tokio::spawn(run_incident_event_relay_loop(
-                        archive_sink,
+                        archive_sink.subscribe_incident_changes(),
                         Arc::clone(&state),
                         shutdown_rx.clone(),
                     )),
@@ -356,6 +356,12 @@ impl LiveRuntime {
             }
         };
         shutdown_runtime(persistence_runtime, result).await
+    }
+
+    /// Returns the live state shared with the production event publishers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn test_app_state(&self) -> Arc<AppState> {
+        Arc::clone(&self.inner.state)
     }
 
     #[cfg(any(test, feature = "test-support"))]
