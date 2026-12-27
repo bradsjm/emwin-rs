@@ -33,6 +33,8 @@ csv = "1"
 dotenvy = "0.15"
 flate2 = "1"
 futures = "0.3"
+# Clip forecast contours to the published domain without the default triangulation stack.
+geo = { version = "0.34", default-features = false }
 memchr = "2"
 minidom = "0.18"
 object_store = { version = "0.13.2", features = ["aws", "http"] }

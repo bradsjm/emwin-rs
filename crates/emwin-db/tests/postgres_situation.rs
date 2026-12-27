@@ -1,6 +1,5 @@
 //! Real parsed bulletin artifacts must persist geometry for the situation layer queries.
-//! The fixtures cover report points, discussion polygons and outlook polygons. ERO fixtures
-//! expose only location tokens, so only an explicitly stored polygon may appear in map results.
+//! Every layer must originate from the parser, without manual geometry inserts.
 mod common;
 
 use common::{cleanup_rows, connect_test_sink, persist_metadata, utc_timestamp};
@@ -59,22 +58,6 @@ async fn situation_layers_use_real_parsed_bulletin_geometry() {
         assert_eq!(metadata.product.family, Some(family), "{name}");
         assert!(metadata.product.parsed.is_some(), "{name}");
         let id = persist_metadata(&sink, metadata).await;
-        if layer == SituationLayer::Ero {
-            assert!(
-                sink.list_situation_layer(query(layer, end - 1, None))
-                    .await
-                    .unwrap()
-                    .is_empty()
-            );
-            sqlx::query(
-                "INSERT INTO product_polygons(product_id,polygon_index,polygon_wkt,polygon_geom)
-                SELECT $1,0,ST_AsText(g),g FROM ST_MakeEnvelope(-97,36,-96,37,4326) g",
-            )
-            .bind(id)
-            .execute(&sink.pool())
-            .await
-            .unwrap();
-        }
         let features = sink
             .list_situation_layer(query(layer, end - 1, None))
             .await

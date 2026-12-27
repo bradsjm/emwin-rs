@@ -12,6 +12,8 @@ pub mod lsr;
 pub mod mcd;
 pub mod metar;
 pub mod mos;
+/// Reconstruct directed contours within the outlook domain.
+mod outlook_geometry;
 pub mod pirep;
 pub mod saw;
 pub mod sel;

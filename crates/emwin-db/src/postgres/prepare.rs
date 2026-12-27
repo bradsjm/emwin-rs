@@ -337,7 +337,7 @@ fn collect_artifact_geometry(
             }
         }
         ProductArtifact::Ero(ero) => {
-            for p in ero.outlooks.iter().filter_map(|area| area.polygon.as_ref()) {
+            for p in ero.outlooks.iter().flat_map(|area| &area.polygons) {
                 add_polygon(&p.wkt)?;
             }
         }

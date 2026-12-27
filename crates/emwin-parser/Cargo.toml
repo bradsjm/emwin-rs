@@ -11,6 +11,8 @@ homepage.workspace = true
 [dependencies]
 bstr.workspace = true
 chrono.workspace = true
+# Forecast boundaries can cross the coastline more than once.
+geo.workspace = true
 memchr.workspace = true
 quick-xml.workspace = true
 regex.workspace = true

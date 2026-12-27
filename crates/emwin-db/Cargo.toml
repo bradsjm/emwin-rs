@@ -22,6 +22,8 @@ tokio.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
+# Read only the administrative boundaries used by each product.
+zip.workspace = true
 
 [lints]
 workspace = true

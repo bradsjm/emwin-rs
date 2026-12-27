@@ -533,8 +533,24 @@ pub(crate) fn classify_text_ero(
                 pil: parts.pil,
                 bbb_kind: parts.bbb_kind,
                 body_request: parts.body_request,
+                issues: bulletin
+                    .outlooks
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.polygons.is_empty())
+                    .map(|(index, _)| {
+                        crate::ProductParseIssue::new(
+                            "ero_parse",
+                            "unresolved_ero_geometry",
+                            format!(
+                                "Cannot resolve the boundary for rainfall region {}.",
+                                index + 1
+                            ),
+                            None,
+                        )
+                    })
+                    .collect(),
                 bulletin,
-                issues: Vec::new(),
             })
         },
     )
