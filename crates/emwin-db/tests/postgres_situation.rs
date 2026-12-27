@@ -79,6 +79,27 @@ async fn situation_layers_use_real_parsed_bulletin_geometry() {
                 assert_eq!(ring.first(), ring.last());
             }
         }
+        if layer == SituationLayer::SpcOutlook {
+            let future = utc_timestamp(end + 3600);
+            let before = query(None).with_valid_at(Some(future)).unwrap();
+            assert_eq!(sink.list_situation_layer(before).await.unwrap().len(), 1);
+            let expired = query(None)
+                .with_valid_at(Some(utc_timestamp(end + 86400)))
+                .unwrap();
+            assert!(sink.list_situation_layer(expired).await.unwrap().is_empty());
+            // The newer issuance is an empty categorical outlook, not a missing record.
+            let revised=b"000\nWUUS01 KWNS 071330\nPTSDY1\nDAY 1 CONVECTIVE OUTLOOK AREAL OUTLINE\nVALID TIME 071330Z - 081200Z\n\n... CATEGORICAL ...\n\n&&\n";
+            let revision =
+                build_completed_file_metadata(name, end + 1800, SourceKind::Qbt, revised);
+            assert!(revision.product.parsed.is_some());
+            persist_metadata(&sink, revision).await;
+            let after = SituationLayerQuery {
+                end: utc_timestamp(end + 1800),
+                ..before
+            };
+            assert!(sink.list_situation_layer(after).await.unwrap().is_empty());
+            assert_eq!(sink.list_situation_layer(before).await.unwrap().len(), 1);
+        }
         let far = SituationBounds::parse(Some(10.), Some(-80.), Some(11.), Some(-79.)).unwrap();
         assert!(
             sink.list_situation_layer(query(far))

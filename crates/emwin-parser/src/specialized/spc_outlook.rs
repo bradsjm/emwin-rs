@@ -51,6 +51,8 @@ pub struct SpcOutlookArea {
     pub category: String,
     pub threshold: String,
     pub polygons: Vec<LatLonPolygon>,
+    /// Polygon indices reconstructed along the forecast-domain edge.
+    pub boundary_closures: Vec<usize>,
 }
 
 /// Parsed area with its resolved product day attribution.
@@ -229,12 +231,15 @@ fn parse_outlook_areas(text: &str, product_days: &[u8]) -> Vec<AttributedArea> {
         if target_days.is_empty() {
             continue;
         }
+        // Keep reconstruction provenance per ring even when a threshold has several contours.
+        let (polygons, boundary_closures) = parse_polygon_tokens(&raw_tokens);
         areas.push(AttributedArea {
             days: target_days,
             area: SpcOutlookArea {
                 category: current_category,
                 threshold,
-                polygons: parse_polygon_tokens(&raw_tokens),
+                polygons,
+                boundary_closures,
             },
         });
     }
@@ -352,29 +357,37 @@ fn is_packed_token(token: &str) -> bool {
     token == "99999999" || (token.len() == 8 && token.chars().all(|ch| ch.is_ascii_digit()))
 }
 
-fn parse_polygon_tokens(raw_tokens: &[String]) -> Vec<LatLonPolygon> {
+/// Decode separate paths without joining disjoint areas with straight chords.
+fn parse_polygon_tokens(raw_tokens: &[String]) -> (Vec<LatLonPolygon>, Vec<usize>) {
+    // A clipped path can produce several disconnected rings.
     let mut polygons = Vec::new();
-    let mut current = Vec::new();
-    for token in raw_tokens {
-        if token == "99999999" {
-            if let Some(polygon) = build_polygon(&current) {
+    // Directly supplied rings do not need this annotation.
+    let mut boundary_closures = Vec::new();
+    for tokens in raw_tokens.split(|token| token == "99999999") {
+        let Some(points) = decode_path(tokens) else {
+            continue;
+        };
+        if points.first() != points.last() {
+            for polygon in super::outlook_geometry::forecast_polygons(&points) {
+                boundary_closures.push(polygons.len());
                 polygons.push(polygon);
             }
-            current.clear();
-            continue;
+        } else if !polygon_is_degenerate(&points) && !polygon_self_intersects(&points) {
+            polygons.push(LatLonPolygon {
+                wkt: format_polygon_wkt(&points),
+                points,
+            });
         }
-        current.push(token.clone());
     }
-    if let Some(polygon) = build_polygon(&current) {
-        polygons.push(polygon);
-    }
-    polygons
+    (polygons, boundary_closures)
 }
 
-fn build_polygon(tokens: &[String]) -> Option<LatLonPolygon> {
-    if tokens.len() < 4 || tokens.first() != tokens.last() {
+/// A truncated token invalidates the entire path.
+fn decode_path(tokens: &[String]) -> Option<Vec<(f64, f64)>> {
+    if tokens.len() < 3 {
         return None;
     }
+    // Packed tokens use latitude followed by western longitude.
     let mut points = Vec::with_capacity(tokens.len());
     for token in tokens {
         if token.len() != 8 || !token.chars().all(|ch| ch.is_ascii_digit()) {
@@ -388,13 +401,7 @@ fn build_polygon(tokens: &[String]) -> Option<LatLonPolygon> {
         }
         points.push((lat, lon));
     }
-    if polygon_is_degenerate(&points) || polygon_self_intersects(&points) {
-        return None;
-    }
-    Some(LatLonPolygon {
-        wkt: format_polygon_wkt(&points),
-        points,
-    })
+    Some(points)
 }
 
 fn format_polygon_wkt(points: &[(f64, f64)]) -> String {
@@ -593,7 +600,7 @@ SIGN 30290136 30730158 31570157 30290136
     }
 
     #[test]
-    fn rejects_open_degenerate_and_invalid_spc_polygons() {
+    fn reconstructs_coastal_paths_but_rejects_degenerate_and_invalid_polygons() {
         let text = "\
 VALID TIME 111200Z - 121200Z
 
@@ -608,7 +615,8 @@ D4 31157884 31158198 31138344 31508575 32588739 35008750 36328508 37038175 38187
         let bulletin =
             parse_spc_outlook_bulletin(text, Some("PTSD48")).expect("spc outlook bulletin");
         assert_eq!(bulletin.days[0].outlooks.len(), 4);
-        for area in &bulletin.days[0].outlooks {
+        assert!(!bulletin.days[0].outlooks[0].boundary_closures.is_empty());
+        for area in &bulletin.days[0].outlooks[1..] {
             assert!(area.polygons.is_empty(), "area={area:?}");
         }
     }
@@ -687,7 +695,35 @@ VALID TIME 071300Z - 081200Z
         let nullgeom =
             parse_spc_outlook_bulletin(nullgeom, Some("PTSD48")).expect("nullgeom PTSD48 parses");
         assert_eq!(nullgeom.days[0].outlooks.len(), 1);
-        assert!(nullgeom.days[0].outlooks[0].polygons.is_empty());
+        assert!(!nullgeom.days[0].outlooks[0].boundary_closures.is_empty());
+
+        let day1 = parse_spc_outlook_bulletin(
+            include_str!(
+                "../../tests/fixtures/products/specialized/spc_outlook/SPCPTS-PTSDY1_190907.txt"
+            ),
+            Some("PTSDY1"),
+        )
+        .unwrap();
+        let washington = day1.days[0]
+            .outlooks
+            .iter()
+            .find(|a| a.threshold == "MRGL" && !a.boundary_closures.is_empty())
+            .unwrap();
+        let ring = &washington.polygons[0].points;
+        assert!(crate::point_in_polygon(
+            crate::GeoPoint {
+                lat: 48.0,
+                lon: -120.5
+            },
+            ring
+        ));
+        assert!(!crate::point_in_polygon(
+            crate::GeoPoint {
+                lat: 44.0,
+                lon: -93.0
+            },
+            ring
+        ));
 
         let month = include_str!(
             "../../tests/fixtures/products/specialized/spc_outlook/SPCPTS-PTSDY2_month.txt"

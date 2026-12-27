@@ -402,11 +402,17 @@ fn collect_artifact_geometry(
         ProductArtifact::SpcOutlook(spc) => {
             for day in &spc.days {
                 for area in &day.outlooks {
-                    for p in &area.polygons {
+                    for (index, p) in area.polygons.iter().enumerate() {
+                        // A border closure comes from the forecast domain, not the wire contour.
+                        let provenance = if area.boundary_closures.contains(&index) {
+                            "forecast_boundary"
+                        } else {
+                            "product"
+                        };
                         add_polygon(
                             &p.wkt,
                             serde_json::json!({
-                                "geometry_sources":["product"],"product_kind":spc.product_kind,
+                                "geometry_sources":[provenance],"product_kind":spc.product_kind,
                                 "day":day.day,"cycle":day.cycle,"category":area.category,
                                 "threshold":area.threshold,"valid_from":day.valid_from,"valid_to":day.valid_to
                             }),

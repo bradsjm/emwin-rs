@@ -70,19 +70,21 @@ pub(crate) async fn list_situation_layer(
             Some("SELECT polygon_index AS id,product_id,polygon_geom AS geom,forecast AS weather
                 FROM product_polygons g JOIN products p ON p.id=g.product_id CROSS JOIN params
                 WHERE forecast IS NOT NULL
-                  AND (forecast->>'valid_from')::timestamptz <= ends
-                  AND (forecast->>'valid_to')::timestamptz > starts
+                  AND (forecast->>'valid_from')::timestamptz <= coalesce($8::timestamptz,ends)
+                  AND (forecast->>'valid_to')::timestamptz > coalesce($8::timestamptz,starts)
                   AND NOT EXISTS (
-                    SELECT FROM products newer JOIN product_polygons other ON other.product_id=newer.id
+                    SELECT FROM products newer
+                    CROSS JOIN LATERAL jsonb_array_elements(coalesce(
+                       newer.product_json#>'{artifact,data,days}',
+                       jsonb_build_array(newer.product_json#>'{artifact,data}'))) AS other(slot)
                     WHERE newer.family=p.family AND newer.afos=p.afos
                       AND (newer.source_timestamp_utc,newer.id)>(p.source_timestamp_utc,p.id)
                       AND newer.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
-                      AND other.forecast IS NOT NULL AND (
-                          (g.forecast->>'discussion_number' IS NOT NULL
-                           AND other.forecast->>'discussion_number'=g.forecast->>'discussion_number'
+                      AND newer.transmission IN ('operational','unknown')
+                      AND ((other.slot->>'discussion_number'=g.forecast->>'discussion_number'
                            AND newer.source_timestamp_utc-p.source_timestamp_utc<86400)
-                          OR (other.forecast->>'day'=g.forecast->>'day'
-                           AND other.forecast->>'valid_to'=g.forecast->>'valid_to')))"),
+                          OR (other.slot->>'day'=g.forecast->>'day'
+                           AND other.slot->>'valid_to'=g.forecast->>'valid_to')))"),
         ),
     };
     // Keep full incident polygons when any matching segment intersects the viewport.
@@ -90,7 +92,7 @@ pub(crate) async fn list_situation_layer(
         format!("SELECT g.id::bigint AS feature_id,g.geom,g.weather,p.id AS product_id,p.office_code AS office,
             NULL::text AS phenomena,NULL::text AS significance,NULL::bigint AS etn,NULL::integer AS event_year
             FROM ({source}) g JOIN products p ON p.id=g.product_id CROSS JOIN params
-            WHERE p.family=$6
+            WHERE p.family=$6 AND p.transmission IN ('operational','unknown')
               AND p.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
               AND (bounds IS NULL OR ST_Intersects(bounds,g.geom))")
     } else {
@@ -102,21 +104,24 @@ pub(crate) async fn list_situation_layer(
             p.source_timestamp_utc,p.issue_count,p.vtec_count FROM ({features}) f JOIN products p ON p.id=f.product_id
             ORDER BY p.source_timestamp_utc DESC,p.id DESC,f.office,f.phenomena,f.significance,f.etn,f.event_year,f.feature_id LIMIT $7");
     // Layer requests have no office or state filter.
-    let rows = sqlx::query(&sql)
+    let bounds = q.bounds.map(SituationBounds::coordinates);
+    // Supply only the parameters required by this layer.
+    let mut request = sqlx::query(&sql)
         .bind(q.start)
         .bind(q.end)
-        .bind(
-            q.bounds
-                .map(SituationBounds::coordinates)
-                .as_ref()
-                .map(|b| b.as_slice()),
-        )
+        .bind(bounds.as_ref().map(|b| b.as_slice()))
         .bind(None::<&str>)
         .bind(None::<&str>)
         .bind(selector)
-        .bind(q.limit)
-        .fetch_all(pool)
-        .await?;
+        .bind(q.limit);
+    if matches!(
+        q.layer,
+        SituationLayer::Mcd | SituationLayer::Ero | SituationLayer::SpcOutlook
+    ) {
+        request = request.bind(q.valid_at);
+    }
+    // Only forecast queries use a validity parameter.
+    let rows = request.fetch_all(pool).await?;
     Ok(rows
         .into_iter()
         .map(|r| {

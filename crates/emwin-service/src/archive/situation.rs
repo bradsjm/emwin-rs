@@ -60,6 +60,8 @@ pub struct SituationLayerQuery {
     pub layer: SituationLayer,
     /// Exclusive start for bulletin layers only.
     pub start: Option<DateTime<Utc>>,
+    /// Optional forecast instant, independent of when the forecast was known.
+    pub valid_at: Option<DateTime<Utc>>,
     /// Inclusive cutoff for every layer.
     pub end: DateTime<Utc>,
     /// Optional intersection filter.
@@ -69,6 +71,21 @@ pub struct SituationLayerQuery {
 }
 
 impl SituationLayerQuery {
+    /// Select forecasts valid at one instant, including forecasts for future days.
+    pub fn with_valid_at(mut self, instant: Option<DateTime<Utc>>) -> ServiceResult<Self> {
+        if instant.is_some()
+            && !matches!(
+                self.layer,
+                SituationLayer::Mcd | SituationLayer::Ero | SituationLayer::SpcOutlook
+            )
+        {
+            return Err(ServiceError::invalid_argument(
+                "Use valid_at only for discussions and outlooks.",
+            ));
+        }
+        self.valid_at = instant;
+        Ok(self)
+    }
     /// Resolve all defaults against the same request time.
     pub fn new(
         layer: SituationLayer,
@@ -118,6 +135,7 @@ impl SituationLayerQuery {
         };
         Ok(Self {
             layer,
+            valid_at: None,
             start,
             end,
             bounds,

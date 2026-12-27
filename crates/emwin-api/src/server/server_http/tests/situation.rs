@@ -99,6 +99,8 @@ async fn situation_rejects_unknown_layers_invalid_windows_and_partial_bounds() {
         "layers/warnings?start=2025-01-01T00:00:00Z",
         "layers/mcd?active_at=2025-01-01T00:00:00Z",
         "layers/ero?start=bad",
+        "layers/ero?start=2025-01-01T00:00:00Z&valid_at=2025-01-01T12:00:00Z",
+        "layers/lsr?valid_at=2025-01-01T00:00:00Z",
         "layers/lsr?limit=2001",
         "layers/lsr?min_lat=0",
         "hotspots",

@@ -46,6 +46,8 @@ pub(super) struct LayerParams {
     max_lon: Option<f64>,
     /// Warning or watch cutoff.
     active_at: Option<DateTime<Utc>>,
+    /// Forecast instant, independent of the latest known issuance (end). Replaces start.
+    valid_at: Option<DateTime<Utc>>,
     /// Exclusive bulletin start.
     start: Option<DateTime<Utc>>,
     /// Inclusive cutoff.
@@ -76,7 +78,14 @@ pub(super) async fn situation_layer_handler(
     // Use one request time for default selectors and the collection timestamp.
     let now = Utc::now();
     // Separate as-of snapshots from rolling bulletin intervals.
+    if q.start.is_some() && q.valid_at.is_some() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Use either start or valid_at.".to_owned(),
+        ));
+    }
     let query = SituationLayerQuery::new(layer, now, q.active_at, q.start, q.end, bounds, q.limit)
+        .and_then(|query| query.with_valid_at(q.valid_at))
         .map_err(map_archive_error)?;
     // Project stored geometry without reloading full products.
     let features = archive_service(&state)?

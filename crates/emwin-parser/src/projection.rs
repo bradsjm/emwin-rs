@@ -152,6 +152,35 @@ pub struct ProductDetailV2 {
 }
 
 pub fn summarize_product_v2(product: &ProductEnrichment) -> ProductSummaryV2 {
+    // Include specialized geometry and report states just as the archive and live matchers do.
+    let mut facets = summary_facets(
+        product.body.as_ref(),
+        product.parsed.is_some(),
+        &product.issues,
+    );
+    // A storm report can have a state but no UGC.
+    let mut keys = summary_keys(product.body.as_ref());
+    match product.parsed.as_ref() {
+        Some(ProductArtifact::Lsr(reports)) => {
+            keys.states
+                .extend(reports.reports.iter().filter_map(|r| r.state.clone()));
+            keys.states.sort();
+            keys.states.dedup();
+        }
+        Some(ProductArtifact::Mcd(m)) => facets.latlon_count += usize::from(m.polygon.is_some()),
+        Some(ProductArtifact::Ero(e)) => {
+            facets.latlon_count += e.outlooks.iter().map(|a| a.polygons.len()).sum::<usize>()
+        }
+        Some(ProductArtifact::SpcOutlook(s)) => {
+            facets.latlon_count += s
+                .days
+                .iter()
+                .flat_map(|d| &d.outlooks)
+                .map(|a| a.polygons.len())
+                .sum::<usize>()
+        }
+        _ => {}
+    }
     ProductSummaryV2 {
         schema_version: SCHEMA_VERSION_V2,
         source: product.source,
@@ -164,12 +193,8 @@ pub fn summarize_product_v2(product: &ProductEnrichment) -> ProductSummaryV2 {
         bbb_kind: product.bbb_kind,
         office: product.office.as_ref().map(project_office),
         header: project_header(product),
-        facets: summary_facets(
-            product.body.as_ref(),
-            product.parsed.is_some(),
-            &product.issues,
-        ),
-        keys: summary_keys(product.body.as_ref()),
+        facets,
+        keys,
         issues: summary_issues(&product.issues),
     }
 }
