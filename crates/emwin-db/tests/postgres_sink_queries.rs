@@ -68,6 +68,7 @@ async fn archive_read_queries_return_incident_and_product_views() {
 
     let incident = sink
         .get_incident(&service::IncidentKey {
+            event_year: 2025,
             office: key.office.to_string(),
             phenomena: key.phenomena.to_string(),
             significance: key.significance.to_string(),
@@ -82,6 +83,7 @@ async fn archive_read_queries_return_incident_and_product_views() {
     let products = sink
         .list_incident_products(
             &service::IncidentKey {
+                event_year: 2025,
                 office: key.office.to_string(),
                 phenomena: key.phenomena.to_string(),
                 significance: key.significance.to_string(),
@@ -245,6 +247,7 @@ async fn incident_products_pagination_uses_last_returned_item_for_cursor() {
     let first_page = sink
         .list_incident_products(
             &service::IncidentKey {
+                event_year: 2025,
                 office: key.office.to_string(),
                 phenomena: key.phenomena.to_string(),
                 significance: key.significance.to_string(),
@@ -273,6 +276,7 @@ async fn incident_products_pagination_uses_last_returned_item_for_cursor() {
     let second_page = sink
         .list_incident_products(
             &service::IncidentKey {
+                event_year: 2025,
                 office: key.office.to_string(),
                 phenomena: key.phenomena.to_string(),
                 significance: key.significance.to_string(),

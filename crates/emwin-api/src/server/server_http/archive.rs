@@ -10,6 +10,7 @@ use super::super::types::{
 };
 use super::support::{
     archive_service, map_archive_error, normalize_incident_key, parse_archive_filters,
+    validate_event_year,
 };
 use crate::server_support::build_bytes_download_response;
 use axum::Json;
@@ -300,6 +301,7 @@ pub(super) async fn cell_aggregate_handler(
     responses(
         (status = 401, description = "Missing or invalid bearer token.", body = String),
         (status = 200, description = "List live incident projection rows.", body = IncidentsResponse),
+        (status = 400, description = "Incident list query validation failed.", body = String),
         (status = 503, description = "Archive metadata persistence is not configured.", body = String)
     )
 )]
@@ -307,6 +309,8 @@ pub(super) async fn incidents_handler(
     State(state): State<Arc<AppState>>,
     Query(query): Query<IncidentsQuery>,
 ) -> Result<Json<IncidentsResponse>, (StatusCode, String)> {
+    // Validate the optional year filter before querying persistence.
+    let event_year = query.event_year.map(validate_event_year).transpose()?;
     let archive = archive_service(&state)?;
     let page = archive
         .list_incidents(emwin_service::IncidentListQuery {
@@ -314,6 +318,7 @@ pub(super) async fn incidents_handler(
             phenomena: query.phenomena,
             significance: query.significance,
             etn: query.etn,
+            event_year,
             status: query.status,
             updated_after: query.updated_after,
             updated_before: query.updated_before,
@@ -336,17 +341,19 @@ pub(super) async fn incidents_handler(
 
 #[utoipa::path(
     get,
-    path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}",
+    path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}",
     tag = "incidents",
     security(("bearer_auth" = [])),
     params(
         ("office" = String, Path, description = "NWS office code"),
         ("phenomena" = String, Path, description = "VTEC phenomena code"),
         ("significance" = String, Path, description = "VTEC significance code"),
-        ("etn" = i64, Path, description = "Event tracking number")
+        ("etn" = i64, Path, description = "Event tracking number"),
+        ("event_year" = i32, Path, description = "UTC event year derived from the source issue time")
     ),
     responses(
         (status = 401, description = "Missing or invalid bearer token.", body = String),
+        (status = 400, description = "Incident selector validation failed.", body = String),
         (status = 200, description = "Fetch one live incident projection row.", body = IncidentResponse),
         (status = 404, description = "Incident was not found.", body = String),
         (status = 503, description = "Archive metadata persistence is not configured.", body = String)
@@ -354,10 +361,17 @@ pub(super) async fn incidents_handler(
 )]
 pub(super) async fn incident_handler(
     State(state): State<Arc<AppState>>,
-    Path((office, phenomena, significance, etn)): Path<(String, String, String, i64)>,
+    Path((office, phenomena, significance, etn, event_year)): Path<(
+        String,
+        String,
+        String,
+        i64,
+        i32,
+    )>,
 ) -> Result<Json<IncidentResponse>, (StatusCode, String)> {
+    // Validate the selector year before opening the archive lookup.
+    let key = normalize_incident_key(office, phenomena, significance, etn, event_year)?;
     let archive = archive_service(&state)?;
-    let key = normalize_incident_key(office, phenomena, significance, etn);
     let incident = archive
         .get_incident(&key)
         .await
@@ -371,7 +385,7 @@ pub(super) async fn incident_handler(
 
 #[utoipa::path(
     get,
-    path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}/products",
+    path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products",
     tag = "incidents",
     security(("bearer_auth" = [])),
     params(
@@ -379,21 +393,30 @@ pub(super) async fn incident_handler(
         ("phenomena" = String, Path, description = "VTEC phenomena code"),
         ("significance" = String, Path, description = "VTEC significance code"),
         ("etn" = i64, Path, description = "Event tracking number"),
+        ("event_year" = i32, Path, description = "UTC event year derived from the source issue time"),
         IncidentProductsQuery
     ),
     responses(
         (status = 401, description = "Missing or invalid bearer token.", body = String),
+        (status = 400, description = "Incident selector validation failed.", body = String),
         (status = 200, description = "List archived products linked to one incident.", body = IncidentProductsResponse),
         (status = 503, description = "Archive metadata persistence is not configured.", body = String)
     )
 )]
 pub(super) async fn incident_products_handler(
     State(state): State<Arc<AppState>>,
-    Path((office, phenomena, significance, etn)): Path<(String, String, String, i64)>,
+    Path((office, phenomena, significance, etn, event_year)): Path<(
+        String,
+        String,
+        String,
+        i64,
+        i32,
+    )>,
     Query(query): Query<IncidentProductsQuery>,
 ) -> Result<Json<IncidentProductsResponse>, (StatusCode, String)> {
+    // Validate the selector year before opening the archive lookup.
+    let key = normalize_incident_key(office, phenomena, significance, etn, event_year)?;
     let archive = archive_service(&state)?;
-    let key = normalize_incident_key(office, phenomena, significance, etn);
     let page = archive
         .list_incident_products(
             &key,

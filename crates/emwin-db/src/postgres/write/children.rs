@@ -11,6 +11,8 @@ pub(super) async fn replace_children(
     product_id: i64,
     prepared: &PreparedProduct,
 ) -> PersistResult<Vec<IncidentChange>> {
+    // Capture previous keys before replacing the VTEC rows.
+    let keys = super::incidents::lock_keys(tx, product_id, &prepared.vtec).await?;
     for table in [
         "product_issues",
         "product_vtec",
@@ -30,8 +32,8 @@ pub(super) async fn replace_children(
 
     insert_product_issues(tx, product_id, &prepared.issues).await?;
     insert_product_vtec(tx, product_id, &prepared.vtec).await?;
-    let incident_changes =
-        super::incidents::upsert_incidents(tx, product_id, &prepared.incident_updates).await?;
+    // Reconcile both removed and newly supplied operational keys.
+    let incident_changes = super::incidents::reconcile_incidents(tx, product_id, keys).await?;
     insert_product_ugc_areas(tx, product_id, &prepared.ugc_areas).await?;
     insert_product_hvtec(tx, product_id, &prepared.hvtec).await?;
     insert_product_time_mot_loc(tx, product_id, &prepared.time_mot_loc).await?;

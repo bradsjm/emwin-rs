@@ -1,6 +1,8 @@
 //! Incident projections must emit the same snapshot to subscribers and durable alert history.
 //! Reloading after commit can lose a broadcast, and cleanup can omit or repeat a durable event.
 //! Projection and queue tests alone do not compare the two outputs across a commit.
+//! Stale timestamps alone cannot catch an equal-time replay that reopens a cleaned-up warning.
+//! A single year cannot reveal a merged timeline after a cross-year continuation.
 
 mod common;
 
@@ -81,12 +83,110 @@ async fn persistence_publishes_the_snapshots_recorded_before_commit() {
         &sink,
         product_id,
         &[
-            ("KOAX/FF/W/3002:created", &first),
-            ("KOAX/FF/W/3003:created", &second),
+            ("KOAX/FF/W/3002/2025:created", &first),
+            ("KOAX/FF/W/3003/2025:created", &second),
         ],
     )
     .await;
     cleanup_rows(&sink, &[filename], &[]).await;
+}
+
+#[tokio::test]
+async fn rollover_and_replacement_partition_only_operational_history() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = [
+        "YEAR-NEW.TXT",
+        "YEAR-CON.TXT",
+        "YEAR-TEST.TXT",
+        "YEAR-REUSE.TXT",
+        "YEAR-TIE.TXT",
+    ];
+    cleanup_rows(&sink, &names, &[]).await;
+    let key = |event_year| emwin_service::IncidentKey {
+        office: "KOAX".into(),
+        phenomena: "FF".into(),
+        significance: "W".into(),
+        etn: 8439,
+        event_year,
+    };
+    let make = |index: usize, time, status, action, begin: &str, end: &str| {
+        build_vtec_metadata(
+            names[index],
+            time,
+            "NEC001-010300-",
+            &[vtec_line(status, action, 8439, begin, end)],
+        )
+    };
+    let mut rx = sink.subscribe_incident_changes();
+    let new = make(0, 1735686000, 'O', "NEW", "241231T2300Z", "250101T0200Z");
+    let first = persist_metadata(&sink, new).await;
+    let con = persist_metadata(
+        &sink,
+        make(1, 1735693200, 'O', "CON", "000000T0000Z", "250101T0300Z"),
+    )
+    .await;
+    persist_metadata(
+        &sink,
+        make(2, 1735693200, 'T', "NEW", "250101T0100Z", "250101T0200Z"),
+    )
+    .await;
+    let reuse = make(3, 1735783200, 'O', "NEW", "250102T0200Z", "250102T0500Z");
+    let second = persist_metadata(&sink, reuse.clone()).await;
+    let tie = persist_metadata(
+        &sink,
+        make(4, 1735783200, 'O', "EXT", "250102T0200Z", "250102T0600Z"),
+    )
+    .await;
+    persist_metadata(&sink, reuse).await;
+    let updated = persist_metadata(
+        &sink,
+        make(4, 1735783200, 'O', "CAN", "250102T0200Z", "250102T0600Z"),
+    )
+    .await;
+    assert_eq!(tie, updated);
+    for year in [2024, 2024, 2025, 2025, 2025] {
+        assert_eq!(rx.try_recv().unwrap().incident.event_year, year);
+    }
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    for (year, ids) in [(2024, [first, con]), (2025, [second, tie])] {
+        let products = sink
+            .list_incident_products(&key(year), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            products
+                .items
+                .iter()
+                .map(|p| p.product_id)
+                .collect::<Vec<_>>(),
+            ids
+        );
+    }
+    assert_eq!(
+        sink.get_incident(&key(2025))
+            .await
+            .unwrap()
+            .unwrap()
+            .current_status,
+        "cancelled"
+    );
+    persist_metadata(
+        &sink,
+        make(4, 1735783200, 'T', "CAN", "250102T0200Z", "250102T0600Z"),
+    )
+    .await;
+    assert_eq!(
+        sink.get_incident(&key(2025))
+            .await
+            .unwrap()
+            .unwrap()
+            .latest_product_id,
+        second
+    );
+    assert_eq!(rx.try_recv(), Err(TryRecvError::Empty));
+    cleanup_rows(&sink, &names, &[]).await;
 }
 
 #[tokio::test]
@@ -684,11 +784,46 @@ async fn incident_cleanup_emits_update_notifications() {
     assert_eq!(change.incident.etn, key.etn);
     assert_eq!(change.incident.latest_product_id, product_id);
     let expected = [
-        ("KOAX/FF/W/2105:created", &created),
-        ("KOAX/FF/W/2105:updated", &change),
+        ("KOAX/FF/W/2105/2025:created", &created),
+        ("KOAX/FF/W/2105/2025:updated", &change),
     ];
     assert_incident_events(&sink, product_id, &expected).await;
 
+    // Reprocess the exact winner from independent pools after cleanup.
+    let other = PostgresMetadataSink::connect(PostgresConfig::new(test_database_url().unwrap()))
+        .await
+        .unwrap();
+    let original = build_vtec_metadata(
+        filename,
+        1_741_178_000,
+        "NEC001-051300-",
+        &[vtec_line(
+            'O',
+            "NEW",
+            key.etn,
+            "250305T1200Z",
+            "250305T1800Z",
+        )],
+    );
+    let mut other_rx = other.subscribe_incident_changes();
+    let ids = tokio::join!(
+        persist_metadata(&sink, original.clone()),
+        persist_metadata(&other, original)
+    );
+    assert_eq!(ids, (product_id, product_id));
+    assert_eq!(other_rx.try_recv(), Err(TryRecvError::Empty));
+    let projection = sink
+        .get_incident(&emwin_service::IncidentKey {
+            office: "KOAX".into(),
+            phenomena: "FF".into(),
+            significance: "W".into(),
+            etn: key.etn,
+            event_year: 2025,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(projection, change.incident);
     let repeated = sink
         .expire_active_incidents(cleanup_now)
         .await

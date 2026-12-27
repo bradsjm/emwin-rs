@@ -68,11 +68,12 @@ pub(in crate::postgres) async fn insert_incident_source_events(
             // Stable keys tie successive updates to the same cooldown window.
             let incident = &change.incident;
             ids.push(format!(
-                "{}/{}/{}/{}:{}",
+                "{}/{}/{}/{}/{}:{}",
                 incident.office,
                 incident.phenomena,
                 incident.significance,
                 incident.etn,
+                incident.event_year,
                 serde_label(change.action)?
             ));
         }

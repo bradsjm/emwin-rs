@@ -386,6 +386,8 @@ mod tests {
                     "incidents",
                     "--office",
                     "KOAX",
+                    "--event-year",
+                    "2025",
                     "--limit",
                     "25",
                 ]
@@ -400,6 +402,7 @@ mod tests {
                     "FF",
                     "W",
                     "2001",
+                    "2025",
                 ]
                 .as_slice(),
                 [
@@ -412,6 +415,7 @@ mod tests {
                     "FF",
                     "W",
                     "2001",
+                    "2025",
                     "--cursor",
                     "opaque",
                 ]
@@ -722,6 +726,69 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[cfg(feature = "query")]
+    #[test]
+    fn incident_commands_reject_invalid_event_years() {
+        for args in [
+            vec![
+                "emwin",
+                "query",
+                "--database-url",
+                "postgres://localhost/emwin",
+                "incidents",
+                "--event-year",
+                "0",
+            ],
+            vec![
+                "emwin",
+                "query",
+                "--database-url",
+                "postgres://localhost/emwin",
+                "incidents",
+                "--event-year",
+                "10000",
+            ],
+            vec![
+                "emwin",
+                "query",
+                "--database-url",
+                "postgres://localhost/emwin",
+                "incident",
+                "KOAX",
+                "FF",
+                "W",
+                "2001",
+                "0",
+            ],
+            vec![
+                "emwin",
+                "query",
+                "--database-url",
+                "postgres://localhost/emwin",
+                "incident-products",
+                "KOAX",
+                "FF",
+                "W",
+                "2001",
+                "10000",
+            ],
+            vec![
+                "emwin",
+                "query",
+                "--database-url",
+                "postgres://localhost/emwin",
+                "incident",
+                "KOAX",
+                "FF",
+                "W",
+                "2001",
+                "not-a-year",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args).is_err());
+        }
     }
 
     #[cfg(feature = "server")]

@@ -2,93 +2,75 @@ use super::super::{
     IncidentChange, IncidentChangeAction, IncidentChangeTrigger, PersistResult, Postgres, query,
 };
 use sqlx::{Row, Transaction};
+use std::collections::BTreeSet;
 
-/// Capture the action and resulting projection in the upsert, skipping stale products.
-pub(super) async fn upsert_incidents(
+/// Serialize all years of a reused tracking number as one reconstruction unit.
+pub(super) type SourceKey = (String, String, String, i64);
+
+/// Include removed VTEC keys even when a correction no longer contains a warning.
+pub(super) async fn lock_keys(
     tx: &mut Transaction<'_, Postgres>,
     product_id: i64,
-    rows: &[super::super::prepare::PreparedIncidentUpdate],
-) -> PersistResult<Vec<IncidentChange>> {
-    // Preparation already groups updates by incident key.
-    let mut changes = Vec::with_capacity(rows.len());
-    for row in rows {
-        // The existing CTE sees the row before this statement changes it.
-        let snapshot = sqlx::query(
-            "WITH existing AS (
-                SELECT current_status
-                FROM incidents
-                WHERE office = $1 AND phenomena = $2 AND significance = $3 AND etn = $4
+    rows: &[super::super::prepare::ProductVtecRow],
+) -> PersistResult<BTreeSet<SourceKey>> {
+    // The product upsert already serializes replacements of this exact product.
+    let previous = sqlx::query_as::<_, SourceKey>(
+        "SELECT office,phenomena,significance,etn FROM product_vtec WHERE product_id=$1 AND status='O'",
+    ).bind(product_id).fetch_all(&mut **tx).await?;
+    // Acquire locks in tuple order across all sink instances.
+    let keys = previous
+        .into_iter()
+        .chain(rows.iter().filter(|v| v.status == "O").map(|v| {
+            (
+                v.office.clone(),
+                v.phenomena.clone(),
+                v.significance.clone(),
+                v.etn,
             )
-            INSERT INTO incidents (
-                office,
-                phenomena,
-                significance,
-                etn,
-                current_status,
-                latest_vtec_action,
-                issued_at,
-                start_utc,
-                end_utc,
-                first_product_id,
-                latest_product_id,
-                latest_product_timestamp_utc
-            )
-            SELECT
-                $1,
-                $2,
-                $3,
-                $4,
-                COALESCE($5, existing.current_status),
-                $6,
-                $7,
-                $8,
-                $9,
-                $10,
-                $11,
-                $12
-            FROM (SELECT 1) seed
-            LEFT JOIN existing ON TRUE
-            WHERE $5 IS NOT NULL OR existing.current_status IS NOT NULL
-            ON CONFLICT (office, phenomena, significance, etn) DO UPDATE SET
-                current_status = COALESCE(EXCLUDED.current_status, incidents.current_status),
-                latest_vtec_action = EXCLUDED.latest_vtec_action,
-                issued_at = EXCLUDED.issued_at,
-                start_utc = EXCLUDED.start_utc,
-                end_utc = EXCLUDED.end_utc,
-                last_updated_at = now(),
-                first_product_id = incidents.first_product_id,
-                latest_product_id = EXCLUDED.latest_product_id,
-                latest_product_timestamp_utc = EXCLUDED.latest_product_timestamp_utc
-            WHERE EXCLUDED.latest_product_timestamp_utc >= incidents.latest_product_timestamp_utc
-            RETURNING incidents.*, EXISTS (SELECT 1 FROM existing) AS existed",
-        )
-        .bind(&row.key.office)
-        .bind(&row.key.phenomena)
-        .bind(&row.key.significance)
-        .bind(row.key.etn)
-        .bind(&row.current_status)
-        .bind(&row.latest_vtec_action)
-        .bind(row.issued_at)
-        .bind(row.start_utc)
-        .bind(row.end_utc)
-        .bind(product_id)
-        .bind(product_id)
-        .bind(row.latest_product_timestamp_utc)
-        .fetch_optional(&mut **tx)
-        .await?;
+        }))
+        .collect::<BTreeSet<_>>();
+    for (office, phenomena, significance, etn) in &keys {
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!(
+                "incident/{office}/{phenomena}/{significance}/{etn}"
+            ))
+            .execute(&mut **tx)
+            .await?;
+    }
+    Ok(keys)
+}
 
-        if let Some(snapshot) = snapshot {
+/// Return only changed winners attributable to this product, never historical repairs.
+pub(super) async fn reconcile_incidents(
+    tx: &mut Transaction<'_, Postgres>,
+    product_id: i64,
+    keys: BTreeSet<SourceKey>,
+) -> PersistResult<Vec<IncidentChange>> {
+    // Keep transaction snapshots in deterministic publication order.
+    let mut changes = Vec::new();
+    for (office, phenomena, significance, etn) in keys {
+        // The migration and live path share one rollover and status reducer.
+        let rows = sqlx::query(
+            "SELECT (snapshot).*, created FROM rebuild_incident_history($1,$2,$3,$4,$5)",
+        )
+        .bind(office)
+        .bind(phenomena)
+        .bind(significance)
+        .bind(etn)
+        .bind(product_id)
+        .fetch_all(&mut **tx)
+        .await?;
+        for row in rows {
             changes.push(IncidentChange {
-                incident: query::incident_summary_from_row(&snapshot),
+                incident: query::incident_summary_from_row(&row),
                 trigger: IncidentChangeTrigger::Persist,
-                action: if snapshot.get("existed") {
-                    IncidentChangeAction::Updated
-                } else {
+                action: if row.get("created") {
                     IncidentChangeAction::Created
+                } else {
+                    IncidentChangeAction::Updated
                 },
             });
         }
     }
-
     Ok(changes)
 }

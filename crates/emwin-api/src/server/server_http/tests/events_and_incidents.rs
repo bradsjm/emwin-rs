@@ -122,6 +122,81 @@ async fn incidents_endpoint_returns_service_unavailable_without_archive_database
 }
 
 #[tokio::test]
+async fn old_four_part_incident_routes_do_not_resolve() {
+    let app = build_router(test_state(10), None).expect("router should build");
+    for (path, status) in [
+        ("/v1/incidents/KOAX/FF/W/2001", StatusCode::NOT_FOUND),
+        (
+            "/v1/incidents/KOAX/FF/W/2001/products",
+            StatusCode::BAD_REQUEST,
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .method("GET")
+                    .body(axum::body::Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
+        assert_eq!(response.status(), status, "path={path}");
+    }
+}
+
+#[tokio::test]
+async fn year_qualified_incident_routes_validate_event_year() {
+    let app = build_router(test_state(10), None).expect("router should build");
+    for path in [
+        "/v1/incidents/KOAX/FF/W/2001/0",
+        "/v1/incidents/KOAX/FF/W/2001/10000",
+        "/v1/incidents/KOAX/FF/W/2001/not-a-year",
+        "/v1/incidents/KOAX/FF/W/2001/0/products",
+        "/v1/incidents/KOAX/FF/W/2001/not-a-year/products",
+        "/v1/incidents?event_year=0",
+        "/v1/incidents?event_year=10000",
+        "/v1/incidents?event_year=not-a-year",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .method("GET")
+                    .body(axum::body::Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "path={path}");
+    }
+    for path in [
+        "/v1/incidents/KOAX/FF/W/2001/2025",
+        "/v1/incidents/KOAX/FF/W/2001/2025/products",
+        "/v1/incidents?event_year=2025",
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .method("GET")
+                    .body(axum::body::Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
+        assert_eq!(
+            response.status(),
+            StatusCode::SERVICE_UNAVAILABLE,
+            "path={path}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn incident_events_endpoint_returns_service_unavailable_without_archive_database() {
     let state = test_state(10);
     let result = incident_events_handler(
@@ -186,9 +261,14 @@ async fn incident_events_handler_streams_incident_change_payloads() {
     assert_eq!(json["action"], "created");
     assert_eq!(json["trigger"], "persist");
     assert_eq!(json["incident"]["office"], "KOAX");
+    assert_eq!(json["incident"]["event_year"], 2025);
     assert_eq!(
         json["incident"]["detail_url"],
-        "/v1/incidents/KOAX/FF/W/2001"
+        "/v1/incidents/KOAX/FF/W/2001/2025"
+    );
+    assert_eq!(
+        json["incident"]["products_url"],
+        "/v1/incidents/KOAX/FF/W/2001/2025/products"
     );
 }
 

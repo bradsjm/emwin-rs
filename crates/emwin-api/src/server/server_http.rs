@@ -40,11 +40,11 @@ pub(super) fn build_router(state: Arc<AppState>, cors: tower_http::cors::CorsLay
         .route("/issues/{issue_id}", get(archive::archive_issue_handler))
         .route("/incidents", get(archive::incidents_handler))
         .route(
-            "/incidents/{office}/{phenomena}/{significance}/{etn}",
+            "/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}",
             get(archive::incident_handler),
         )
         .route(
-            "/incidents/{office}/{phenomena}/{significance}/{etn}/products",
+            "/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products",
             get(archive::incident_products_handler),
         )
         .route("/streams/incidents", get(streams::incident_events_handler))

@@ -66,6 +66,38 @@ fn invalid_query_timestamp_writes_only_to_stderr() {
 }
 
 #[test]
+fn invalid_event_year_keeps_stdout_clean_without_database_connection() {
+    for args in [
+        vec!["incidents", "--event-year", "0"],
+        vec!["incidents", "--event-year", "10000"],
+        vec!["incident", "KOAX", "FF", "W", "2001", "0"],
+        vec!["incident", "KOAX", "FF", "W", "2001", "10000"],
+        vec!["incident", "KOAX", "FF", "W", "2001", "not-a-year"],
+        vec!["incident-products", "KOAX", "FF", "W", "2001", "0"],
+    ] {
+        let output = command()
+            .args(["query", "--database-url", "postgres://127.0.0.1:1/emwin"])
+            .args(&args)
+            .output()
+            .expect("command should run");
+        assert!(!output.status.success(), "args={args:?}");
+        assert!(
+            output.stdout.is_empty(),
+            "stdout should stay empty: {args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("invalid value"),
+            "args={args:?} stderr={stderr}"
+        );
+        assert!(
+            !stderr.contains("PoolTimedOut"),
+            "validation should fail before any database connection attempt: {stderr}"
+        );
+    }
+}
+
+#[test]
 fn product_raw_requires_exactly_one_sink_on_stderr() {
     let output = command()
         .args([

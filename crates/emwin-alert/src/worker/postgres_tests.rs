@@ -65,7 +65,7 @@ async fn source(sink: &PostgresMetadataSink, office: &str, processed: bool) -> i
     )
     .bind(format!("worker-test-{office}"))
     .bind(json!({"action":"updated", "trigger":"persist", "incident":{
-        "office":office,"phenomena":"FF","significance":"W","etn":1,
+        "office":office,"phenomena":"FF","significance":"W","etn":1,"event_year":2025,
         "current_status":"active","latest_vtec_action":"CON","issued_at":time,
         "last_updated_at":time,"first_product_id":1,"latest_product_id":2,
         "latest_product_timestamp_utc":time

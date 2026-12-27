@@ -35,7 +35,7 @@ pub(crate) struct QueryOptions {
 pub(crate) enum QueryCommand {
     /// List live incident projection rows from persisted archive metadata.
     Incidents(IncidentsArgs),
-    /// Fetch one incident by office, phenomena, significance, and ETN.
+    /// Fetch one incident by office, phenomena, significance, ETN, and event year.
     Incident(IncidentArgs),
     /// List archived products linked to one incident.
     IncidentProducts(IncidentIdentityArgs),
@@ -146,6 +146,9 @@ pub(crate) struct IncidentsArgs {
     significance: Option<String>,
     #[arg(long)]
     etn: Option<i64>,
+    /// UTC event year filter derived from the source issue time.
+    #[arg(long, value_parser = clap::value_parser!(i32).range(1..=9999))]
+    event_year: Option<i32>,
     #[arg(long)]
     status: Option<String>,
     #[arg(long, value_parser = parse_rfc3339_utc)]
@@ -172,6 +175,9 @@ pub(crate) struct IncidentLocatorArgs {
     phenomena: String,
     significance: String,
     etn: i64,
+    /// UTC event year derived from the source issue time, in 1 through 9999.
+    #[arg(value_parser = clap::value_parser!(i32).range(1..=9999))]
+    event_year: i32,
 }
 
 #[derive(Debug, Args, Clone)]
@@ -525,6 +531,7 @@ async fn run_incidents(sink: &PostgresMetadataSink, args: IncidentsArgs) -> CliR
             phenomena: args.phenomena.map(|value| normalize_upper(&value)),
             significance: args.significance.map(|value| normalize_upper(&value)),
             etn: args.etn,
+            event_year: args.event_year,
             status: args.status.map(|value| normalize_lower(&value)),
             updated_after: args.updated_after,
             updated_before: args.updated_before,
@@ -705,12 +712,14 @@ fn write_payload_to_path(path: &PathBuf, bytes: &[u8]) -> CliResult<()> {
     Ok(())
 }
 
+/// Build the year-qualified incident key from normalized selector parts.
 fn incident_key(args: &IncidentLocatorArgs) -> IncidentKey {
     IncidentKey {
         office: normalize_upper(&args.office),
         phenomena: normalize_upper(&args.phenomena),
         significance: normalize_upper(&args.significance),
         etn: args.etn,
+        event_year: args.event_year,
     }
 }
 
@@ -756,12 +765,14 @@ mod tests {
             phenomena: "ff".to_string(),
             significance: "w".to_string(),
             etn: 2001,
+            event_year: 2025,
         });
 
         assert_eq!(key.office, "KOAX");
         assert_eq!(key.phenomena, "FF");
         assert_eq!(key.significance, "W");
         assert_eq!(key.etn, 2001);
+        assert_eq!(key.event_year, 2025);
     }
 
     #[test]

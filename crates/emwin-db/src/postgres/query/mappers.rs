@@ -15,6 +15,8 @@ pub(crate) fn incident_summary_from_row(row: &PgRow) -> IncidentSummary {
         phenomena: row.get("phenomena"),
         significance: row.get("significance"),
         etn: row.get("etn"),
+        // Use the resolved event year rather than the latest product year.
+        event_year: row.get("event_year"),
         current_status: row.get("current_status"),
         latest_vtec_action: row.get("latest_vtec_action"),
         issued_at: row.get("issued_at"),

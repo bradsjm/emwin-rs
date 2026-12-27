@@ -51,18 +51,33 @@ pub(super) fn alert_store(
     })
 }
 
+/// Reject incident event years outside the supported range.
+pub(super) fn validate_event_year(event_year: i32) -> Result<i32, (StatusCode, String)> {
+    if (1..=9999).contains(&event_year) {
+        Ok(event_year)
+    } else {
+        Err((
+            StatusCode::BAD_REQUEST,
+            format!("event_year must be between 1 and 9999: {event_year}"),
+        ))
+    }
+}
+
+/// Normalize selector parts and require a valid source event year.
 pub(super) fn normalize_incident_key(
     office: String,
     phenomena: String,
     significance: String,
     etn: i64,
-) -> emwin_service::IncidentKey {
-    emwin_service::IncidentKey {
+    event_year: i32,
+) -> Result<emwin_service::IncidentKey, (StatusCode, String)> {
+    Ok(emwin_service::IncidentKey {
         office: office.trim().to_ascii_uppercase(),
         phenomena: phenomena.trim().to_ascii_uppercase(),
         significance: significance.trim().to_ascii_uppercase(),
         etn,
-    }
+        event_year: validate_event_year(event_year)?,
+    })
 }
 
 pub(super) fn map_archive_error(err: ServiceError) -> (StatusCode, String) {

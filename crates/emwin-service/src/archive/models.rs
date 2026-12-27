@@ -45,6 +45,8 @@ pub struct IncidentChange {
 /// Summary row for one active or historical incident.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct IncidentSummary {
+    /// UTC issue year of the originating event.
+    pub event_year: i32,
     pub office: String,
     pub phenomena: String,
     pub significance: String,

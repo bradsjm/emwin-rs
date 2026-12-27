@@ -117,6 +117,56 @@ async fn openapi_json_lists_versioned_routes() {
 }
 
 #[tokio::test]
+async fn openapi_variants_require_year_qualified_incident_routes() {
+    for state in [test_state(10), test_state_with_auth(10, "secret-token")] {
+        let app = build_router(state, None).expect("router should build");
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .uri("/openapi.json")
+                    .method("GET")
+                    .body(Body::empty())
+                    .expect("request should build"),
+            )
+            .await
+            .expect("request should succeed");
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body should read");
+        let body_json: serde_json::Value =
+            serde_json::from_slice(&body).expect("body should be utf8 json");
+        assert!(
+            body_json["paths"]["/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}"]
+                ["get"]
+                .is_object()
+        );
+        assert!(
+            body_json["paths"]["/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products"]
+                ["get"]
+                .is_object()
+        );
+        assert!(
+            body_json["paths"]["/v1/incidents/{office}/{phenomena}/{significance}/{etn}"].is_null()
+        );
+        assert!(
+            body_json["paths"]["/v1/incidents"]["get"]["parameters"]
+                .as_array()
+                .expect("incidents parameters should be an array")
+                .iter()
+                .any(|param| param["name"] == "event_year")
+        );
+        for schema in ["IncidentSummaryPayload", "IncidentDetailPayload"] {
+            assert_eq!(
+                body_json["components"]["schemas"][schema]["properties"]["event_year"]["type"],
+                "integer",
+                "schema={schema}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn auth_enabled_keeps_docs_routes_public() {
     let state = test_state_with_auth(10, "secret-token");
     let app = build_router(state, None).expect("router should build");

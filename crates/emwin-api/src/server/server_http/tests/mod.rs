@@ -129,6 +129,7 @@ fn incident_event_payload() -> IncidentEventPayload {
             phenomena: "FF".to_string(),
             significance: "W".to_string(),
             etn: 2001,
+            event_year: 2025,
             current_status: "active".to_string(),
             latest_vtec_action: "NEW".to_string(),
             issued_at: chrono::Utc::now(),

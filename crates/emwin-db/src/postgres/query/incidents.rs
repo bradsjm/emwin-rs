@@ -36,6 +36,9 @@ pub(crate) async fn list_incidents_query(
     if let Some(etn) = query.etn {
         builder.push(" AND etn = ").push_bind(etn);
     }
+    if let Some(year) = query.event_year {
+        builder.push(" AND event_year = ").push_bind(year);
+    }
     if let Some(status) = query.status.as_deref() {
         builder
             .push(" AND current_status = ")
@@ -62,14 +65,14 @@ pub(crate) async fn list_incidents_query(
             .push_bind(active_at)
             .push(")");
     }
-    // Time sorts descending, then the four non-null key columns sort ascending.
+    // Time sorts descending, then the five non-null key columns sort ascending.
     if let Some(cursor) = cursor.as_ref() {
         builder
             .push(" AND (latest_product_timestamp_utc < ")
             .push_bind(cursor.latest_product_timestamp_utc)
             .push(" OR (latest_product_timestamp_utc = ")
             .push_bind(cursor.latest_product_timestamp_utc)
-            .push(" AND (office, phenomena, significance, etn) > (")
+            .push(" AND (office, phenomena, significance, etn, event_year) > (")
             .push_bind(&cursor.office)
             .push(", ")
             .push_bind(&cursor.phenomena)
@@ -77,11 +80,13 @@ pub(crate) async fn list_incidents_query(
             .push_bind(&cursor.significance)
             .push(", ")
             .push_bind(cursor.etn)
+            .push(", ")
+            .push_bind(cursor.event_year)
             .push(")))");
     }
 
     builder.push(
-        " ORDER BY latest_product_timestamp_utc DESC, office ASC, phenomena ASC, significance ASC, etn ASC LIMIT ",
+        " ORDER BY latest_product_timestamp_utc DESC, office ASC, phenomena ASC, significance ASC, etn ASC, event_year ASC LIMIT ",
     );
     builder.push_bind(i64::try_from(limit + 1).expect("limit should fit in i64"));
 
@@ -104,6 +109,8 @@ pub(crate) async fn list_incidents_query(
             phenomena: tail.phenomena.clone(),
             significance: tail.significance.clone(),
             etn: tail.etn,
+            // Complete the ascending tie breaker.
+            event_year: tail.event_year,
         })?)
     } else {
         None
@@ -123,8 +130,8 @@ pub(crate) async fn list_incident_products_query(
     builder.push(
         " WHERE EXISTS (
             SELECT 1
-            FROM product_vtec
-            WHERE product_vtec.product_id = products.id
+            FROM incident_history
+            WHERE incident_history.product_id = products.id
               AND office = ",
     );
     builder
@@ -135,6 +142,8 @@ pub(crate) async fn list_incident_products_query(
         .push_bind(&key.significance)
         .push(" AND etn = ")
         .push_bind(key.etn)
+        .push(" AND event_year = ")
+        .push_bind(key.event_year)
         .push(")");
 
     if let Some(cursor) = cursor.as_ref() {

@@ -1,4 +1,4 @@
-use super::{IncidentKey, PersistError, PersistResult};
+use super::{PersistError, PersistResult};
 use crate::metadata::CompletedFileMetadata;
 use crate::writer::{BlobRole, StoredBlob};
 use emwin_parser::{
@@ -15,7 +15,6 @@ pub(super) struct PreparedProduct {
     pub(super) row: ProductRow,
     pub(super) issues: Vec<ProductIssueRow>,
     pub(super) vtec: Vec<ProductVtecRow>,
-    pub(super) incident_updates: Vec<PreparedIncidentUpdate>,
     pub(super) ugc_areas: Vec<ProductUgcAreaRow>,
     pub(super) hvtec: Vec<ProductHvtecRow>,
     pub(super) time_mot_loc: Vec<ProductTimeMotLocRow>,
@@ -90,17 +89,6 @@ pub(super) struct ProductVtecRow {
     pub(super) etn: i64,
     pub(super) begin_utc: Option<chrono::DateTime<chrono::Utc>>,
     pub(super) end_utc: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-#[derive(Debug)]
-pub(super) struct PreparedIncidentUpdate {
-    pub(super) key: IncidentKey,
-    pub(super) current_status: Option<String>,
-    pub(super) latest_vtec_action: String,
-    pub(super) issued_at: chrono::DateTime<chrono::Utc>,
-    pub(super) start_utc: Option<chrono::DateTime<chrono::Utc>>,
-    pub(super) end_utc: Option<chrono::DateTime<chrono::Utc>>,
-    pub(super) latest_product_timestamp_utc: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug)]
@@ -294,7 +282,6 @@ impl PreparedProduct {
             row,
             issues,
             vtec: Vec::new(),
-            incident_updates: Vec::new(),
             ugc_areas: Vec::new(),
             hvtec: Vec::new(),
             time_mot_loc: Vec::new(),
@@ -307,100 +294,7 @@ impl PreparedProduct {
             collect_body_rows(&mut prepared, body)?;
         }
 
-        prepared.incident_updates =
-            prepare_incident_updates(prepared.row.source_timestamp_utc, &prepared.vtec)?;
-
         Ok(prepared)
-    }
-}
-
-fn prepare_incident_updates(
-    source_timestamp_utc: i64,
-    vtec_rows: &[ProductVtecRow],
-) -> PersistResult<Vec<PreparedIncidentUpdate>> {
-    #[derive(Debug)]
-    struct IncidentAccumulator {
-        current_status: Option<String>,
-        latest_vtec_action: String,
-        start_utc: Option<chrono::DateTime<chrono::Utc>>,
-        end_utc: Option<chrono::DateTime<chrono::Utc>>,
-    }
-
-    let issued_at = chrono::DateTime::from_timestamp(source_timestamp_utc, 0).ok_or_else(|| {
-        PersistError::InvalidRequest(format!(
-            "timestamp `{source_timestamp_utc}` cannot convert to timestamptz"
-        ))
-    })?;
-
-    let mut grouped = BTreeMap::<IncidentKey, IncidentAccumulator>::new();
-    for vtec in vtec_rows.iter().filter(|vtec| vtec.status == "O") {
-        let key = IncidentKey {
-            office: vtec.office.clone(),
-            phenomena: vtec.phenomena.clone(),
-            significance: vtec.significance.clone(),
-            etn: vtec.etn,
-        };
-        let entry = grouped.entry(key).or_insert_with(|| IncidentAccumulator {
-            current_status: map_incident_status(&vtec.action),
-            latest_vtec_action: vtec.action.clone(),
-            start_utc: vtec.begin_utc,
-            end_utc: vtec.end_utc,
-        });
-
-        if let Some(current_status) = map_incident_status(&vtec.action) {
-            entry.current_status = Some(current_status);
-        }
-        entry.latest_vtec_action = vtec.action.clone();
-        entry.start_utc = min_option_datetime(entry.start_utc, vtec.begin_utc);
-        entry.end_utc = max_option_datetime(entry.end_utc, vtec.end_utc);
-    }
-
-    Ok(grouped
-        .into_iter()
-        .map(|(key, value)| PreparedIncidentUpdate {
-            key,
-            current_status: value.current_status,
-            latest_vtec_action: value.latest_vtec_action,
-            issued_at,
-            start_utc: value.start_utc,
-            end_utc: value.end_utc,
-            latest_product_timestamp_utc: issued_at,
-        })
-        .collect())
-}
-
-fn map_incident_status(action: &str) -> Option<String> {
-    match action {
-        "NEW" | "CON" | "EXT" | "EXA" | "EXB" => Some("active".to_string()),
-        "CAN" => Some("cancelled".to_string()),
-        "EXP" => Some("expired".to_string()),
-        "UPG" => Some("upgraded".to_string()),
-        "COR" | "ROU" => None,
-        _ => None,
-    }
-}
-
-fn min_option_datetime(
-    current: Option<chrono::DateTime<chrono::Utc>>,
-    incoming: Option<chrono::DateTime<chrono::Utc>>,
-) -> Option<chrono::DateTime<chrono::Utc>> {
-    match (current, incoming) {
-        (Some(current), Some(incoming)) => Some(current.min(incoming)),
-        (Some(current), None) => Some(current),
-        (None, Some(incoming)) => Some(incoming),
-        (None, None) => None,
-    }
-}
-
-fn max_option_datetime(
-    current: Option<chrono::DateTime<chrono::Utc>>,
-    incoming: Option<chrono::DateTime<chrono::Utc>>,
-) -> Option<chrono::DateTime<chrono::Utc>> {
-    match (current, incoming) {
-        (Some(current), Some(incoming)) => Some(current.max(incoming)),
-        (Some(current), None) => Some(current),
-        (None, Some(incoming)) => Some(incoming),
-        (None, None) => None,
     }
 }
 

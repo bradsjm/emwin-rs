@@ -146,6 +146,8 @@ impl ArchiveFilterInput {
 /// Stable incident identity used across archive endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct IncidentKey {
+    /// UTC issue year of the originating event.
+    pub event_year: i32,
     pub office: String,
     pub phenomena: String,
     pub significance: String,
@@ -155,6 +157,8 @@ pub struct IncidentKey {
 /// Cursor for incident list pagination.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IncidentCursor {
+    /// UTC issue year of the originating event.
+    pub event_year: i32,
     pub latest_product_timestamp_utc: DateTime<Utc>,
     pub office: String,
     pub phenomena: String,
@@ -252,6 +256,8 @@ pub struct ArchivedIssueCursor {
 /// Incident list query.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncidentListQuery {
+    /// Restrict results to one issuance year.
+    pub event_year: Option<i32>,
     pub office: Option<String>,
     pub phenomena: Option<String>,
     pub significance: Option<String>,
@@ -271,6 +277,8 @@ impl Default for IncidentListQuery {
             phenomena: None,
             significance: None,
             etn: None,
+            // Include all years unless requested.
+            event_year: None,
             status: None,
             updated_after: None,
             updated_before: None,

@@ -6,7 +6,7 @@ pub(crate) fn incident_select_sql() -> String {
             office,
             phenomena,
             significance,
-            etn,
+            etn, event_year,
             current_status,
             latest_vtec_action,
             issued_at,
@@ -232,12 +232,13 @@ pub(super) fn facet_aggregate_select_sql(dimension: FacetDimension) -> String {
         FacetDimension::Status => String::from(
             "SELECT facet.current_status AS value, COUNT(DISTINCT products.id) AS count
              FROM products
-             INNER JOIN product_vtec ON product_vtec.product_id = products.id
+             INNER JOIN product_vtec ON product_vtec.product_id = products.id AND product_vtec.status='O'
+             INNER JOIN incident_history h USING (product_id,office,phenomena,significance,etn)
              INNER JOIN incidents AS facet
                ON facet.office = product_vtec.office
               AND facet.phenomena = product_vtec.phenomena
               AND facet.significance = product_vtec.significance
-              AND facet.etn = product_vtec.etn",
+              AND facet.etn = product_vtec.etn AND facet.event_year = h.event_year",
         ),
         FacetDimension::IssueKind => String::from(
             "SELECT facet.kind AS value, COUNT(DISTINCT products.id) AS count

@@ -9,6 +9,8 @@ pub(crate) struct IncidentsQuery {
     pub(crate) phenomena: Option<String>,
     pub(crate) significance: Option<String>,
     pub(crate) etn: Option<i64>,
+    /// UTC event year filter derived from the source issue time.
+    pub(crate) event_year: Option<i32>,
     pub(crate) status: Option<String>,
     pub(crate) updated_after: Option<chrono::DateTime<chrono::Utc>>,
     pub(crate) updated_before: Option<chrono::DateTime<chrono::Utc>>,

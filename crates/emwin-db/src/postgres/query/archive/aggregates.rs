@@ -104,7 +104,7 @@ pub(crate) async fn list_timeseries_aggregate_query(
     builder.push(match query.measure {
         TimeseriesMeasure::ProductCount => "COUNT(matching_products.id)",
         TimeseriesMeasure::IssueCount => "COUNT(product_issues.id)",
-        TimeseriesMeasure::IncidentCount => "COUNT(DISTINCT (product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn)) FILTER (WHERE product_vtec.product_id IS NOT NULL)",
+        TimeseriesMeasure::IncidentCount => "COUNT(DISTINCT (product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn, history.event_year)) FILTER (WHERE history.product_id IS NOT NULL)",
     });
     // Round both half-open bounds up to whole seconds so the timestamp index remains usable.
     builder.push(" AS count FROM buckets LEFT JOIN matching_products
@@ -120,8 +120,9 @@ pub(crate) async fn list_timeseries_aggregate_query(
         }
         TimeseriesMeasure::IncidentCount => {
             builder
-                .push(" LEFT JOIN product_vtec ON product_vtec.product_id = matching_products.id");
+                .push(" LEFT JOIN product_vtec ON product_vtec.product_id = matching_products.id AND product_vtec.status = 'O'");
             append_vtec_alias_filters(&mut builder, "product_vtec", &query.filters)?;
+            builder.push(" LEFT JOIN incident_history history ON (history.product_id, history.office, history.phenomena, history.significance, history.etn) = (product_vtec.product_id, product_vtec.office, product_vtec.phenomena, product_vtec.significance, product_vtec.etn)");
         }
     }
     builder.push(

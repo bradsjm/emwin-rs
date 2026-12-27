@@ -22,12 +22,8 @@ pub(crate) struct IncidentSummaryPayload {
 impl IncidentSummaryPayload {
     pub(crate) fn from_incident(incident: IncidentSummary) -> Self {
         let detail_url = incident_detail_url(&incident);
-        let products_url = incident_products_url(
-            &incident.office,
-            &incident.phenomena,
-            &incident.significance,
-            incident.etn,
-        );
+        // Link to the timeline for this issuance year.
+        let products_url = format!("{}/products", incident_detail_url(&incident));
         let latest_product_url = archive_product_url(incident.latest_product_id);
         Self {
             incident,
@@ -49,12 +45,8 @@ pub(crate) struct IncidentDetailPayload {
 
 impl IncidentDetailPayload {
     pub(crate) fn from_incident(incident: IncidentDetail) -> Self {
-        let products_url = incident_products_url(
-            &incident.office,
-            &incident.phenomena,
-            &incident.significance,
-            incident.etn,
-        );
+        // Link to the timeline for this issuance year.
+        let products_url = format!("{}/products", incident_detail_url(&incident));
         let first_product_url = archive_product_url(incident.first_product_id);
         let latest_product_url = archive_product_url(incident.latest_product_id);
         Self {
@@ -390,29 +382,16 @@ pub(crate) fn write_raw_bytes(writer: &mut dyn Write, bytes: &[u8]) -> crate::er
     Ok(())
 }
 
+/// Build the year-qualified incident detail URL.
 fn incident_detail_url(incident: &IncidentSummary) -> String {
-    incident_products_base_url(
-        &incident.office,
-        &incident.phenomena,
-        &incident.significance,
-        incident.etn,
-    )
-}
-
-fn incident_products_url(office: &str, phenomena: &str, significance: &str, etn: i64) -> String {
     format!(
-        "{}/products",
-        incident_products_base_url(office, phenomena, significance, etn)
+        "{API_PREFIX}/incidents/{}/{}/{}/{}/{}",
+        incident.office,
+        incident.phenomena,
+        incident.significance,
+        incident.etn,
+        incident.event_year
     )
-}
-
-fn incident_products_base_url(
-    office: &str,
-    phenomena: &str,
-    significance: &str,
-    etn: i64,
-) -> String {
-    format!("{API_PREFIX}/incidents/{office}/{phenomena}/{significance}/{etn}")
 }
 
 fn archive_product_url(product_id: i64) -> String {
@@ -448,13 +427,14 @@ mod tests {
 
         let value = serde_json::to_value(response).expect("response should serialize");
         assert_eq!(value["items"][0]["office"], "KOAX");
+        assert_eq!(value["items"][0]["event_year"], 2025);
         assert_eq!(
             value["items"][0]["detail_url"],
-            "/v1/incidents/KOAX/FF/W/2001"
+            "/v1/incidents/KOAX/FF/W/2001/2025"
         );
         assert_eq!(
             value["items"][0]["products_url"],
-            "/v1/incidents/KOAX/FF/W/2001/products"
+            "/v1/incidents/KOAX/FF/W/2001/2025/products"
         );
         assert_eq!(value["items"][0]["latest_product_url"], "/v1/products/42");
         assert_eq!(value["next_cursor"], "cursor-1");
@@ -468,9 +448,10 @@ mod tests {
         let incident_json = serde_json::to_value(incident).expect("incident should serialize");
         let product_json = serde_json::to_value(product).expect("product should serialize");
 
+        assert_eq!(incident_json["incident"]["event_year"], 2025);
         assert_eq!(
             incident_json["incident"]["products_url"],
-            "/v1/incidents/KOAX/FF/W/2001/products"
+            "/v1/incidents/KOAX/FF/W/2001/2025/products"
         );
         assert_eq!(
             incident_json["incident"]["first_product_url"],
@@ -521,6 +502,7 @@ mod tests {
             phenomena: "FF".to_string(),
             significance: "W".to_string(),
             etn: 2001,
+            event_year: 2025,
             current_status: "active".to_string(),
             latest_vtec_action: "CON".to_string(),
             issued_at: Utc.with_ymd_and_hms(2025, 3, 5, 12, 0, 0).unwrap(),

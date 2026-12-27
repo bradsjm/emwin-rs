@@ -40,7 +40,7 @@ impl PostgresMetadataSink {
                     office,
                     phenomena,
                     significance,
-                    etn,
+                    etn, event_year,
                     current_status,
                     latest_vtec_action,
                     issued_at,
@@ -99,7 +99,9 @@ impl PostgresMetadataSink {
             .push(" AND significance = ")
             .push_bind(&key.significance)
             .push(" AND etn = ")
-            .push_bind(key.etn);
+            .push_bind(key.etn)
+            .push(" AND event_year = ")
+            .push_bind(key.event_year);
         let result = builder
             .build()
             .fetch_optional(&pool)

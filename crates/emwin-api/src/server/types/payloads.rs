@@ -180,6 +180,8 @@ pub(crate) struct IncidentSummaryPayload {
     pub(crate) phenomena: String,
     pub(crate) significance: String,
     pub(crate) etn: i64,
+    /// UTC event year derived from the source issue time.
+    pub(crate) event_year: i32,
     pub(crate) current_status: String,
     pub(crate) latest_vtec_action: String,
     pub(crate) issued_at: chrono::DateTime<chrono::Utc>,
@@ -204,6 +206,7 @@ impl IncidentSummaryPayload {
             phenomena: incident.phenomena,
             significance: incident.significance,
             etn: incident.etn,
+            event_year: incident.event_year,
             current_status: incident.current_status,
             latest_vtec_action: incident.latest_vtec_action,
             issued_at: incident.issued_at,
@@ -226,6 +229,8 @@ pub(crate) struct IncidentDetailPayload {
     pub(crate) phenomena: String,
     pub(crate) significance: String,
     pub(crate) etn: i64,
+    /// UTC event year derived from the source issue time.
+    pub(crate) event_year: i32,
     pub(crate) current_status: String,
     pub(crate) latest_vtec_action: String,
     pub(crate) issued_at: chrono::DateTime<chrono::Utc>,
@@ -250,6 +255,7 @@ impl IncidentDetailPayload {
             phenomena: incident.phenomena,
             significance: incident.significance,
             etn: incident.etn,
+            event_year: incident.event_year,
             current_status: incident.current_status,
             latest_vtec_action: incident.latest_vtec_action,
             issued_at: incident.issued_at,
