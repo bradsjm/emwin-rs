@@ -56,7 +56,18 @@ fn resolve(tokens: &[String], missing: &mut Vec<String>) -> Option<Vec<(f64, f64
     static STATIONS: OnceLock<Option<BTreeMap<String, (f64, f64)>>> = OnceLock::new();
     // This archived reference also covers retired station identifiers.
     let stations = STATIONS
-        .get_or_init(|| serde_json::from_str(include_str!("../../data/outlook_stations.json")).ok())
+        .get_or_init(|| {
+            // Keep historical IEM locations and add the missing US METAR identifiers from AWC.
+            let mut stations: BTreeMap<String, (f64, f64)> =
+                serde_json::from_str(include_str!("../../data/awc-20261227.json")).ok()?;
+            stations.extend(
+                serde_json::from_str::<BTreeMap<String, (f64, f64)>>(include_str!(
+                    "../../data/outlook_stations.json"
+                ))
+                .ok()?,
+            );
+            Some(stations)
+        })
         .as_ref()?;
     // WPC text uses the rounded bearings from the IEM reference table.
     const BEARINGS: [(&str, f64); 16] = [
