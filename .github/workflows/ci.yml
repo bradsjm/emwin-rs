@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: emwin_test
+          POSTGRES_DB: emwin_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d emwin_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      EMWIN_PG_TEST_DATABASE_URL: postgres://postgres:emwin_test@127.0.0.1:5432/emwin_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup component add rustfmt clippy
+      - name: Check integration database
+        run: |
+          test -n "$EMWIN_PG_TEST_DATABASE_URL"
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -d emwin_test -v ON_ERROR_STOP=1 -c 'SELECT postgis_version()'
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo test --locked -p emwin-protocol --features qbt
