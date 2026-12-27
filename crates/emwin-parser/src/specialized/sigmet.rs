@@ -135,8 +135,13 @@ fn split_sigmet_sections(text: &str) -> Vec<String> {
     sections
 }
 
+/// A negative report is a complete section, not a cancellation or an empty bulletin.
+const NO_CONVECTION: &str = "CONVECTIVE SIGMET...NONE";
+
+/// Recognize section boundaries even when the transmission omits blank lines.
 fn starts_new_section(line: &str) -> bool {
-    line.starts_with("CONVECTIVE SIGMET ")
+    line == NO_CONVECTION
+        || line.starts_with("CONVECTIVE SIGMET ")
         || line.starts_with("KZAK SIGMET ")
         || line.starts_with("SIGMET ")
         || starts_with_icao_sigmet(line)
@@ -160,7 +165,24 @@ fn push_section(sections: &mut Vec<String>, current: &mut String) {
     sections.push(std::mem::take(current));
 }
 
+/// Decode domestic notices, including explicit reports of no qualifying activity.
 fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
+    if raw == NO_CONVECTION {
+        return Some(SigmetSection {
+            kind: "none".into(),
+            series: Some("convective".into()),
+            identifier: None,
+            hazard: None,
+            valid_from: None,
+            valid_to: None,
+            origin: None,
+            states_raw: None,
+            fixes_raw: None,
+            geometry: None,
+            is_cancellation: false,
+            raw: raw.to_owned(),
+        });
+    }
     let mut lines = raw.lines();
     let first = lines.next()?;
     let identifier = first.strip_prefix("CONVECTIVE SIGMET ")?;

@@ -168,6 +168,31 @@ fn pirep_fixture_resolves_direct_coordinates_without_synthesizing_fixes() {
 }
 
 #[test]
+fn negative_convective_bulletin_requires_no_geometry() {
+    for (id, number) in [("W", 33), ("C", 32)] {
+        let text = format!(
+            "000\nWSUS{number} KKCI 271855\nSIG{id}\nMKC{id} WST 271855\nCONVECTIVE SIGMET...NONE\n\nOUTLOOK VALID 272055-280055\nFROM TRV-PBI-EYW-TRV\n"
+        );
+        let product = emwin_parser::enrich_product(&format!("SIG{id}.TXT"), text.as_bytes());
+        assert!(product.issues.is_empty(), "{:?}", product.issues);
+        let quality = product.extraction_quality();
+        assert_eq!(quality.required_geometry, 0);
+        assert_eq!(quality.outcome, emwin_parser::ExtractionOutcome::Parsed);
+        let sections = &product
+            .parsed
+            .as_ref()
+            .unwrap()
+            .as_sigmet()
+            .unwrap()
+            .sections;
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].kind, "none");
+        assert_eq!(sections[0].raw, "CONVECTIVE SIGMET...NONE");
+        assert!(!sections[0].is_cancellation && sections[0].geometry.is_none());
+    }
+}
+
+#[test]
 fn sigmet_fixture_preserves_cancellation_header_and_explicit_geometry() {
     let result = enrich_product(
         "SIGA0A.txt",

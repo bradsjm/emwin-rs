@@ -393,7 +393,7 @@ fn count_artifact_quality(
         }
         ProductArtifact::Sigmet(bulletin) => {
             for section in &bulletin.sections {
-                if !section.is_cancellation {
+                if !section.is_cancellation && section.kind != "none" {
                     quality.required_geometry += 1;
                     if section.geometry.is_none() {
                         quality.missing_required_geometry += 1;
