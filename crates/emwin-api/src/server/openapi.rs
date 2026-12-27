@@ -278,6 +278,7 @@ pub(crate) struct SecureApiDoc;
         (name = "products", description = "Archived product resource endpoints"),
         (name = "features", description = "Archived spatial feature resource endpoints"),
         (name = "aggregates", description = "Archived aggregate resource endpoints"),
+        (name = "situation", description = "Operational weather maps and activity summaries"),
         (name = "issues", description = "Archived issue resource endpoints"),
         (name = "incidents", description = "Derived incident resource endpoints"),
         (name = "alerting", description = "Alerting control-plane, simulation, and audit endpoints"),

@@ -281,7 +281,7 @@ cargo run -p emwin-cli -- alert-worker --database-url postgres://localhost/emwin
 ```
 - `EMWIN_MAX_DB_CONNECTIONS` overrides the default Postgres pool size used by `server` when archive persistence is enabled.
 - `query` uses `EMWIN_DATABASE_URL` for direct archive reads from Postgres-backed metadata.
-- When `EMWIN_OUTPUT_DIR` uses an object-store URL such as `s3://bucket/prefix` or `https://example.com/path`, `emwin-db` builds the backend through `object_store` using environment variables for that scheme. S3-compatible targets still use the AWS environment variables shown above. The target must already exist; automatic bucket/container creation is no longer attempted.
+- When `EMWIN_OUTPUT_DIR` uses an object-store URL such as `s3://bucket/prefix` or `https://example.com/path`, `emwin-db` builds the backend through `object_store` using environment variables for that scheme. S3-compatible targets use `AWS_ENDPOINT_URL`, `AWS_REGION` or `AWS_DEFAULT_REGION`, and standard AWS credential variables. Create the bucket or container before you start the server.
 - Filters are CLI-only and are not loaded from environment variables.
 
 Relay mode (raw TCP passthrough + metrics):

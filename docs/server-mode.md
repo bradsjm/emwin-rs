@@ -74,7 +74,7 @@ Contract rules:
 
 ## Persistence-Backed Availability
 
-- `/v1/incidents`, `/v1/incidents/{...}`, `/v1/incidents/{...}/products`, `/v1/products`, `/v1/products/{product_id}`, `/v1/products/{product_id}/raw`, `/v1/issues`, `/v1/issues/{issue_id}`, `/v1/features`, `/v1/features/geojson`, `/v1/aggregates/*`, and `/v1/streams/incidents` require `--persist-database-url`.
+- `/v1/situation/*`, `/v1/incidents`, `/v1/incidents/{...}`, `/v1/incidents/{...}/products`, `/v1/products`, `/v1/products/{product_id}`, `/v1/products/{product_id}/raw`, `/v1/issues`, `/v1/issues/{issue_id}`, `/v1/features`, `/v1/features/geojson`, `/v1/aggregates/*`, and `/v1/streams/incidents` require `--persist-database-url`.
 - `/v1/alerting/*` also requires `--persist-database-url`; the alerting control plane is backed by the same Postgres deployment.
 - `POST /v1/alerting/contact-points/{id}/test` can send Apprise tests only when `--alerting-apprise-api-url` or `EMWIN_APPRISE_API_URL` is configured.
 - Archive-backed routes return `503` when Postgres-backed archive metadata is not configured.

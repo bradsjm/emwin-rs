@@ -30,6 +30,8 @@ mod archive_service;
 mod connection;
 mod prepare;
 mod query;
+/// Implement the archive query trait for direct use of the Postgres sink.
+mod service;
 mod sink;
 #[cfg(test)]
 mod tests;

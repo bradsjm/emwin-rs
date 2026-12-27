@@ -65,19 +65,19 @@ pub trait ArchiveQueryService: Send + Sync {
     fn list_situation_layer(
         &self,
         query: crate::SituationLayerQuery,
-    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<Vec<crate::SituationFeature>>>;
+    ) -> BoxFuture<'_, ServiceResult<Vec<crate::SituationFeature>>>;
 
     /// Rank intersecting cells by operational activity.
     fn list_situation_hotspots(
         &self,
         query: crate::SituationHotspotsQuery,
-    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<Vec<crate::SituationHotspot>>>;
+    ) -> BoxFuture<'_, ServiceResult<Vec<crate::SituationHotspot>>>;
 
     /// Summarize current and recent activity.
     fn get_situation_summary(
         &self,
         query: crate::SituationSummaryQuery,
-    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<crate::SituationSummary>>;
+    ) -> BoxFuture<'_, ServiceResult<crate::SituationSummary>>;
 
     fn list_cell_aggregate(
         &self,

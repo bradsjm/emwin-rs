@@ -323,7 +323,7 @@ Rendering constraints:
 
 Server configuration constraints:
 
-- `--persist-database-url` is required for `/v1/incidents`, `/v1/incidents/{...}`, `/v1/incidents/{...}/products`, `/v1/products`, `/v1/products/{product_id}`, `/v1/products/{product_id}/raw`, `/v1/issues`, `/v1/issues/{issue_id}`, `/v1/features`, `/v1/features/geojson`, `/v1/aggregates/*`, and `/v1/streams/incidents`
+- `--persist-database-url` is required for `/v1/situation/*`, `/v1/incidents`, `/v1/incidents/{...}`, `/v1/incidents/{...}/products`, `/v1/products`, `/v1/products/{product_id}`, `/v1/products/{product_id}/raw`, `/v1/issues`, `/v1/issues/{issue_id}`, `/v1/features`, `/v1/features/geojson`, `/v1/aggregates/*`, and `/v1/streams/incidents`
 - `/v1/alerting/*` also requires `--persist-database-url`; contact-point test delivery requires `--alerting-apprise-api-url` or `EMWIN_APPRISE_API_URL`
 - bearer auth remains optional but should be enabled in deployed environments
 - when `--openapi-auth-token` is configured, `Authorization: Bearer <token>` applies to all `/v1/*` routes

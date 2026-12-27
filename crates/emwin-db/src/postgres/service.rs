@@ -5,8 +5,9 @@ use emwin_service::{
     ArchiveQueryService, ArchivedFeature, ArchivedIssue, ArchivedIssueListQuery, ArchivedPayload,
     ArchivedProductDetail, ArchivedProductSummary, CellAggregateQuery, CellAggregateResult,
     FacetAggregateQuery, FacetAggregateResult, FeatureListQuery, IncidentDetail, IncidentKey,
-    IncidentListQuery, IncidentProductsQuery, IncidentSummary, PaginatedResponse,
-    ProductListQuery, ServiceError, ServiceResult, TimeseriesAggregateQuery,
+    IncidentListQuery, IncidentProductsQuery, IncidentSummary, PaginatedResponse, ProductListQuery,
+    ServiceError, ServiceResult, SituationFeature, SituationHotspot, SituationHotspotsQuery,
+    SituationLayerQuery, SituationSummary, SituationSummaryQuery, TimeseriesAggregateQuery,
     TimeseriesAggregateResult,
 };
 
@@ -143,18 +144,39 @@ impl ArchiveQueryService for PostgresMetadataSink {
     }
 
     /// Return the matching map features.
-    fn list_situation_layer(&self, query: emwin_service::SituationLayerQuery) -> emwin_service::archive::BoxFuture<'_,emwin_service::ServiceResult<Vec<emwin_service::SituationFeature>>> {
-        Box::pin(async move { PostgresMetadataSink::list_situation_layer(self,query).await.map_err(map_service_error) })
+    fn list_situation_layer(
+        &self,
+        query: SituationLayerQuery,
+    ) -> BoxFuture<'_, ServiceResult<Vec<SituationFeature>>> {
+        Box::pin(async move {
+            PostgresMetadataSink::list_situation_layer(self, query)
+                .await
+                .map_err(map_service_error)
+        })
     }
 
     /// Rank intersecting cells by operational activity.
-    fn list_situation_hotspots(&self, query: emwin_service::SituationHotspotsQuery) -> emwin_service::archive::BoxFuture<'_,emwin_service::ServiceResult<Vec<emwin_service::SituationHotspot>>> {
-        Box::pin(async move { PostgresMetadataSink::list_situation_hotspots(self,query).await.map_err(map_service_error) })
+    fn list_situation_hotspots(
+        &self,
+        query: SituationHotspotsQuery,
+    ) -> BoxFuture<'_, ServiceResult<Vec<SituationHotspot>>> {
+        Box::pin(async move {
+            PostgresMetadataSink::list_situation_hotspots(self, query)
+                .await
+                .map_err(map_service_error)
+        })
     }
 
     /// Summarize current and recent activity.
-    fn get_situation_summary(&self, query: emwin_service::SituationSummaryQuery) -> emwin_service::archive::BoxFuture<'_,emwin_service::ServiceResult<emwin_service::SituationSummary>> {
-        Box::pin(async move { PostgresMetadataSink::get_situation_summary(self,query).await.map_err(map_service_error) })
+    fn get_situation_summary(
+        &self,
+        query: SituationSummaryQuery,
+    ) -> BoxFuture<'_, ServiceResult<SituationSummary>> {
+        Box::pin(async move {
+            PostgresMetadataSink::get_situation_summary(self, query)
+                .await
+                .map_err(map_service_error)
+        })
     }
 
     fn list_cell_aggregate(

@@ -48,6 +48,13 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
         };
         let app = build_router(state, None).unwrap();
         let spec = get(&app, "/openapi.json", StatusCode::OK).await;
+        assert!(
+            spec["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tag| tag["name"] == "situation")
+        );
         for route in ROUTES {
             get(
                 &app,
