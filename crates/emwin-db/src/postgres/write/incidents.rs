@@ -49,7 +49,7 @@ pub(super) async fn reconcile_incidents(
     // Keep transaction snapshots in deterministic publication order.
     let mut changes = Vec::new();
     for (office, phenomena, significance, etn) in keys {
-        // The migration and live path share one rollover and status reducer.
+        // The migration and live path share one area-history and rollup reducer.
         let rows = sqlx::query(
             "SELECT (snapshot).*, created FROM rebuild_incident_history($1,$2,$3,$4,$5)",
         )
