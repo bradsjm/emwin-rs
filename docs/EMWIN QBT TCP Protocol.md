@@ -265,6 +265,10 @@ Operational behavior:
 - When the caller pins servers explicitly, automatic server-list load/save/update behavior is disabled.
 - Relay passthrough preserves raw upstream `/ServerList/...` frames as received; relay forwarding
   does not normalize or rewrite those wire bytes.
+- The relay disconnects a client when its byte budget or writer queue fills. It cancels blocked
+  writes and releases the slot. A capacity rejection can write for up to one second.
+- On shutdown or listener failure, the relay stops accepting clients, cancels upstream connection
+  and logon attempts, and waits for all downstream sessions to exit.
 
 Why this matters:
 

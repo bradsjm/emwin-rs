@@ -111,10 +111,7 @@ impl RelayHarness {
         let join =
             tokio::spawn(async move { run_qbt_relay(config, runtime_state, shutdown_rx).await });
 
-        wait_for_port(relay_addr, IO_TIMEOUT).await;
-        let readiness_probe = TcpStream::connect(relay_addr)
-            .await
-            .expect("connect readiness probe");
+        let readiness_probe = wait_for_port(relay_addr, IO_TIMEOUT).await;
         wait_for_active_clients(Arc::clone(&state), 1, IO_TIMEOUT).await;
         drop(readiness_probe);
         wait_for_active_clients(Arc::clone(&state), 0, IO_TIMEOUT).await;
@@ -131,6 +128,11 @@ impl RelayHarness {
         let _ = self.shutdown_tx.send(true);
         let joined = self.join.await.expect("relay task join should succeed");
         joined.expect("relay runtime should stop cleanly");
+        assert_eq!(
+            self.state.health_snapshot().downstream_active_clients,
+            0,
+            "relay shutdown should release all active clients"
+        );
     }
 }
 
@@ -193,7 +195,7 @@ async fn over_capacity_client_gets_server_list_then_disconnects() {
 async fn slow_client_is_disconnected_when_buffer_budget_is_exceeded() {
     let mut upstream = UpstreamHarness::start().await;
     let send_tx = upstream.send_tx.clone();
-    let relay = RelayHarness::start(upstream.addr, 10, Duration::from_secs(1), 32).await;
+    let relay = RelayHarness::start(upstream.addr, 1, Duration::from_secs(1), 32).await;
     upstream.wait_ready().await;
 
     let mut client = TcpStream::connect(relay.addr)
@@ -201,11 +203,19 @@ async fn slow_client_is_disconnected_when_buffer_budget_is_exceeded() {
         .expect("connect slow client");
     send_auth(&mut client, "slow@example.com").await;
 
-    for _ in 0..200 {
-        send_tx
-            .send(vec![0xAA; 128])
-            .expect("send upstream payload to relay");
-    }
+    tokio::time::timeout(IO_TIMEOUT, async {
+        while serde_json::to_value(relay.state.metrics_snapshot()).unwrap()["active_users"][0]
+            .is_null()
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("client authenticated before overflow");
+    // One oversized chunk fills the budget without spilling into the replacement session.
+    send_tx
+        .send(vec![0xAA; 128])
+        .expect("send upstream payload to relay");
 
     let mut buf = [0_u8; 1];
     let n = tokio::time::timeout(IO_TIMEOUT, client.read(&mut buf))
@@ -213,6 +223,13 @@ async fn slow_client_is_disconnected_when_buffer_budget_is_exceeded() {
         .expect("slow client disconnect timeout")
         .expect("slow client read failed");
     assert_eq!(n, 0, "slow client should be disconnected on queue overflow");
+    wait_for_active_clients(Arc::clone(&relay.state), 0, IO_TIMEOUT).await;
+
+    let mut replacement = TcpStream::connect(relay.addr)
+        .await
+        .expect("connect replacement client");
+    send_auth(&mut replacement, "replacement@example.com").await;
+    wait_for_active_clients(Arc::clone(&relay.state), 1, IO_TIMEOUT).await;
 
     relay.stop().await;
 }
@@ -280,11 +297,11 @@ async fn free_addr() -> SocketAddr {
     listener.local_addr().expect("ephemeral local addr")
 }
 
-async fn wait_for_port(addr: SocketAddr, timeout: Duration) {
+async fn wait_for_port(addr: SocketAddr, timeout: Duration) -> TcpStream {
     let deadline = Instant::now() + timeout;
     loop {
-        if TcpStream::connect(addr).await.is_ok() {
-            return;
+        if let Ok(probe) = TcpStream::connect(addr).await {
+            return probe;
         }
         assert!(Instant::now() < deadline, "timed out waiting for {addr}");
         tokio::time::sleep(POLL_INTERVAL).await;
