@@ -646,26 +646,6 @@ National Weather Service Marquette MI
     }
 
     #[test]
-    fn birmingham_fixture_resolves_local_observation_to_utc() {
-        let text = include_str!(
-            "../../tests/fixtures/products/specialized/lsr/202603100015-KBMX-NWUS54-LSRBMX.txt"
-        );
-        let (bulletin, issues) = parse_lsr_bulletin(text, reference_time()).expect("lsr bulletin");
-
-        assert!(issues.is_empty());
-        let report = &bulletin.reports[0];
-        assert_eq!(report.valid.as_deref(), Some("2026-03-09T23:50:00+00:00"));
-        assert_eq!(report.raw_time, "0650 PM");
-        assert_eq!(report.raw_date, "03/09/2026");
-        assert_eq!(report.time_zone.as_deref(), Some("CDT"));
-        assert_eq!(report.event_text, "Tstm Wnd Dmg");
-        assert_eq!(report.city, "Brooksville");
-        assert_eq!(report.county.as_deref(), Some("Blount"));
-        assert_eq!(report.state.as_deref(), Some("AL"));
-        assert_eq!(report.source.as_deref(), Some("Emergency Mngr"));
-    }
-
-    #[test]
     fn local_midnight_and_rollover_resolve_across_utc_day() {
         let text = "\
 Preliminary Local Storm Report

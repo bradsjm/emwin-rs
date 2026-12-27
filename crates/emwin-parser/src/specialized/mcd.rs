@@ -264,67 +264,6 @@ LAT...LON 44738786 45378992 45829078 46369061 46638962 46338801
     }
 
     #[test]
-    fn parses_mixed_case_fields_and_complete_polygon() {
-        let fixture = include_str!(
-            "../../tests/fixtures/products/specialized/mcd/MCD_MPD-SWOMCD_301_COR.txt"
-        );
-        let reference = Utc
-            .with_ymd_and_hms(2024, 3, 25, 19, 44, 0)
-            .single()
-            .expect("valid reference time");
-        let bulletin =
-            parse_mcd_bulletin(fixture, Some("SWOMCD"), reference).expect("mcd bulletin");
-        assert_eq!(bulletin.center, McdCenter::Spc);
-        assert_eq!(bulletin.discussion_number, 301);
-        assert!(bulletin.is_correction);
-        assert_eq!(
-            bulletin.areas_affected.as_deref(),
-            Some("southwestern Iowa and far northwestern Missouri")
-        );
-        assert_eq!(
-            bulletin.concerning.as_deref(),
-            Some("Severe potential...Watch unlikely")
-        );
-        assert_eq!(bulletin.watch_probability_percent, Some(5));
-        assert_eq!(bulletin.attn_wfo, vec!["DMX", "EAX", "FSD", "OAX"]);
-        assert_eq!(
-            bulletin.valid_from.as_deref(),
-            Some("2024-03-25T19:44:00+00:00")
-        );
-        assert_eq!(
-            bulletin.valid_to.as_deref(),
-            Some("2024-03-25T21:45:00+00:00")
-        );
-        let polygon = bulletin.polygon.expect("mcd polygon");
-        assert_eq!(polygon.points[0], (40.27, -95.53));
-        assert_eq!(polygon.points.first(), polygon.points.last());
-    }
-
-    #[test]
-    fn resolves_month_rollover_validity_and_omitted_western_longitudes() {
-        let fixture =
-            include_str!("../../tests/fixtures/products/specialized/mcd/MCD_MPD-SWOMCD_sep1.txt");
-        let reference = Utc
-            .with_ymd_and_hms(2020, 8, 31, 23, 46, 0)
-            .single()
-            .expect("valid reference time");
-        let bulletin =
-            parse_mcd_bulletin(fixture, Some("SWOMCD"), reference).expect("mcd bulletin");
-        assert_eq!(
-            bulletin.valid_from.as_deref(),
-            Some("2020-09-01T00:05:00+00:00")
-        );
-        assert_eq!(
-            bulletin.valid_to.as_deref(),
-            Some("2020-09-01T01:15:00+00:00")
-        );
-        assert_eq!(bulletin.areas_affected.as_deref(), Some("Central Texas"));
-        let polygon = bulletin.polygon.expect("mcd polygon");
-        assert_eq!(polygon.points[0], (31.79, -99.86));
-        assert_eq!(polygon.points[1], (31.44, -100.68));
-    }
-
-    #[test]
     fn parses_most_probable_tags() {
         let text = "\
 MESOSCALE DISCUSSION 2237

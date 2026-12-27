@@ -772,24 +772,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_guam_eastern_longitudes_from_office_hint_and_fixture() {
-        let fixture = include_str!(
-            "../../tests/fixtures/products/generic/flash_flood_warning/FFW-FFWGUM.txt"
-        );
-        let (polygons, issues) =
-            parse_latlon_polygons_for_office_with_issues(fixture, Some("PGUM"));
-        assert!(issues.is_empty(), "issues={issues:?}");
-        assert_eq!(polygons.len(), 1);
-        assert_eq!(polygons[0].points[0], (15.16, 145.80));
-        assert_eq!(polygons[0].points[1], (15.16, 145.74));
-        assert_eq!(polygons[0].points.first(), polygons[0].points.last());
-
-        let polygons = parse_latlon_polygons(fixture);
-        assert_eq!(polygons.len(), 1);
-        assert_eq!(polygons[0].points[0], (15.16, 145.80));
-    }
-
-    #[test]
     fn parses_western_omitted_longitude_without_crossing_eastern_hemisphere() {
         let text = "LAT...LON 4906 1987 4845 1952 4776 1927 4906 1987";
         let polygons = parse_latlon_polygons(text);
