@@ -54,9 +54,9 @@ The current `emwin-cli server` API exposes a resource-first `/v1/*` namespace:
   - alert silence deletion
 - `GET /v1/incidents`
   - paginated incident list from the persisted incident projection
-- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}`
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}`
   - incident detail
-- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/products`
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products`
   - paginated archived product timeline for one incident
 - `GET /v1/products`
   - paginated archived product list and search endpoint
@@ -307,8 +307,8 @@ Recommended frontend usage:
 Stream contract constraints:
 
 - `/v1/streams/products` and `/v1/streams/incidents` are incremental streams, not durable replay logs
-- clients should fetch an initial snapshot from resource endpoints before attaching SSE
-- `Last-Event-ID` is best-effort only for short reconnect gaps
+- Open SSE first. Buffer changes while fetching the initial snapshot.
+- The server ignores `Last-Event-ID`. Fetch a fresh snapshot after reconnecting.
 - lag warnings require a full resync
 
 Rendering constraints:
@@ -331,29 +331,9 @@ Server configuration constraints:
 - browser clients need `--cors-origin` when cross-origin access is required
 - `/v1/files` serves retained in-memory payloads, not archived S3 objects
 
-## Remaining Backend Gaps
+## Situation endpoints
 
-- derived situation layer endpoint: not present
-- hotspot situation endpoint: not present
-- rolling situation summary endpoint: not present
-- durable replay or event-log semantics for SSE: not present
-- richer cell measures such as issue or incident counts: not present
-
-Additional detail on those gaps:
-
-- There is no dedicated derived situation layer endpoint for opinionated map layers such as active warning polygons, watch polygons, or LSR-only bundles.
-- There is no dedicated hotspot endpoint with frontend-specific combined measures such as active incidents, updated incidents, warning counts, and threshold exceedance counts in one response.
-- There is no dedicated rolling summary endpoint with precomposed national or regional overview counts.
-- The aggregate API is generic but intentionally limited to the supported measures and dimensions listed above.
-- The backend currently answers aggregates directly from query-time reads rather than from durable rollups or replayable event-log infrastructure.
-
-## Recommended Backend Expansion Plan
-
-The recommended expansion is a new `/v1/situation/*` namespace for derived operational situation read models.
-These endpoints are not implemented yet.
-They should be HTTP-only for the first cut; do not add `emwin-cli query` parity until the wire contracts stabilize.
-
-Recommended endpoints:
+The HTTP API implements these routes. See [situation queries](../server-mode.md#situation-queries) for selectors, historical cutoffs and limits. Durable SSE replay and additional generic cell measures remain outside this API.
 
 - `GET /v1/situation/layers/{layer}`
   - derived map layer read model
@@ -374,7 +354,7 @@ Recommended endpoints:
   - supports `end`, `window_minutes`, `office`, `state`, bbox, and `top_n` query parameters
   - includes active incident count, new incident count, updated incident count, active watch count, LSR count, severe threshold count, active incidents by phenomena, top offices, and top states
 
-Recommended implementation constraints:
+Implementation constraints:
 
 - Add dedicated `SituationLayerQuery`, `SituationHotspotsQuery`, and `SituationSummaryQuery` service contracts in `emwin-service`.
 - Add matching Postgres query implementations in `emwin-db`; do not stretch the generic aggregate endpoints or `CellMeasure`.
@@ -384,16 +364,16 @@ Recommended implementation constraints:
 - Return `400` for invalid layer values, invalid datetime windows, incomplete or inverted bboxes, and out-of-range precision or limits.
 - Return successful empty results when there is no qualifying persisted geometry; do not synthesize fallback geometry from raw product JSON.
 
-Recommended layer semantics:
+Layer semantics:
 
-- `warnings`: active incidents with `significance = W`, using polygon features from each incident's `latest_product_id` only
-- `watches`: active incidents with `significance = A`, using polygon features from each incident's `latest_product_id` only
+- `warnings`: active incidents with `significance = W`, using polygon features from the latest matching incident segments at the cutoff
+- `watches`: active incidents with `significance = A`, using polygon features from the latest matching incident segments at the cutoff
 - `lsr`: `family = lsr_bulletin`, using `search_point` features only
 - `mcd`: `family = mcd_bulletin`, using polygon features only
 - `ero`: `family = ero_bulletin`, using polygon features only
 - `spc_outlook`: `family = spc_outlook_bulletin`, using polygon features only
 
-Recommended defaults:
+Defaults:
 
 - `/v1/situation/layers/{layer}`:
   - `active_at = now` for `warnings` and `watches`
@@ -411,7 +391,7 @@ Recommended defaults:
   - `top_n = 5`, maximum `10`
 - Severe threshold counts use fixed thresholds of wind `>= 70 mph` or hail `>= 2.0 in`.
 
-Recommended test coverage:
+Test coverage:
 
 - OpenAPI lists all three `/v1/situation/*` endpoints and the `situation` tag.
 - Auth behavior matches existing `/v1/*` routes.
@@ -441,7 +421,7 @@ Recommended test coverage:
 
 ### Resume and Recovery
 
-- SSE consumers may use `Last-Event-ID` only for short reconnect gaps
+- The server ignores `Last-Event-ID`. Fetch a fresh snapshot after reconnecting.
 - clients must resync from resource endpoints after lag warnings or detected gaps
 
 ### Data Quality

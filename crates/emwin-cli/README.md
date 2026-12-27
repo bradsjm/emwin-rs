@@ -64,6 +64,7 @@ Persistence behavior when `--output-dir` is set:
 - the configured object-store target must already exist; the server no longer tries to create buckets or containers
 - transient filesystem write failures, including disk-full conditions, and transient object-store request failures are retried in the background with throttled warnings so live ingest and connected clients keep running
 - persistence failure logs identify the failing backend and target, such as filesystem root, object-store URI root, or database target
+- On Ctrl-C or SIGTERM, the server normally allows 10 seconds for archive writes. See [shutdown and recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
 - if the persistence queue fills, the oldest queued item is evicted so the newest product can still be accepted
 - `.ZIP` and `.ZIS` products are extracted before parsing, filtering, and persistence by default; the extracted entry filename replaces the archive filename
 - corrupt archives are logged as `Corrupt Zip File Received` and dropped when post-processing is enabled
@@ -127,9 +128,9 @@ When `EMWIN_OUTPUT_DIR` uses an object-store URL such as `s3://bucket/prefix` or
 Archive query mode:
 
 ```bash
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident-products KOAX FF W 2001 --limit 50
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX --event-year 2025
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001 2025
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident-products KOAX FF W 2001 2025 --limit 50
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin products --office OAX --family nws_text_product --min-lat 41 --max-lat 42 --min-lon -97 --max-lon -95 --limit 25
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin product 42
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin features --kind polygon --family nws_text_product --limit 25
@@ -186,9 +187,11 @@ returned geometry or counted point, not just to product admission.
 - `/v1/streams/products` streams `product_available` SSE payloads for completed products; supported filters match the parsed product metadata and spatial filter set documented below
 - Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
 - Streams send new events only. The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot after reconnecting or receiving a lag warning.
+- Use `--event-year` to filter an incident list. Supply the year after the ETN for detail and timeline commands.
+- The [situation routes](../../docs/server-mode.md#situation-queries) are HTTP only.
 - `/v1/incidents` lists live incident projection rows from persisted Postgres metadata
-- `/v1/incidents/{office}/{phenomena}/{significance}/{etn}` fetches one incident plus related product links
-- `/v1/incidents/{office}/{phenomena}/{significance}/{etn}/products` returns the archived product timeline for one incident
+- `/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}` fetches one incident plus related product links
+- `/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products` returns the archived product timeline for one incident
 - `/v1/products` lists archived products with cursor pagination and the shared product filter grammar
 - archive product/feature/aggregate filters include `artifact_kind` alongside the existing source, family, and container metadata filters
 - `/v1/products/{product_id}` returns persisted product detail including `product_json`

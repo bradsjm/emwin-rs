@@ -16,19 +16,17 @@ Run via Docker (no local Rust toolchain required):
 docker run --rm ghcr.io/bradsjm/emwin-rs/emwin-cli:latest --help
 ```
 
-Development compose stack (ephemeral Postgres + MinIO + `emwin-cli server`):
+Development compose stack (temporary Postgres + local storage + `emwin-cli server`):
 
 ```bash
 cp .env.compose.example .env.compose
 docker compose up --build
 ```
 
-- `compose.yml` provisions `postgis/postgis`, MinIO, and `emwin-cli server`.
-- Postgres data and MinIO object storage use `tmpfs`, so the stack is intentionally non-persistent.
-- `emwin-cli` runs with `EMWIN_OUTPUT_DIR=s3://emwin/emwin`, `AWS_ENDPOINT_URL=http://minio:9000`, and `EMWIN_PERSIST_DATABASE_URL=postgresql://emwin:emwin@postgres:5432/emwin?sslmode=disable` by default.
-- Set `EMWIN_USERNAME` in `.env.compose`; set `EMWIN_RECEIVER=wxwire` and `EMWIN_PASSWORD` only when using Weather Wire.
-- To point compose at a different object-store target, set `EMWIN_OUTPUT_DIR` to an S3-style URI such as `s3://bucket[/prefix]` or an HTTP(S) URI such as `https://host/path`. Backend credentials and endpoint settings come from the environment variables that `object_store` recognizes for that scheme. For MinIO and other S3-compatible targets, keep using `AWS_ENDPOINT_URL`, `AWS_REGION` or `AWS_DEFAULT_REGION`, and the standard AWS credential variables.
-- The HTTP server is exposed on `http://127.0.0.1:8080`, Postgres on `127.0.0.1:5432`, MinIO S3 on `http://127.0.0.1:9000`, and the MinIO console on `http://127.0.0.1:9001` by default.
+- Compose starts PostGIS and the HTTP server. It does not start MinIO or the alert worker.
+- Postgres and the default archive (`file:///data`) use temporary filesystems. Stopping the containers discards their data.
+- Set `EMWIN_USERNAME` in `.env.compose`. For Weather Wire, also set `EMWIN_RECEIVER=wxwire` and `EMWIN_PASSWORD`.
+- Use `http://127.0.0.1:8080` for HTTP and port 5432 for Postgres by default.
 
 ## Crates
 
@@ -95,9 +93,9 @@ Receiver implementations are opt-in. `emwin-protocol` now defaults to no transpo
 Archive query mode:
 
 ```bash
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001
-cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident-products KOAX FF W 2001 --limit 50
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incidents --office KOAX --event-year 2025
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident KOAX FF W 2001 2025
+cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin incident-products KOAX FF W 2001 2025 --limit 50
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin products --office OAX --family nws_text_product --min-lat 41 --max-lat 42 --min-lon -97 --max-lon -95 --limit 25
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin product 42
 cargo run -p emwin-cli -- query --database-url postgres://localhost/emwin features --kind polygon --family nws_text_product --limit 25
@@ -168,8 +166,8 @@ Server endpoints:
 - `GET /` - Swagger UI for the server API
 - `GET /openapi.json` - generated OpenAPI document
 - `GET /v1/incidents` - live incident projection backed by persisted Postgres metadata
-- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}` - incident detail with related product links
-- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/products` - archived products linked to one incident
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}` - incident detail with related product links
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products` - archived products linked to one incident
 - `GET /v1/products` - archived product list/search with cursor pagination
 - `GET /v1/products/{product_id}` - persisted archived product detail
 - `GET /v1/products/{product_id}/raw` - persisted archived payload bytes
@@ -197,6 +195,10 @@ Authentication notes:
 - `GET /`, `GET /openapi.json`, and Swagger UI asset routes remain public so the browser docs continue to load.
 
 Archive/incident notes:
+
+- Use the UTC event year after the ETN in incident links and CLI lookups. Replace old links and cursors. See [incident upgrades](docs/server-mode.md#incident-identity-and-upgrades).
+- Use [situation queries](docs/server-mode.md#situation-queries) for warning and bulletin layers, hotspots and regional summaries.
+- Archive writes can fail or expire in the queue. See [archive shutdown and recovery](docs/server-mode.md#archive-shutdown-and-recovery) before you resubmit a product.
 
 - `/v1/incidents`, `/v1/products/*`, and `/v1/issues/*` require `--persist-database-url`; they return `503` when Postgres-backed archive metadata is not configured.
 - `/v1/alerting/*` also requires `--persist-database-url`; the control plane is backed by the same Postgres deployment.

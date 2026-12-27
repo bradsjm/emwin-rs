@@ -19,6 +19,8 @@ HTTP/SSE/OpenAPI adapter crate for EMWIN live ingest.
 
 `emwin-cli server` starts `emwin-live::LiveRuntime`, then serves it through `emwin-api`.
 
+Use year-qualified [incident links](../../docs/server-mode.md#incident-identity-and-upgrades). The [situation endpoints](../../docs/server-mode.md#situation-queries) serve map layers, hotspots and summaries from PostGIS. Refresh the incident list after an SSE warning or reconnect.
+
 ## Validation
 
 From workspace root:

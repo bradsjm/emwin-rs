@@ -28,6 +28,10 @@ Persistence and archive query crate for EMWIN.
 
 The public crate surface stays narrow. These modules are internal implementation details.
 
+## Operations
+
+Read the [incident upgrade instructions](../../docs/server-mode.md#incident-identity-and-upgrades) before migration 0008. The worker drains its queue on shutdown, but writes can still be lost. See [archive recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
+
 ## Validation
 
 From workspace root:
