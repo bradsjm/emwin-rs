@@ -454,8 +454,8 @@ fn resolve_lsr_datetime(
         NaiveDateTime::parse_from_str(&format!("{raw_date} {raw_time}"), "%m/%d/%Y %I%M %p")
             .map_err(|_| LsrTimeError::InvalidDateTime)?;
     let zone = time_zone.ok_or(LsrTimeError::MissingZone)?;
-    let offset_seconds =
-        zone_offset_seconds(zone).ok_or_else(|| LsrTimeError::UnknownZone(zone.to_string()))?;
+    let offset_seconds = crate::time::zone_offset_seconds(zone)
+        .ok_or_else(|| LsrTimeError::UnknownZone(zone.to_string()))?;
     let offset = FixedOffset::east_opt(offset_seconds)
         .ok_or_else(|| LsrTimeError::UnknownZone(zone.to_string()))?;
     offset
@@ -463,30 +463,6 @@ fn resolve_lsr_datetime(
         .single()
         .map(|value| value.with_timezone(&Utc))
         .ok_or(LsrTimeError::InvalidDateTime)
-}
-
-/// Maps NWS local time zone abbreviations to their fixed UTC offset in seconds.
-fn zone_offset_seconds(zone: &str) -> Option<i32> {
-    let upper = zone.to_ascii_uppercase();
-    match upper.as_str() {
-        "EST" => Some(-5 * 3600),
-        "EDT" => Some(-4 * 3600),
-        "CST" => Some(-6 * 3600),
-        "CDT" => Some(-5 * 3600),
-        "MST" => Some(-7 * 3600),
-        "MDT" => Some(-6 * 3600),
-        "PST" => Some(-8 * 3600),
-        "PDT" => Some(-7 * 3600),
-        "AKST" => Some(-9 * 3600),
-        "AKDT" => Some(-8 * 3600),
-        "HST" => Some(-10 * 3600),
-        "AST" => Some(-4 * 3600),
-        "ADT" => Some(-3 * 3600),
-        "SST" => Some(-11 * 3600),
-        "CHST" => Some(10 * 3600),
-        "UTC" | "GMT" => Some(0),
-        _ => None,
-    }
 }
 
 fn parse_lat_lon(lat: &str, lon: &str) -> Option<(f64, f64)> {

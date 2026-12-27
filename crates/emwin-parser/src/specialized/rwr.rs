@@ -225,54 +225,23 @@ fn looks_like_section_label(line: &str) -> bool {
     if trimmed.contains("...") {
         return true;
     }
-    let all_uppercase = trimmed
-        .chars()
-        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || " /&-".contains(ch))
-        && trimmed.chars().any(|ch| ch.is_ascii_uppercase());
-    all_uppercase || is_title_case_label(trimmed)
-}
-
-/// Checks whether a standalone line is a title-case region label.
-fn is_title_case_label(line: &str) -> bool {
-    if !line
-        .chars()
-        .all(|ch| ch.is_ascii_alphabetic() || ch.is_ascii_digit() || " /&-".contains(ch))
-    {
-        return false;
-    }
-    // Words are separated by whitespace and common label punctuation.
-    let words: Vec<&str> = line
-        .split(|ch: char| ch.is_ascii_whitespace() || "/&-".contains(ch))
-        .filter(|word| !word.is_empty())
-        .collect();
-    if words.is_empty() {
-        return false;
-    }
-    // At least one lowercase letter distinguishes mixed-case labels from all-caps lines.
-    let mut has_lowercase = false;
-    for word in words {
-        // Each word must start with an uppercase letter or digit.
-        let mut chars = word.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        if !(first.is_ascii_uppercase() || first.is_ascii_digit()) {
-            return false;
-        }
-        // Remaining characters are lowercase/digits for title case words.
-        let title_case = chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit());
-        // Fully uppercase acronyms are also valid label words.
-        let all_uppercase = word
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit());
-        if !title_case && !all_uppercase {
-            return false;
-        }
-        if word.chars().any(|ch| ch.is_ascii_lowercase()) {
-            has_lowercase = true;
-        }
-    }
-    has_lowercase
+    // Require an alphabetic label with title-case words or uppercase abbreviations.
+    trimmed.bytes().any(|ch| ch.is_ascii_uppercase())
+        && trimmed
+            .split([' ', '/', '&', '-'])
+            .filter(|word| !word.is_empty())
+            .all(|word| {
+                // Each label word starts with a capital or digit.
+                let first = word.as_bytes()[0];
+                (first.is_ascii_uppercase() || first.is_ascii_digit())
+                    && (word
+                        .bytes()
+                        .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit())
+                        || word
+                            .bytes()
+                            .skip(1)
+                            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit()))
+            })
 }
 
 /// Checks whether a line resembles a UGC header before reporting parse failure.
@@ -452,7 +421,7 @@ fn build_issue_time(
         .ok_or_else(|| "RWR issue time zone is missing".to_string())?
         .as_str()
         .to_ascii_uppercase();
-    let offset = zone_offset_seconds(&zone).ok_or_else(|| {
+    let offset = crate::time::zone_offset_seconds(&zone).ok_or_else(|| {
         format!("could not convert RWR issue time to UTC because time zone `{zone}` is unsupported")
     })?;
     let fixed = FixedOffset::east_opt(offset).ok_or_else(|| {
@@ -463,29 +432,6 @@ fn build_issue_time(
         .single()
         .map(|value| value.with_timezone(&Utc))
         .ok_or_else(|| "RWR issue time is invalid".to_string())
-}
-
-/// Maps explicit NWS time zone abbreviations to fixed UTC offsets.
-fn zone_offset_seconds(zone: &str) -> Option<i32> {
-    match zone.to_ascii_uppercase().as_str() {
-        "EST" => Some(-5 * 3600),
-        "EDT" => Some(-4 * 3600),
-        "CST" => Some(-6 * 3600),
-        "CDT" => Some(-5 * 3600),
-        "MST" => Some(-7 * 3600),
-        "MDT" => Some(-6 * 3600),
-        "PST" => Some(-8 * 3600),
-        "PDT" => Some(-7 * 3600),
-        "AKST" => Some(-9 * 3600),
-        "AKDT" => Some(-8 * 3600),
-        "HST" => Some(-10 * 3600),
-        "AST" => Some(-4 * 3600),
-        "ADT" => Some(-3 * 3600),
-        "SST" => Some(-11 * 3600),
-        "CHST" => Some(10 * 3600),
-        "UTC" | "GMT" => Some(0),
-        _ => None,
-    }
 }
 
 /// Parses one fixed-width observation row from an RWR table.

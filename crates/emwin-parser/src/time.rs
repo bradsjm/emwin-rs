@@ -124,6 +124,29 @@ fn build_candidate(
     Some(Utc.from_utc_datetime(&date.and_time(time)))
 }
 
+/// Maps explicit NWS time zone abbreviations to fixed UTC offsets.
+pub(crate) fn zone_offset_seconds(zone: &str) -> Option<i32> {
+    match zone.to_ascii_uppercase().as_str() {
+        "EST" => Some(-5 * 3600),
+        "EDT" => Some(-4 * 3600),
+        "CST" => Some(-6 * 3600),
+        "CDT" => Some(-5 * 3600),
+        "MST" => Some(-7 * 3600),
+        "MDT" => Some(-6 * 3600),
+        "PST" => Some(-8 * 3600),
+        "PDT" => Some(-7 * 3600),
+        "AKST" => Some(-9 * 3600),
+        "AKDT" => Some(-8 * 3600),
+        "HST" => Some(-10 * 3600),
+        "AST" => Some(-4 * 3600),
+        "ADT" => Some(-3 * 3600),
+        "SST" => Some(-11 * 3600),
+        "CHST" => Some(10 * 3600),
+        "UTC" | "GMT" => Some(0),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{TimeZone, Utc};

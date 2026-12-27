@@ -897,12 +897,8 @@ fn apply_control(
             state.raw_date = token.to_string();
             Ok(None)
         }
-        'Y' => {
-            apply_year_control(token, rest, state, reference_time)?;
-            Ok(None)
-        }
-        'T' => {
-            apply_century_control(token, rest, state, reference_time)?;
+        'Y' | 'T' => {
+            apply_date_control(token, rest, kind, state, reference_time)?;
             Ok(None)
         }
         'J' => Err(format!("unsupported SHEF Julian date element `{token}`")),
@@ -930,144 +926,70 @@ fn apply_control(
     }
 }
 
-/// Applies a SHEF `DY` year control in every documented digit form.
-fn apply_year_control(
+/// Resolve DY and DT controls without changing the previous time on failure.
+fn apply_date_control(
     token: &str,
-    rest: &str,
+    digits: &str,
+    kind: char,
     state: &mut TimeState,
     reference_time: DateTime<Utc>,
 ) -> Result<(), String> {
-    // Documented forms are yy, yymm, yymmdd, yymmddhh, and yymmddhhnn.
-    if !matches!(rest.len(), 2 | 4 | 6 | 8 | 10) || !rest.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(format!("invalid SHEF year element `{token}`"));
+    // DY permits a month without a day. DT requires both or neither.
+    let allowed = match kind {
+        'Y' => matches!(digits.len(), 2 | 4 | 6 | 8 | 10),
+        _ => matches!(digits.len(), 2 | 4 | 8 | 10 | 12),
+    };
+    if !allowed || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err(format!("invalid SHEF date control `{token}`"));
     }
-    // Unspecified lower date components carry over from the current state date.
+    // Inherit any omitted calendar components from the current observation.
     let base = state.date.unwrap_or_else(|| reference_time.date_naive());
-    // The leading two digits are the year suffix.
-    let year_suffix = parse_digits(rest.get(..2).unwrap_or(""), 2)
-        .map_err(|_| format!("invalid SHEF year element `{token}`"))?;
-    // Month changes when the token includes month digits.
-    let month = if rest.len() >= 4 {
-        parse_digits(rest.get(2..4).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF year element `{token}`"))?
-    } else {
-        base.month()
-    };
-    // Day changes when the token includes day digits.
-    let day = if rest.len() >= 6 {
-        parse_digits(rest.get(4..6).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF year element `{token}`"))?
-    } else {
-        base.day()
-    };
-    // Resolve the year suffix against the century nearest the reference year.
-    let date = resolve_two_digit_year_date(year_suffix, month, day, reference_time)
-        .ok_or_else(|| format!("invalid SHEF year and date `{token}`"))?;
-    // Hour and minute are present only in the longer documented forms.
-    let clock = if rest.len() >= 8 {
-        // Hour digits replace the observation hour.
-        let hour = parse_digits(rest.get(6..8).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF year element `{token}`"))?;
-        // Minute digits apply to the ten-digit form; otherwise minutes reset to zero.
-        let minute = if rest.len() == 10 {
-            parse_digits(rest.get(8..10).unwrap_or(""), 2)
-                .map_err(|_| format!("invalid SHEF year element `{token}`"))?
-        } else {
-            0
-        };
-        Some((hour, minute))
-    } else {
-        None
-    };
-    apply_date_state(state, date, clock, token)
-}
-
-/// Applies a SHEF `DT` century control in every documented digit form.
-fn apply_century_control(
-    token: &str,
-    rest: &str,
-    state: &mut TimeState,
-    reference_time: DateTime<Utc>,
-) -> Result<(), String> {
-    // Documented forms are cc, ccyy, ccyymmdd, ccyymmddhh, and ccyymmddhhnn.
-    if !matches!(rest.len(), 2 | 4 | 8 | 10 | 12) || !rest.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return Err(format!("invalid SHEF century element `{token}`"));
+    // A complete date has six digits in DY and eight in DT.
+    let width = if kind == 'Y' { 6 } else { 8 };
+    // Separate the optional clock only after validating ASCII and length.
+    let (date, clock) = digits.split_at(width.min(digits.len()));
+    // Resolve short dates against the base instead of assuming January 1.
+    let resolved = match (kind, date.len()) {
+        ('Y', 6) => parse_yymmdd(date, reference_time),
+        ('Y', _) => {
+            // The optional month replaces the current month.
+            let month = if date.len() == 4 {
+                parse_digits(&date[2..], 2)?
+            } else {
+                base.month()
+            };
+            resolve_two_digit_year_date(
+                parse_digits(&date[..2], 2)?,
+                month,
+                base.day(),
+                reference_time,
+            )
+        }
+        ('T', 8) => parse_ccyymmdd(date),
+        _ => {
+            // A century alone retains the current two-digit year.
+            let value = parse_digits(date, date.len())? as i32;
+            // At most four decimal digits are present.
+            let year = if date.len() == 2 {
+                value * 100 + base.year().rem_euclid(100)
+            } else {
+                value
+            };
+            NaiveDate::from_ymd_opt(year, base.month(), base.day())
+                .filter(|_| (1700..=2199).contains(&year))
+        }
     }
-    // Century values outside the SHEF range are invalid.
-    let century = i32::try_from(
-        parse_digits(rest.get(..2).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF century element `{token}`"))?,
-    )
-    .map_err(|_| format!("invalid SHEF century element `{token}`"))?;
-    if !(17..=21).contains(&century) {
-        return Err(format!("invalid SHEF century `{token}`"));
-    }
-    // Unspecified lower date components carry over from the current state date.
-    let base = state.date.unwrap_or_else(|| reference_time.date_naive());
-    // Year digits follow the century in four-digit and longer forms.
-    let year_suffix = if rest.len() >= 4 {
-        i32::try_from(
-            parse_digits(rest.get(2..4).unwrap_or(""), 2)
-                .map_err(|_| format!("invalid SHEF century element `{token}`"))?,
-        )
-        .map_err(|_| format!("invalid SHEF century element `{token}`"))?
-    } else {
-        base.year().rem_euclid(100)
-    };
-    // Complete year combines the explicit century and year suffix.
-    let year = century * 100 + year_suffix;
-    // Month comes from the token only in the full date forms.
-    let month = if rest.len() >= 8 {
-        parse_digits(rest.get(4..6).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF century element `{token}`"))?
-    } else {
-        base.month()
-    };
-    // Day comes from the token only in the full date forms.
-    let day = if rest.len() >= 8 {
-        parse_digits(rest.get(6..8).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF century element `{token}`"))?
-    } else {
-        base.day()
-    };
-    // Validate the complete calendar date.
-    let date = NaiveDate::from_ymd_opt(year, month, day)
-        .ok_or_else(|| format!("invalid SHEF century date `{token}`"))?;
-    // Hour and minute are present only in the longer documented forms.
-    let clock = if rest.len() >= 10 {
-        // Hour digits replace the observation hour.
-        let hour = parse_digits(rest.get(8..10).unwrap_or(""), 2)
-            .map_err(|_| format!("invalid SHEF century element `{token}`"))?;
-        // Minute digits apply to the twelve-digit form; otherwise minutes reset to zero.
-        let minute = if rest.len() == 12 {
-            parse_digits(rest.get(10..12).unwrap_or(""), 2)
-                .map_err(|_| format!("invalid SHEF century element `{token}`"))?
-        } else {
-            0
-        };
-        Some((hour, minute))
-    } else {
-        None
-    };
-    apply_date_state(state, date, clock, token)
-}
-
-/// Applies a resolved date and optional clock as one atomic state update.
-fn apply_date_state(
-    state: &mut TimeState,
-    date: NaiveDate,
-    clock: Option<(u32, u32)>,
-    raw_date: &str,
-) -> Result<(), String> {
-    // Work on a copy so invalid clock values leave the state unchanged.
+    .ok_or_else(|| format!("invalid SHEF date control `{token}`"))?;
+    // Validate the clock and any midnight rollover before committing either field.
     let mut next = state.clone();
-    next.date = Some(date);
-    if let Some((hour, minute)) = clock {
-        next.set_clock(hour, minute, 0)?;
+    next.date = Some(resolved);
+    if !clock.is_empty() {
+        // An embedded clock supersedes the earlier time token.
+        let (hour, minute, second) = parse_clock(clock)?;
+        next.set_clock(hour, minute, second)?;
+        next.time_text.clear();
     }
-    next.raw_date = raw_date.to_string();
+    next.raw_date = token.to_string();
     *state = next;
     Ok(())
 }
@@ -1800,6 +1722,7 @@ STN1 6.5
         let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
         let bulletin = bulletin.expect("SHEF bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+        assert_eq!(bulletin.observations[3].raw_time, "DY26010212 Z");
         let times: Vec<_> = bulletin
             .observations
             .iter()
