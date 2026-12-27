@@ -44,6 +44,7 @@ pub(super) async fn insert_product_source_event(
     .bind(product_id.to_string())
     .bind(serde_json::json!({
         "filename": metadata.filename,
+        "content_sha256":metadata.content_sha256,
         "size": metadata.size,
         "timestamp_utc": metadata.timestamp_utc,
         "origin": metadata.origin,

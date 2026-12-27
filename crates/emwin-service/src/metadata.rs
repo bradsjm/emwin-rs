@@ -8,6 +8,8 @@ use serde::{Serialize, Serializer};
 pub struct CompletedFileMetadata {
     pub filename: String,
     pub size: usize,
+    /// Byte-level revision for alert replay detection, omitted from public sidecars.
+    pub content_sha256: String,
     pub timestamp_utc: u64,
     pub origin: SourceKind,
     pub product: emwin_parser::ProductEnrichment,

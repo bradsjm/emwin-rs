@@ -723,6 +723,7 @@ dependencies = [
  "object_store",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "thiserror 2.0.24",

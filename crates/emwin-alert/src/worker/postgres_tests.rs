@@ -161,13 +161,15 @@ async fn delayed_product_evaluation_uses_event_facts_after_overwrite_and_absent_
     };
     let filename = "WORKER-TEST-FACTS.BIN";
     let timestamp = 1_704_070_800u64;
-    let first = include_bytes!("../../README.md");
+    let first = b"longer original product data";
     let corrected = b"short corrected product";
     let (product_id, first_event) = persist_product_source(&sink, filename, timestamp, first).await;
     let (replay_product, replay_event) =
         persist_product_source(&sink, filename, timestamp, first).await;
     let (corrected_product, corrected_event) =
         persist_product_source(&sink, filename, timestamp, corrected).await;
+    let (_, another_correction) =
+        persist_product_source(&sink, filename, timestamp, b"other corrected product").await;
     assert_eq!(
         (replay_product, corrected_product),
         (product_id, product_id)
@@ -220,12 +222,12 @@ async fn delayed_product_evaluation_uses_event_facts_after_overwrite_and_absent_
         .await
         .expect("replay firings");
     cleanup(&sink).await;
-    assert_eq!(facts_rows, 3);
+    assert_eq!(facts_rows, 4);
     assert_eq!(
         current_size,
         i64::try_from(corrected.len()).expect("corrected size")
     );
-    assert_eq!(stats.snapshot().source_events_processed_total, 3);
+    assert_eq!(stats.snapshot().source_events_processed_total, 4);
     assert_eq!(delayed_events.len(), 1);
     assert_eq!(delayed_events[0].source_event_id, first_event);
     let mut replayed_sources = every_events
@@ -233,7 +235,10 @@ async fn delayed_product_evaluation_uses_event_facts_after_overwrite_and_absent_
         .map(|event| event.source_event_id)
         .collect::<Vec<_>>();
     replayed_sources.sort_unstable();
-    assert_eq!(replayed_sources, [first_event, corrected_event]);
+    assert_eq!(
+        replayed_sources,
+        [first_event, corrected_event, another_correction]
+    );
     assert!(!replayed_sources.contains(&replay_event));
 }
 

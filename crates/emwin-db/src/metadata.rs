@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use emwin_parser::{ProductParseIssue, enrich_product, enrich_product_at};
 pub use emwin_service::CompletedFileMetadata;
 use emwin_service::SourceKind;
+use sha2::{Digest, Sha256};
 
 /// Builds the shared metadata DTO from raw product bytes at the persistence boundary.
 pub fn build_completed_file_metadata(
@@ -36,6 +37,7 @@ pub fn build_completed_file_metadata(
     CompletedFileMetadata {
         filename: filename.to_string(),
         size: data.len(),
+        content_sha256: format!("{:x}", Sha256::digest(data)),
         timestamp_utc,
         origin,
         product,

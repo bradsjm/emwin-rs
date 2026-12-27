@@ -12,7 +12,7 @@ use minijinja::{Environment, context};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::RetryTransientMiddleware;
 use reqwest_retry::policies::ExponentialBackoff;
-use sha2::{Digest, Sha256};
+use sha2::Sha256;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -1087,8 +1087,10 @@ fn normalize_upper(value: &str) -> String {
 fn build_delivery_key(rule: &AlertRule, event: &AlertSourceEvent) -> AlertResult<String> {
     match event.source_kind {
         AlertSourceKind::ProductAvailable => {
-            // Include the product snapshot digest so replays deduplicate and corrections fire.
-            let digest = product_payload_digest(event)?;
+            // Identical bytes deduplicate even when the transport changes. Generic parses can be identical for different bytes.
+            let digest = event.payload["content_sha256"].as_str()
+                .filter(|s|s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit()))
+                .ok_or_else(||emwin_db::PersistError::InvalidRequest(format!("product source event {} lacks a valid content revision; a fresh archive is required",event.id)))?;
             Ok(format!(
                 "{}:product_available:{}:{}:fire",
                 rule.id, event.source_id, digest
@@ -1099,23 +1101,6 @@ fn build_delivery_key(rule: &AlertRule, event: &AlertSourceEvent) -> AlertResult
             rule.id, event.source_id, event.id
         )),
     }
-}
-
-/// Hash only the deterministic event product, excluding volatile transport fields.
-fn product_payload_digest(event: &AlertSourceEvent) -> AlertResult<String> {
-    // Legacy events without a product snapshot fail closed instead of colliding on a placeholder.
-    let product = event.payload.get("product").ok_or_else(|| {
-        emwin_db::PersistError::InvalidRequest(format!(
-            "product source event {} is missing product snapshot; a fresh archive is required",
-            event.id
-        ))
-    })?;
-    // serde_json object keys are ordered, so equal products always hash identically.
-    let serialized = serde_json::to_vec(product)?;
-    Ok(Sha256::digest(&serialized)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect())
 }
 
 /// Dispatch one owned delivery and read only a bounded response prefix.
@@ -1712,11 +1697,11 @@ mod tests {
     }
 
     #[test]
-    fn delivery_key_hashes_product_snapshot_and_ignores_transport() {
+    fn delivery_key_uses_content_revision_and_ignores_transport() {
         let rule = test_rule(7);
         let mut event = test_source_event(AlertSourceKind::ProductAvailable, 10, "42");
         event.payload = serde_json::json!({
-            "product": {"pil": "SVR", "body": {"vtec": ["NEW"]}},
+            "content_sha256": "ab".repeat(32),
             "origin": {"qbt": "receiver-a"},
         });
         let key = build_delivery_key(&rule, &event).expect("product key");
@@ -1733,7 +1718,7 @@ mod tests {
         assert_eq!(build_delivery_key(&rule, &replay).expect("replay key"), key);
 
         let mut corrected = event;
-        corrected.payload["product"] = serde_json::json!({"pil": "SVR", "body": {"vtec": ["CON"]}});
+        corrected.payload["content_sha256"] = serde_json::json!("cd".repeat(32));
         assert_ne!(
             build_delivery_key(&rule, &corrected).expect("corrected key"),
             key
@@ -1741,11 +1726,11 @@ mod tests {
     }
 
     #[test]
-    fn product_delivery_key_fails_closed_without_product_snapshot() {
+    fn product_delivery_key_fails_closed_without_revision() {
         let rule = test_rule(7);
         let event = test_source_event(AlertSourceKind::ProductAvailable, 10, "42");
 
-        let error = build_delivery_key(&rule, &event).expect_err("missing product snapshot");
+        let error = build_delivery_key(&rule, &event).expect_err("missing content revision");
         assert!(matches!(
             error,
             crate::AlertError::Db(emwin_db::PersistError::InvalidRequest(_))
