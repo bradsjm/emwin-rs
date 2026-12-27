@@ -215,6 +215,35 @@ mod tests {
     use tokio::io::AsyncWriteExt;
     use tokio::net::{TcpListener, TcpStream};
 
+    #[tokio::test(start_paused = true)]
+    async fn quiet_read_preserves_pending_xml_and_detects_eof() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let peer = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut transport = XmppWxWireTransport {
+            socket: Some(XmppSocket::Plain(socket)),
+            room_bare: "room@host".parse().unwrap(),
+            read_buf: b"<message".to_vec(),
+            label: String::new(),
+            sm_enabled: false,
+            sm_handled_stanzas: 0,
+            last_heartbeat: Instant::now(),
+            write_timeout: Duration::from_secs(1),
+        };
+        let start = tokio::time::Instant::now();
+        transport
+            .read_more(Duration::from_secs(5))
+            .await
+            .expect("quiet read is not EOF");
+        assert!(start.elapsed() >= Duration::from_secs(5));
+        assert_eq!(transport.read_buf, b"<message");
+        drop(peer);
+        tokio::time::resume();
+        assert!(transport.read_more(Duration::from_secs(1)).await.is_err());
+    }
+
     #[tokio::test]
     async fn split_product_survives_handshake_to_live_transition() {
         let stanza = "<message xmlns='jabber:client' type='groupchat' from='room@host/nick'><x xmlns='nwws-oi' issue='2026-03-05T00:00:00Z'>é雪🌧</x></message>".as_bytes();

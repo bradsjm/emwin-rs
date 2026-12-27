@@ -276,6 +276,7 @@ WMO-only envelope
     +--> METAR
     +--> TAF
     +--> DCP
+    +--> KNHC reconnaissance (URNT10 and URNT15)
     +--> SIGMET
     +--> unsupported AIRMET
     +--> explicit Canadian family routing
@@ -302,17 +303,21 @@ The core entrypoints are:
   - `parse_time_mot_loc_entries`
   - `parse_wind_hail_entries`
 
-`ProductEnrichment` now also exposes specialized bulletin fields for:
+`ProductEnrichment.parsed` exposes `ProductArtifact` variants for:
 
 - `cli`
 - `fd`
 - `metar`
 - `taf`
+- `dcp`
+- `hurricane_recon`
 - `pirep`
 - `sigmet`
 - `lsr`
 - `cwa`
 - `wwp`
+- `saw`
+- `sel`
 - `cf6`
 - `dsm`
 - `hml`

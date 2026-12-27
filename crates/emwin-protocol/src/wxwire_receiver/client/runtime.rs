@@ -180,6 +180,8 @@ pub(super) async fn run_weather_wire_loop(
             .snapshot
             .reconnect_attempts_total
             .saturating_add(1);
+        // Publish the outage counts before a slow disconnect can delay observers.
+        update_telemetry_sink(&telemetry_sink, &telemetry);
         disconnect(connected_transport).await;
         try_send_event(
             &event_tx,

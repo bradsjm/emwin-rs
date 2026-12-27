@@ -1,3 +1,7 @@
+//! Protect KNHC mission routing, numeric units, missing fields and the UTC rollover.
+//! Treating RECCO as HDOB or losing a valid neighbor can still yield a recognizable WMO header.
+//! The generic WMO corpus does not assert aircraft samples, quality flags or row diagnostics.
+
 use emwin_parser::{
     ExtractionMetrics, ExtractionOutcome, HurricaneRecon, detail_product_v2, enrich_product,
 };
@@ -29,6 +33,29 @@ fn recco_retains_the_coded_dewpoint_gap_and_mission_remarks() {
     );
     assert!(remarks.as_deref().unwrap().contains("DEW POINT NEG 63"));
     assert_eq!(r.time_utc, "21:15");
+}
+
+#[test]
+fn variable_recco_wind_keeps_speed_and_optional_groups() {
+    let p = enrich_product(
+        "R.TXT",
+        b"URNT10 KNHC 272116\n97779 20430 30303 87900 05000 99005 17//1 /9846 41840\n;",
+    );
+    let HurricaneRecon::Recco {
+        observation: r,
+        optional_groups,
+        ..
+    } = p
+        .parsed
+        .as_ref()
+        .expect("valid RECCO")
+        .as_hurricane_recon()
+        .unwrap()
+    else {
+        panic!("expected RECCO")
+    };
+    assert_eq!((r.wind_direction_degrees, r.wind_speed_kt), (None, Some(5)));
+    assert_eq!(optional_groups, &["41840"]);
 }
 
 #[test]
@@ -93,6 +120,7 @@ fn exact_routing_and_malformed_recon_are_distinct() {
     }
     for text in [
         RECCO.replace("10344", "14344"),
+        RECCO.replace("23086", "37086"),
         HDOB.replace("3454N", "3460N"),
         HDOB.replace("HDOB", "XXXX"),
         "URNT10 KNHC 272116\nBAD REPORT".into(),

@@ -1,3 +1,6 @@
+//! Check the HTTP snapshot, including issue and affected-product counts.
+//! Parser aggregation tests cannot catch missing fields or incorrect family keys in the JSON response.
+
 use super::build_state;
 use crate::server::build_router;
 use axum::body::{Body, to_bytes};

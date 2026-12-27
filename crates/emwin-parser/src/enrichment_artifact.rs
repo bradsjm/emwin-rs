@@ -40,7 +40,7 @@ pub enum ProductArtifact {
 }
 
 impl ProductArtifact {
-    /// Return the typed mission and observations for a reconnaissance product.
+    /// Return the typed HDOB or RECCO data for a reconnaissance product.
     pub fn as_hurricane_recon(&self) -> Option<&crate::HurricaneRecon> {
         if let Self::HurricaneRecon(data) = self {
             Some(data)

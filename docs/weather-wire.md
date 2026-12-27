@@ -96,7 +96,7 @@ or increase the drop counters.
 If no accepted room message is received for `idle_timeout_secs`, runtime:
 1. emits `Warning::TransportError` with an idle-timeout diagnostic message
 2. logs the timeout warning
-3. increments `idle_reconnects_total` and follows the normal disconnect and reconnect sequence.
+3. increments `idle_reconnects_total` and follows the normal disconnect and reconnect sequence
 
 The default interval is 90 seconds. A new room connection starts a new interval. Heartbeats and telemetry do not reset it. A quiet room can cause a reconnect even if the socket is healthy. Reconnection does not recover missed bulletins.
 

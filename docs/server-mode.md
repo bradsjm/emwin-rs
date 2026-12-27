@@ -151,7 +151,7 @@ Use the forecast day, category and threshold from each outlook feature. A thresh
 
 `GET /v1/metrics` includes `extraction_totals` and `extraction_families`. These counters describe products processed since startup, not archived rows. Compare `parsed` and `partial` with `expected_extraction_total`. Check `unstructured`, `unsupported`, `malformed` and `unknown` separately. Compare missing geometry and unknown area counts with `required_geometry_total` and `ugc_identifiers_total` only when the denominators are positive. These counters measure extraction, not the accuracy of individual coordinates.
 
-The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata without a parser issue. Use the family counters to identify affected formats.
+The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
 
 ## Resource and Query Notes
 

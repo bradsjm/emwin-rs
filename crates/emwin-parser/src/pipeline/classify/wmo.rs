@@ -41,7 +41,7 @@ pub(super) fn classify_recon(
             title: "Hurricane reconnaissance",
             issue_kind: "recon_parse",
             invalid_code: "invalid_hurricane_recon_bulletin",
-            invalid_message: "No valid reconnaissance observation in the bulletin.",
+            invalid_message: "recognized hurricane reconnaissance bulletin, but structured parsing failed",
             missing_reference_code: None,
             missing_reference_message: None,
             malformed_pil: None,

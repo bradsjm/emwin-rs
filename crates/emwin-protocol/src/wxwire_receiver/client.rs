@@ -408,15 +408,38 @@ mod tests {
         client.start().unwrap();
         let mut events = client.events().unwrap();
         let mut transitions = Vec::new();
-        tokio::time::timeout(Duration::from_secs(5), async {
+        let stanza = "<message xmlns='jabber:client' type='groupchat'><x xmlns='nwws-oi' id='early' issue='2026-03-05T00:00:00Z' ttaaii='NOUS41' cccc='KOKX' awipsid='AFDOKX'>line</x></message>";
+        let mut files = 0;
+        let started = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_secs(7), async {
             while let Some(Ok(event)) = events.next().await {
                 match event {
-                    WxWireReceiverEvent::Connected(label) => transitions.push(label),
+                    WxWireReceiverEvent::Connected(label) => {
+                        if label == "silent" {
+                            tokio::time::advance(Duration::from_secs(2)).await;
+                            keep_open.send(stanza.to_string()).await.unwrap();
+                        }
+                        transitions.push(label);
+                    }
                     WxWireReceiverEvent::Disconnected => transitions.push("down".into()),
                     WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::Warning(_)) => {
+                        // Room traffic at t=2 defers expiry to t=5. Injection at t=4 must not defer it to t=7.
+                        assert_eq!(files, 2);
+                        assert_eq!(started.elapsed().as_secs(), 5);
                         transitions.push("warning".into())
                     }
-                    WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::File(_)) => return,
+                    WxWireReceiverEvent::Frame(WxWireReceiverFrameEvent::File(_)) => {
+                        files += 1;
+                        if files == 1 {
+                            tokio::time::advance(Duration::from_secs(2)).await;
+                            client
+                                .submit_raw_stanza(stanza.replace("early", "injected"))
+                                .unwrap();
+                        }
+                        if files == 3 {
+                            return;
+                        }
+                    }
                     _ => {}
                 }
             }

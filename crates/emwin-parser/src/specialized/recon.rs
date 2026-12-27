@@ -277,8 +277,8 @@ fn recco(body: &str) -> Option<HurricaneRecon> {
             v as i16
         }
     };
-    // Wind direction is encoded in tens of degrees.
-    let wind_direction_degrees = optional(&wind[..2])?.map(|n| 10 * n);
+    // Code 99 denotes a variable direction. Keep the reported wind speed.
+    let wind_direction_degrees = optional(&wind[..2])?.filter(|d| *d != 99).map(|n| 10 * n);
     if wind_direction_degrees.is_some_and(|v| v > 360) {
         return None;
     }
