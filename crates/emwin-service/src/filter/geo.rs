@@ -1,5 +1,4 @@
-use super::body::{body_ugc_sections, matches_enriched_ugc_codes, matches_geo_states};
-use emwin_parser::ProductBody;
+use super::body::Scope;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,38 +19,30 @@ impl GeoFilter {
             || self.marine_zones.is_some()
     }
 
-    pub(crate) fn matches(&self, body: Option<&ProductBody>) -> bool {
-        if !self.has_constraints() {
-            return true;
+    /// Match a state on the selected UGC row or on the individual report.
+    pub(super) fn matches(&self, s: &Scope) -> bool {
+        // A requested area type must exist in the matching state.
+        let state = |v: &str| self.states.as_ref().is_none_or(|states| states.contains(v));
+        // Without UGC selectors, individual reports can also supply the state.
+        let requested = [
+            ("county", &self.counties),
+            ("zone", &self.zones),
+            ("fire_zone", &self.fire_zones),
+            ("marine_zone", &self.marine_zones),
+        ];
+        if requested.iter().all(|(_, codes)| codes.is_none()) {
+            return self.states.is_none()
+                || s.report_state.as_deref().is_some_and(state)
+                || s.areas
+                    .iter()
+                    .any(|(_, code)| code.get(..2).is_some_and(state));
         }
-
-        let Some(body) = body else {
-            return false;
-        };
-        let sections = body_ugc_sections(body);
-        if sections.is_empty() {
-            return false;
-        }
-
-        matches_geo_states(&self.states, &sections)
-            && matches_enriched_ugc_codes(
-                &self.counties,
-                &sections,
-                |section| &section.counties,
-                'C',
-            )
-            && matches_enriched_ugc_codes(&self.zones, &sections, |section| &section.zones, 'Z')
-            && matches_enriched_ugc_codes(
-                &self.fire_zones,
-                &sections,
-                |section| &section.fire_zones,
-                'F',
-            )
-            && matches_enriched_ugc_codes(
-                &self.marine_zones,
-                &sections,
-                |section| &section.marine_zones,
-                'Z',
-            )
+        requested.into_iter().all(|(kind, codes)| {
+            codes.as_ref().is_none_or(|codes| {
+                s.areas
+                    .iter()
+                    .any(|(k, c)| k == kind && codes.contains(c) && c.get(..2).is_some_and(state))
+            })
+        })
     }
 }

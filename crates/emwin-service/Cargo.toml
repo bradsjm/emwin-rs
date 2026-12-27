@@ -13,6 +13,7 @@ base64.workspace = true
 bytes.workspace = true
 chrono.workspace = true
 emwin-parser = { path = "../emwin-parser" }
+geo.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 strum.workspace = true

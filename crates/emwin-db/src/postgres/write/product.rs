@@ -52,13 +52,13 @@ pub(super) async fn upsert_product(
             issue_count,
             states,
             ugc_codes,
-            product_json
+            product_json, transmission
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
             $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
             $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
-            $41, $42, $43
+            $41, $42, $43, $44
         ) ON CONFLICT (filename, source_timestamp_utc) DO UPDATE SET
             source_receiver = EXCLUDED.source_receiver,
             source_message_id = EXCLUDED.source_message_id,
@@ -101,7 +101,8 @@ pub(super) async fn upsert_product(
             issue_count = EXCLUDED.issue_count,
             states = EXCLUDED.states,
             ugc_codes = EXCLUDED.ugc_codes,
-            product_json = EXCLUDED.product_json
+            product_json = EXCLUDED.product_json,
+            transmission = EXCLUDED.transmission
         RETURNING id",
     )
     .bind(&row.filename)
@@ -147,6 +148,7 @@ pub(super) async fn upsert_product(
     .bind(&row.states)
     .bind(&row.ugc_codes)
     .bind(&row.product_json)
+    .bind(row.transmission)
     .fetch_one(&mut **tx)
     .await?
     .get::<i64, _>("id");

@@ -74,7 +74,7 @@ async fn insert_product_vtec(
         return Ok(());
     }
     let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO product_vtec (product_id, segment_index, status, action, office, phenomena, significance, etn, begin_utc, end_utc) ",
+        "INSERT INTO product_vtec (product_id, segment_index, status, action, office, phenomena, significance, etn, begin_utc, end_utc, transmission) ",
     );
     builder.push_values(rows, |mut row, vtec| {
         row.push_bind(product_id)
@@ -86,7 +86,8 @@ async fn insert_product_vtec(
             .push_bind(&vtec.significance)
             .push_bind(vtec.etn)
             .push_bind(vtec.begin_utc)
-            .push_bind(vtec.end_utc);
+            .push_bind(vtec.end_utc)
+            .push_bind(vtec.transmission);
     });
     builder.build().execute(&mut **tx).await?;
     Ok(())
@@ -232,7 +233,7 @@ async fn insert_product_wind_hail(
         return Ok(());
     }
     let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO product_wind_hail (product_id, segment_index, entry_index, kind, numeric_value, units, comparison) ",
+        "INSERT INTO product_wind_hail (product_id, segment_index, entry_index, kind, numeric_value, units, comparison, guaranteed_lower_bound, threat) ",
     );
     builder.push_values(rows, |mut row, entry| {
         row.push_bind(product_id)
@@ -241,7 +242,9 @@ async fn insert_product_wind_hail(
             .push_bind(&entry.kind)
             .push_bind(entry.numeric_value)
             .push_bind(&entry.units)
-            .push_bind(&entry.comparison);
+            .push_bind(&entry.comparison)
+            .push_bind(entry.guaranteed_lower_bound)
+            .push_bind(&entry.threat);
     });
     builder.build().execute(&mut **tx).await?;
     Ok(())

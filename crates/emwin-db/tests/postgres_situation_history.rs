@@ -72,13 +72,15 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
         .execute(&sink.pool())
         .await
         .unwrap();
-    sqlx::query("INSERT INTO product_search_points(product_id,source_kind,source_index,latitude,longitude,point_geom)
-        SELECT $1,'lsr',n,41.41,-96.11,ST_SetSRID(ST_Point(-96.11,41.41),4326) FROM generate_series(1,2) n")
+    sqlx::query("INSERT INTO product_search_points(product_id,source_kind,source_index,observed_at,report_state,latitude,longitude,point_geom)
+        SELECT $1,'lsr',n,to_timestamp(1741179600),'NE',41.41,-96.11,ST_SetSRID(ST_Point(-96.11,41.41),4326) FROM generate_series(1,2) n")
         .bind(ids[4]).execute(&sink.pool()).await.unwrap();
     sqlx::query(
-        "INSERT INTO product_wind_hail(product_id,entry_index,kind,numeric_value,units) VALUES
-        ($1,0,'max_wind_gust',70,'MPH'),($1,1,'legacy_hail',2,'IN'),($2,0,'legacy_wind',61,'KTS'),
-        ($3,0,'max_hail_size',2,'IN'),($4,0,'legacy_wind',80,'unknown')",
+        "INSERT INTO product_wind_hail(product_id,segment_index,entry_index,kind,numeric_value,units,guaranteed_lower_bound)
+         SELECT product_id,segment_index,n,kind,value,units,bound FROM product_vtec
+         JOIN (VALUES ($1::bigint,0,'max_wind_gust',70,'MPH',70),($1,1,'legacy_hail',2,'IN',2),
+            ($2,0,'legacy_wind',61,'KTS',70.197519),($3,0,'max_hail_size',2,'IN',2),
+            ($4,0,'legacy_wind',80,'unknown',NULL)) AS tags(pid,n,kind,value,units,bound) ON pid=product_id",
     )
     .bind(ids[0])
     .bind(ids[3])
@@ -153,7 +155,7 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
             after.lsr_count,
             after.severe_threshold_count
         ),
-        (1, 2, 1, 1, 3)
+        (1, 2, 1, 2, 3)
     );
     assert_eq!(after.top_offices[0].count, 2);
     assert_eq!(
@@ -182,11 +184,12 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
             cell.lsr_count,
             cell.severe_threshold_count
         ),
-        (1, 1, 2, 1, 3)
+        (1, 1, 2, 2, 3)
     );
     assert_eq!(cell.geometry["type"], "Polygon");
     let empty = sink.get_situation_summary(summary(120, far)).await.unwrap();
     assert!(empty.top_offices.is_empty());
+    assert_eq!(empty.severe_threshold_count, 0);
     assert_eq!(
         (empty.active_incident_count, empty.updated_incident_count),
         (0, 0)

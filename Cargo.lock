@@ -808,6 +808,7 @@ dependencies = [
  "bytes",
  "chrono",
  "emwin-parser",
+ "geo",
  "serde",
  "serde_json",
  "strum",

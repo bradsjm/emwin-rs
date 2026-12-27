@@ -124,27 +124,6 @@ pub(crate) fn matches_number_set(allowed: &Option<BTreeSet<u32>>, value: u32) ->
     }
 }
 
-pub(crate) fn matches_serialized_option<T: Copy>(
-    allowed: &Option<BTreeSet<String>>,
-    value: Option<T>,
-    serialize: fn(T) -> &'static str,
-) -> bool {
-    match allowed {
-        Some(allowed) => value
-            .map(serialize)
-            .map(|serialized| allowed.contains(serialized))
-            .unwrap_or(false),
-        None => true,
-    }
-}
-
-pub(crate) fn matches_optional_presence(expected: Option<bool>, value_count: usize) -> bool {
-    match expected {
-        Some(expected) => expected == (value_count > 0),
-        None => true,
-    }
-}
-
 pub(crate) fn csv_values(
     raw: Option<&str>,
     normalize: fn(&str) -> String,
@@ -247,27 +226,6 @@ pub(crate) fn wind_hail_kind_name(value: WindHailKind) -> &'static str {
         WindHailKind::MaxWindGust => "max_wind_gust",
         WindHailKind::HailThreat => "hail_threat",
         WindHailKind::MaxHailSize => "max_hail_size",
-    }
-}
-
-pub(crate) fn is_wind_entry(entry: &emwin_parser::WindHailEntry) -> bool {
-    matches!(
-        entry.kind,
-        WindHailKind::LegacyWind | WindHailKind::MaxWindGust
-    )
-}
-
-pub(crate) fn is_hail_entry(entry: &emwin_parser::WindHailEntry) -> bool {
-    matches!(
-        entry.kind,
-        WindHailKind::LegacyHail | WindHailKind::MaxHailSize
-    )
-}
-
-pub(crate) fn wind_speed_mph(value: f64, units: &str) -> f64 {
-    match normalize_upper(units).as_str() {
-        "KTS" | "KT" => value * 1.150_78,
-        _ => value,
     }
 }
 

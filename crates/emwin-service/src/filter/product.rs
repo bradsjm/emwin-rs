@@ -1,8 +1,5 @@
-use super::shared::{
-    bbb_kind_name, matches_option_set, matches_serialized_option, normalize_lower, normalize_upper,
-    product_source_name,
-};
-use emwin_parser::ProductEnrichment;
+use super::FilterFactsV1;
+use super::shared::{matches_option_set, normalize_lower, normalize_upper};
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -31,27 +28,20 @@ impl ProductFilter {
             || self.bbb_kind.is_some()
     }
 
-    pub(crate) fn matches(&self, product: &ProductEnrichment) -> bool {
-        matches_serialized_option(&self.source, Some(product.source), product_source_name)
-            && matches_option_set(&self.pil, product.pil.as_deref(), normalize_upper)
-            && matches_option_set(&self.family, product.family, normalize_lower)
-            && matches_option_set(&self.container, Some(product.container), normalize_lower)
-            && matches_option_set(&self.wmo_prefix, product.wmo_prefix, normalize_upper)
-            && matches_option_set(
-                &self.office,
-                product.office.as_ref().map(|office| office.code),
-                normalize_upper,
-            )
-            && matches_option_set(
-                &self.office_city,
-                product.office.as_ref().map(|office| office.city),
-                normalize_lower,
-            )
+    /// Match only fields common to the whole product.
+    pub(crate) fn matches(&self, p: &FilterFactsV1) -> bool {
+        matches_option_set(&self.source, Some(&p.source), normalize_lower)
+            && matches_option_set(&self.pil, p.pil.as_deref(), normalize_upper)
+            && matches_option_set(&self.family, p.family.as_deref(), normalize_lower)
+            && matches_option_set(&self.container, Some(&p.container), normalize_lower)
+            && matches_option_set(&self.wmo_prefix, p.wmo_prefix.as_deref(), normalize_upper)
+            && matches_option_set(&self.office, p.office.as_deref(), normalize_upper)
+            && matches_option_set(&self.office_city, p.office_city.as_deref(), normalize_lower)
             && matches_option_set(
                 &self.office_state,
-                product.office.as_ref().map(|office| office.state),
+                p.office_state.as_deref(),
                 normalize_upper,
             )
-            && matches_serialized_option(&self.bbb_kind, product.bbb_kind, bbb_kind_name)
+            && matches_option_set(&self.bbb_kind, p.bbb_kind.as_deref(), normalize_lower)
     }
 }

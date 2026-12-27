@@ -20,7 +20,7 @@ WITH params AS (
     SELECT h.*, (h.office,h.phenomena,h.significance,h.etn,h.event_year) AS event_key,
            shape.states, coalesce(shape.geom,watch.geom) AS geom,
            jsonb_build_object('areas',shape.areas, 'start_utc',shape.valid_from, 'end_utc',shape.valid_to,
-             'motion',shape.motion, 'watch_product_id',watch.id,
+             'motion',shape.motion,'measurements',shape.measurements, 'watch_product_id',watch.id,
              'geometry_sources',CASE WHEN shape.geom IS NULL AND watch.geom IS NOT NULL
                               THEN ARRAY['approximate_watch'] ELSE shape.sources END) AS weather
     FROM selected h CROSS JOIN params
@@ -79,6 +79,10 @@ WITH params AS (
                      'product_id',s.product_id,'segment',s.segment_index) ORDER BY m.id)
                 FROM segments s JOIN product_time_mot_loc m ON s.product_id=m.product_id
                    AND s.segment_index IS NOT DISTINCT FROM m.segment_index) AS motion,
+               (SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'value',w.numeric_value,'units',w.units,
+                       'comparison',w.comparison,'threat',w.threat,'product_id',s.product_id,'segment',s.segment_index)
+                       ORDER BY w.id) FROM segments s JOIN product_wind_hail w ON s.product_id=w.product_id
+                       AND s.segment_index IS NOT DISTINCT FROM w.segment_index) AS measurements,
                array_agg(DISTINCT provenance ORDER BY provenance) FILTER (WHERE geom IS NOT NULL) AS sources,
                ST_Union(geom) AS geom FROM outlines
     ) shape

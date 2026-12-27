@@ -1,5 +1,4 @@
 use super::shared::normalize_lower;
-use emwin_parser::ProductParseIssue;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -14,29 +13,19 @@ impl IssueFilter {
         self.has_issues.is_some() || self.kinds.is_some() || self.codes.is_some()
     }
 
-    pub(crate) fn matches(&self, issues: &[ProductParseIssue]) -> bool {
-        if let Some(has_issues) = self.has_issues
-            && has_issues == issues.is_empty()
-        {
-            return false;
-        }
-
-        if let Some(kinds) = &self.kinds
-            && !issues
-                .iter()
-                .any(|issue| kinds.contains(&normalize_lower(issue.kind)))
-        {
-            return false;
-        }
-
-        if let Some(codes) = &self.codes
-            && !issues
-                .iter()
-                .any(|issue| codes.contains(&normalize_lower(issue.code)))
-        {
-            return false;
-        }
-
-        true
+    /// Require kind and code to describe the same diagnostic.
+    pub(crate) fn matches(&self, issues: &[(String, String)]) -> bool {
+        self.has_issues
+            .is_none_or(|present| present != issues.is_empty())
+            && ((self.kinds.is_none() && self.codes.is_none())
+                || issues.iter().any(|(kind, code)| {
+                    self.kinds
+                        .as_ref()
+                        .is_none_or(|k| k.contains(&normalize_lower(kind)))
+                        && self
+                            .codes
+                            .as_ref()
+                            .is_none_or(|c| c.contains(&normalize_lower(code)))
+                }))
     }
 }

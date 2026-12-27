@@ -1,9 +1,4 @@
-use super::body::{
-    body_hvtec_codes_len, body_latlon_len, body_time_mot_loc_len, body_ugc_sections_len,
-    body_vtec_codes_len, body_wind_hail_len,
-};
-use super::shared::matches_optional_presence;
-use emwin_parser::ProductBody;
+use super::body::Scope;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct BodyPresenceFilter {
@@ -25,15 +20,19 @@ impl BodyPresenceFilter {
             || self.has_wind_hail.is_some()
     }
 
-    pub(crate) fn matches(&self, body: Option<&ProductBody>) -> bool {
-        matches_optional_presence(self.has_vtec, body.map_or(0, body_vtec_codes_len))
-            && matches_optional_presence(self.has_ugc, body.map_or(0, body_ugc_sections_len))
-            && matches_optional_presence(self.has_hvtec, body.map_or(0, body_hvtec_codes_len))
-            && matches_optional_presence(self.has_latlon, body.map_or(0, body_latlon_len))
-            && matches_optional_presence(
-                self.has_time_mot_loc,
-                body.map_or(0, body_time_mot_loc_len),
-            )
-            && matches_optional_presence(self.has_wind_hail, body.map_or(0, body_wind_hail_len))
+    /// Positive constraints are local; absence means absent from the entire product.
+    pub(super) fn matches(&self, s: &Scope, all: &[Scope]) -> bool {
+        // Keep negative predicates independent of which segment is being tested.
+        let check = |expected: Option<bool>, present: fn(&Scope) -> bool| match expected {
+            Some(true) => present(s),
+            Some(false) => !all.iter().any(present),
+            None => true,
+        };
+        check(self.has_vtec, |s| !s.events.is_empty())
+            && check(self.has_ugc, |s| !s.areas.is_empty())
+            && check(self.has_hvtec, |s| !s.gauges.is_empty())
+            && check(self.has_latlon, |s| !s.polygons.is_empty())
+            && check(self.has_time_mot_loc, |s| !s.paths.is_empty())
+            && check(self.has_wind_hail, |s| !s.measurements.is_empty())
     }
 }

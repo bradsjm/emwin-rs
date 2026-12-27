@@ -405,7 +405,7 @@ fn events_filter_matches_hvtec_fields() {
 fn events_filter_matches_wind_hail_fields() {
     let event = file_complete_event("SVRWIND.TXT");
     let filter = EventFilter::from_query(EventsQuery {
-        wind_hail_kind: Some("hail_threat,max_wind_gust".to_string()),
+        wind_hail_kind: Some("max_hail_size,max_wind_gust".to_string()),
         min_wind_mph: Some(50.0),
         min_hail_inches: Some(1.0),
         ..empty_events_query()

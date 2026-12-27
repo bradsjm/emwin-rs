@@ -16,6 +16,7 @@ mod size;
 mod vtec;
 mod wind_hail;
 
+pub use self::body::{FilterFactsV1, transmission_class};
 pub use self::shared::{FileFilterInput, FileFilterInputError};
 
 use self::geo::GeoFilter;
@@ -100,6 +101,7 @@ impl FileEventFilter {
                 marine_zones: csv_values(input.marine_zone.as_deref(), normalize_upper),
             },
             vtec: VtecFilter {
+                transmission: csv_values(input.transmission.as_deref(), normalize_lower),
                 phenomena: csv_values(input.vtec_phenomena.as_deref(), normalize_upper),
                 significance: csv_values(input.vtec_significance.as_deref(), normalize_upper),
                 action: csv_values(input.vtec_action.as_deref(), normalize_upper),
@@ -107,14 +109,12 @@ impl FileEventFilter {
                 etn: csv_numbers(input.etn.as_deref()),
             },
             hvtec: HvtecFilter {
-                present: parse_optional_bool(input.has_hvtec.as_deref()),
                 nwslid: csv_values(input.hvtec_nwslid.as_deref(), normalize_upper),
                 severity: csv_values(input.hvtec_severity.as_deref(), normalize_lower),
                 cause: csv_values(input.hvtec_cause.as_deref(), normalize_lower),
                 record: csv_values(input.hvtec_record.as_deref(), normalize_lower),
             },
             wind_hail: WindHailFilter {
-                present: parse_optional_bool(input.has_wind_hail.as_deref()),
                 kinds: csv_values(input.wind_hail_kind.as_deref(), normalize_lower),
                 min_wind_mph: input.min_wind_mph,
                 min_hail_inches: input.min_hail_inches,
@@ -145,42 +145,28 @@ impl FileEventFilter {
             || self.presence.has_constraints()
     }
 
+    /// Apply the same scoped interpretation to live data and frozen alert facts.
     pub fn matches_metadata(&self, metadata: &CompletedFileMetadata) -> bool {
-        if let Some(pattern) = self.filename_pattern.as_deref()
-            && !wildcard_match(pattern, &metadata.filename)
-        {
-            return false;
-        }
+        !self.has_constraints() || self.matches_facts(&metadata.into())
+    }
 
-        if !self.size.matches(metadata.size) {
-            return false;
-        }
-        if !self.product.matches(&metadata.product) {
-            return false;
-        }
-        if !self.header.matches(&metadata.product) {
-            return false;
-        }
-        if !self.issues.matches(&metadata.product.issues) {
-            return false;
-        }
-        if !self.location.matches(metadata.product.body.as_ref()) {
-            return false;
-        }
-        if !self.presence.matches(metadata.product.body.as_ref()) {
-            return false;
-        }
-        if !self.geo.matches(metadata.product.body.as_ref()) {
-            return false;
-        }
-        if !self.vtec.matches(metadata.product.body.as_ref()) {
-            return false;
-        }
-        if !self.hvtec.matches(metadata.product.body.as_ref()) {
-            return false;
-        }
-
-        self.wind_hail.matches(metadata.product.body.as_ref())
+    /// A positive conjunction must be witnessed by one scope, never different counties' segments.
+    pub fn matches_facts(&self, facts: &FilterFactsV1) -> bool {
+        self.filename_pattern
+            .as_ref()
+            .is_none_or(|p| wildcard_match(p, &facts.filename))
+            && self.size.matches(facts.size)
+            && self.product.matches(facts)
+            && self.header.matches(facts)
+            && self.issues.matches(&facts.issues)
+            && facts.scopes.iter().any(|s| {
+                self.presence.matches(s, &facts.scopes)
+                    && self.geo.matches(s)
+                    && self.vtec.matches(s)
+                    && self.hvtec.matches(s)
+                    && self.wind_hail.matches(s)
+                    && self.location.matches(s)
+            })
     }
 }
 

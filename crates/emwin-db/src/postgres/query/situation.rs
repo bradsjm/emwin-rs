@@ -11,27 +11,35 @@ use sqlx::{PgPool, Row};
 /// Pick the winner before applying any interval, office, state or spatial restriction.
 const HISTORY: &str = include_str!("situation_history.sql");
 
-/// Collect product measures once per bulletin, not once per report or observation.
-const BULLETINS: &str = ", bulletins AS (
-    SELECT p.id,p.family='lsr_bulletin' AS lsr, EXISTS (
-        SELECT FROM product_wind_hail w WHERE w.product_id=p.id AND
-          ((kind IN ('legacy_hail','max_hail_size') AND numeric_value>=2) OR
-           (kind IN ('legacy_wind','max_wind_gust') AND CASE upper(units)
-                WHEN 'KT' THEN numeric_value*1.15078 WHEN 'KTS' THEN numeric_value*1.15078
-                WHEN 'MPH' THEN numeric_value END >=70))
-    ) AS severe
-    FROM products p,params
+/// Count reports by observation, but deduplicate severe measurements by source bulletin.
+const BULLETINS: &str = ", severe_segments AS (
+    SELECT DISTINCT p.id,w.segment_index
+    FROM products p JOIN product_wind_hail w ON w.product_id=p.id CROSS JOIN params
     WHERE p.source_timestamp_utc > floor(extract(epoch FROM starts))::bigint
       AND p.source_timestamp_utc <= floor(extract(epoch FROM ends))::bigint
       AND (office_filter IS NULL OR p.office_code=office_filter)
-      AND (state_filter IS NULL OR state_filter=ANY(p.states))
+      AND p.transmission IN ('operational','unknown')
+      AND (NOT p.has_vtec OR EXISTS (SELECT FROM product_vtec v WHERE v.product_id=p.id
+            AND v.segment_index IS NOT DISTINCT FROM w.segment_index AND v.status='O'))
+      AND (state_filter IS NULL OR EXISTS (SELECT FROM product_ugc_areas a WHERE a.product_id=p.id
+            AND a.segment_index IS NOT DISTINCT FROM w.segment_index AND a.state=state_filter))
+      AND ((w.kind IN ('legacy_hail','max_hail_size') AND w.guaranteed_lower_bound>=2) OR
+           (w.kind IN ('legacy_wind','max_wind_gust') AND w.guaranteed_lower_bound>=70))
 ), shapes AS (
-    SELECT b.id,b.lsr,b.severe,s.point_geom AS geom FROM bulletins b
-    JOIN product_search_points s ON s.product_id=b.id
-    WHERE (b.lsr AND s.source_kind='lsr') OR (b.severe AND b.lsr IS NOT TRUE)
+    SELECT s.id AS lsr_id,NULL::bigint AS severe_id,s.point_geom AS geom
+    FROM product_search_points s JOIN products p ON p.id=s.product_id CROSS JOIN params
+    WHERE s.source_kind='lsr' AND s.observed_at>starts AND s.observed_at<=ends
+      AND p.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
+      AND (office_filter IS NULL OR p.office_code=office_filter)
+      AND (state_filter IS NULL OR s.report_state=state_filter)
     UNION ALL
-    SELECT b.id,false,b.severe,ST_MakeValid(g.polygon_geom) FROM bulletins b
-    JOIN product_polygons g ON g.product_id=b.id WHERE b.severe
+    SELECT NULL,b.id,local.geom FROM severe_segments b LEFT JOIN LATERAL (
+        SELECT s.point_geom AS geom FROM product_search_points s
+        WHERE s.product_id=b.id AND s.segment_index IS NOT DISTINCT FROM b.segment_index
+        UNION ALL
+        SELECT ST_MakeValid(g.polygon_geom) FROM product_polygons g
+        WHERE g.product_id=b.id AND g.segment_index IS NOT DISTINCT FROM b.segment_index
+    ) local ON true
 )";
 
 /// Fetch a layer without synthesizing geometry from bulletin text.
@@ -165,7 +173,7 @@ pub(crate) async fn list_situation_hotspots(
                NULL::bigint AS lsr_id,NULL::bigint AS severe_id FROM events
         WHERE active OR first_product_id<>product_id OR significance='W'
         UNION ALL
-        SELECT geom,NULL,false,false,NULL,CASE WHEN lsr THEN id END,CASE WHEN severe THEN id END FROM shapes
+        SELECT geom,NULL,false,false,NULL,lsr_id,severe_id FROM shapes
     ), clipped AS MATERIALIZED (
         SELECT f.*,ST_Intersection(geom,bounds) AS clipped_geom FROM features f,params
         WHERE ST_Intersects(geom,bounds)
@@ -217,9 +225,8 @@ pub(crate) async fn get_situation_summary(
           count(DISTINCT event_key) FILTER (WHERE NOT active AND product_id<>first_product_id) AS updated_incident_count,
           count(*) FILTER (WHERE active AND significance='A') AS active_watch_count FROM events
     ), products_in_view AS (
-        SELECT count(*) FILTER (WHERE lsr) AS lsr_count,count(*) FILTER (WHERE severe) AS severe_threshold_count
-        FROM bulletins b,params WHERE bounds IS NULL OR EXISTS (
-            SELECT FROM shapes s WHERE s.id=b.id AND ST_Intersects(s.geom,bounds))
+        SELECT count(DISTINCT lsr_id) AS lsr_count,count(DISTINCT severe_id) AS severe_threshold_count
+        FROM shapes,params WHERE bounds IS NULL OR ST_Intersects(geom,bounds)
     ), groups AS (
         SELECT 'phenomena' AS kind,phenomena AS value,count(*) AS count FROM events WHERE active GROUP BY phenomena
         UNION ALL SELECT 'offices',office,count(DISTINCT event_key) FROM events WHERE NOT active GROUP BY office

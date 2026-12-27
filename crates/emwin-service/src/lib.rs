@@ -30,7 +30,9 @@ pub use archive::{
     build_timeseries_aggregate_query, parse_archive_bool,
 };
 pub use error::{ServiceError, ServiceResult};
-pub use filter::{FileEventFilter, FileFilterInput, FileFilterInputError};
+pub use filter::{
+    FileEventFilter, FileFilterInput, FileFilterInputError, FilterFactsV1, transmission_class,
+};
 pub use live::{
     IncidentBroadcastEvent, LiveBroadcastEvent, LiveEventKind, LiveStatsSnapshot, LiveTelemetry,
     PersistenceStats, ProcessingStats, ReceiverFrame, RetainedFile, SourceKind,

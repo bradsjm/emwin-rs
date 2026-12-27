@@ -1,7 +1,7 @@
+use super::body::Scope;
 use super::shared::FileFilterInput;
-use emwin_parser::{
-    GeoPoint, ProductBody, bounds_contains, distance_miles as geo_distance_miles, point_in_polygon,
-};
+use emwin_parser::{GeoPoint, distance_miles, point_in_polygon};
+use geo::{Closest, HaversineClosestPoint, Intersects, LineString, Point, Polygon, Rect};
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct LocationFilter {
@@ -114,40 +114,47 @@ impl LocationFilter {
         self.center.is_some() || self.bbox.is_some()
     }
 
-    pub(crate) fn matches(&self, body: Option<&ProductBody>) -> bool {
-        if !self.has_constraints() {
-            return true;
+    /// Match a single segment or report against both geographic predicates.
+    pub(super) fn matches(&self, s: &Scope) -> bool {
+        // Convert latitude-first parser paths to longitude-first geometry.
+        let line =
+            |path: &[(f64, f64)]| LineString::from_iter(path.iter().map(|&(lat, lon)| (lon, lat)));
+        if let Some(b) = self.bbox {
+            // Rectangle intersections include boundary points and crossing lines.
+            let view = Rect::new((b.min_lon, b.min_lat), (b.max_lon, b.max_lat));
+            if !s
+                .polygons
+                .iter()
+                .any(|p| view.intersects(&Polygon::new(line(p), vec![])))
+                && !s.paths.iter().any(|p| view.intersects(&line(p)))
+                && !s
+                    .points
+                    .iter()
+                    .chain(s.paths.iter().flatten())
+                    .any(|&(y, x)| view.intersects(&Point::new(x, y)))
+            {
+                return false;
+            }
         }
-
-        let Some(body) = body else {
-            return false;
-        };
-
-        if let Some(bbox) = self.bbox
-            && !matches_bbox(body, bbox)
-        {
-            return false;
-        }
-
         let Some(center) = self.center else {
             return true;
         };
-
-        if body.iter_polygons().any(|polygon| {
-            polygon
-                .bounds
-                .is_some_and(|bounds| bounds_contains(bounds, center))
-                && point_in_polygon(center, polygon.points)
-        }) {
-            return true;
-        }
-
-        let Some(radius_miles) = self.distance_miles else {
-            return false;
+        // Like the archive, require coverage for polygons and use a radius for points and tracks.
+        let within = |lat, lon| {
+            distance_miles(center, GeoPoint { lat, lon }) <= self.distance_miles.unwrap_or_default()
         };
-
-        body.iter_location_points()
-            .any(|point| geo_distance_miles(center, point) <= radius_miles)
+        s.polygons.iter().any(|p| point_in_polygon(center, p))
+            || s.points
+                .iter()
+                .chain(s.paths.iter().flatten())
+                .any(|&(lat, lon)| within(lat, lon))
+            || s.paths.iter().filter(|p| p.len() > 1).any(|p| {
+                match line(p).haversine_closest_point(&Point::new(center.lon, center.lat)) {
+                    Closest::Intersection(_) => true,
+                    Closest::SinglePoint(p) => within(p.y(), p.x()),
+                    Closest::Indeterminate => false,
+                }
+            })
     }
 }
 
@@ -167,146 +174,4 @@ fn validate_lon(name: &str, value: f64) -> Result<(), super::FileFilterInputErro
         )));
     }
     Ok(())
-}
-
-fn matches_bbox(body: &ProductBody, bbox: LocationBoundingBox) -> bool {
-    body.iter_polygons().any(|polygon| {
-        polygon
-            .points
-            .iter()
-            .any(|&(lat, lon)| point_in_bbox(GeoPoint { lat, lon }, bbox))
-            || bbox_corners(bbox)
-                .into_iter()
-                .any(|corner| point_in_polygon(corner, polygon.points))
-            || polygon
-                .points
-                .windows(2)
-                .any(|segment| segment_intersects_bbox(segment[0], segment[1], bbox))
-    }) || time_mot_loc_paths(body).into_iter().any(|path| {
-        path.windows(2)
-            .any(|segment| segment_intersects_bbox(segment[0], segment[1], bbox))
-    }) || body
-        .iter_location_points()
-        .any(|point| point_in_bbox(point, bbox))
-}
-
-fn bbox_corners(bbox: LocationBoundingBox) -> [GeoPoint; 4] {
-    [
-        GeoPoint {
-            lat: bbox.min_lat,
-            lon: bbox.min_lon,
-        },
-        GeoPoint {
-            lat: bbox.min_lat,
-            lon: bbox.max_lon,
-        },
-        GeoPoint {
-            lat: bbox.max_lat,
-            lon: bbox.max_lon,
-        },
-        GeoPoint {
-            lat: bbox.max_lat,
-            lon: bbox.min_lon,
-        },
-    ]
-}
-
-fn point_in_bbox(point: GeoPoint, bbox: LocationBoundingBox) -> bool {
-    point.lat >= bbox.min_lat
-        && point.lat <= bbox.max_lat
-        && point.lon >= bbox.min_lon
-        && point.lon <= bbox.max_lon
-}
-
-fn segment_intersects_bbox(start: (f64, f64), end: (f64, f64), bbox: LocationBoundingBox) -> bool {
-    let start = GeoPoint {
-        lat: start.0,
-        lon: start.1,
-    };
-    let end = GeoPoint {
-        lat: end.0,
-        lon: end.1,
-    };
-    if point_in_bbox(start, bbox) || point_in_bbox(end, bbox) {
-        return true;
-    }
-
-    let edges = [
-        ((bbox.min_lat, bbox.min_lon), (bbox.min_lat, bbox.max_lon)),
-        ((bbox.min_lat, bbox.max_lon), (bbox.max_lat, bbox.max_lon)),
-        ((bbox.max_lat, bbox.max_lon), (bbox.max_lat, bbox.min_lon)),
-        ((bbox.max_lat, bbox.min_lon), (bbox.min_lat, bbox.min_lon)),
-    ];
-
-    edges
-        .into_iter()
-        .any(|(edge_start, edge_end)| segments_intersect(start, end, edge_start, edge_end))
-}
-
-fn segments_intersect(
-    a_start: GeoPoint,
-    a_end: GeoPoint,
-    b_start: (f64, f64),
-    b_end: (f64, f64),
-) -> bool {
-    let b_start = GeoPoint {
-        lat: b_start.0,
-        lon: b_start.1,
-    };
-    let b_end = GeoPoint {
-        lat: b_end.0,
-        lon: b_end.1,
-    };
-
-    let o1 = orientation(a_start, a_end, b_start);
-    let o2 = orientation(a_start, a_end, b_end);
-    let o3 = orientation(b_start, b_end, a_start);
-    let o4 = orientation(b_start, b_end, a_end);
-
-    if o1 != o2 && o3 != o4 {
-        return true;
-    }
-
-    (o1 == 0 && on_segment(a_start, b_start, a_end))
-        || (o2 == 0 && on_segment(a_start, b_end, a_end))
-        || (o3 == 0 && on_segment(b_start, a_start, b_end))
-        || (o4 == 0 && on_segment(b_start, a_end, b_end))
-}
-
-fn orientation(a: GeoPoint, b: GeoPoint, c: GeoPoint) -> i8 {
-    let value = (b.lon - a.lon) * (c.lat - b.lat) - (b.lat - a.lat) * (c.lon - b.lon);
-    if value.abs() < 1e-9 {
-        0
-    } else if value > 0.0 {
-        1
-    } else {
-        -1
-    }
-}
-
-fn on_segment(start: GeoPoint, middle: GeoPoint, end: GeoPoint) -> bool {
-    middle.lon >= start.lon.min(end.lon)
-        && middle.lon <= start.lon.max(end.lon)
-        && middle.lat >= start.lat.min(end.lat)
-        && middle.lat <= start.lat.max(end.lat)
-}
-
-fn time_mot_loc_paths(body: &ProductBody) -> Vec<&[(f64, f64)]> {
-    match body {
-        ProductBody::VtecEvent(vtec) => vtec
-            .segments
-            .iter()
-            .flat_map(|segment| {
-                segment
-                    .time_mot_loc
-                    .iter()
-                    .map(|entry| entry.points.as_slice())
-            })
-            .collect(),
-        ProductBody::Generic(generic) => generic
-            .time_mot_loc
-            .iter()
-            .flat_map(|entries| entries.iter().map(|entry| entry.points.as_slice()))
-            .collect(),
-    }
 }

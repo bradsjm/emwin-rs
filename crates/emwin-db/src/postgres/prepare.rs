@@ -25,6 +25,8 @@ pub(super) struct PreparedProduct {
 
 #[derive(Debug)]
 pub(super) struct ProductRow {
+    /// Transmission class when no VTEC is present.
+    pub(super) transmission: &'static str,
     pub(super) filename: String,
     pub(super) source_timestamp_utc: i64,
     pub(super) source_receiver: String,
@@ -80,6 +82,8 @@ pub(super) struct ProductIssueRow {
 
 #[derive(Debug)]
 pub(super) struct ProductVtecRow {
+    /// Resolved class for compound status and action selectors.
+    pub(super) transmission: &'static str,
     pub(super) segment_index: Option<i32>,
     pub(super) status: String,
     pub(super) action: String,
@@ -141,6 +145,10 @@ pub(super) struct ProductPolygonRow {
 
 #[derive(Debug)]
 pub(super) struct ProductWindHailRow {
+    /// Canonical minimum supported by the measurement.
+    pub(super) guaranteed_lower_bound: Option<f64>,
+    /// Observed or indicated evidence on a threat tag.
+    pub(super) threat: Option<String>,
     pub(super) segment_index: Option<i32>,
     pub(super) entry_index: i32,
     pub(super) kind: String,
@@ -200,6 +208,7 @@ impl PreparedProduct {
         } = flatten_header(header);
 
         let row = ProductRow {
+            transmission: emwin_service::transmission_class(&metadata.product, None),
             filename: metadata.filename.clone(),
             source_timestamp_utc: i64::try_from(metadata.timestamp_utc).map_err(|_| {
                 PersistError::InvalidRequest(format!(
@@ -301,6 +310,21 @@ impl PreparedProduct {
 
         if let Some(body) = metadata.product.body.as_ref() {
             collect_body_rows(&mut prepared, body)?;
+            for event in &mut prepared.vtec {
+                event.transmission = emwin_service::transmission_class(
+                    &metadata.product,
+                    event.status.chars().next(),
+                );
+                // The incident reducer reads this status. Keep the unmodified wire code in product_json.
+                if event.status == "O" && event.transmission != "operational" {
+                    event.status = if event.transmission == "test" {
+                        "T"
+                    } else {
+                        "?"
+                    }
+                    .into();
+                }
+            }
         }
 
         if let Some(artifact) = &metadata.product.parsed {
@@ -329,6 +353,13 @@ fn collect_artifact_geometry(
     };
     match artifact {
         ProductArtifact::Lsr(lsr) => {
+            // Surface states from reports without attributing a UGC to them.
+            prepared
+                .row
+                .states
+                .extend(lsr.reports.iter().filter_map(|r| r.state.clone()));
+            prepared.row.states.sort();
+            prepared.row.states.dedup();
             for (index, report) in lsr.reports.iter().enumerate() {
                 prepared.search_points.push(ProductSearchPointRow {
                     source_kind: "lsr".into(),
@@ -440,6 +471,8 @@ fn collect_vtec_event_rows(
                 numeric_value: entry.numeric_value,
                 units: entry.units.clone(),
                 comparison: entry.comparison.map(|value| value.to_string()),
+                guaranteed_lower_bound: entry.guaranteed_lower_bound(),
+                threat: entry.threat.as_ref().map(serde_label).transpose()?,
             });
         }
         collect_ugc_rows(
@@ -495,6 +528,8 @@ fn collect_generic_rows(
                 numeric_value: entry.numeric_value,
                 units: entry.units.clone(),
                 comparison: entry.comparison.map(|value| value.to_string()),
+                guaranteed_lower_bound: entry.guaranteed_lower_bound(),
+                threat: entry.threat.as_ref().map(serde_label).transpose()?,
             });
         }
     }
@@ -584,6 +619,7 @@ fn push_ugc_bucket(
 fn push_vtec_row(target: &mut Vec<ProductVtecRow>, segment_index: Option<i32>, vtec: &VtecCode) {
     target.push(ProductVtecRow {
         segment_index,
+        transmission: "unknown",
         status: vtec.status.to_string(),
         action: vtec.action.clone(),
         office: vtec.office.clone(),
