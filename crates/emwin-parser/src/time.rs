@@ -60,14 +60,8 @@ pub(crate) fn resolve_clock_time_nearest(
 /// Archive filenames can start with `YYYYMMDDHHMM`; callers without a source
 /// timestamp can use it to resolve partial bulletin timestamps deterministically.
 pub(crate) fn filename_reference_time(filename: &str) -> Option<DateTime<Utc>> {
-    let stem = filename
-        .rsplit_once('/')
-        .map(|(_, tail)| tail)
-        .unwrap_or(filename)
-        .split_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(filename);
-    let prefix = stem.get(..12)?;
+    // Only the basename prefix matters, with or without a file extension.
+    let prefix = filename.rsplit('/').next()?.get(..12)?;
     NaiveDateTime::parse_from_str(prefix, "%Y%m%d%H%M")
         .ok()
         .map(|naive| naive.and_utc())
@@ -184,6 +178,10 @@ mod tests {
     fn filename_reference_time_reads_twelve_digit_prefix() {
         assert_eq!(
             filename_reference_time("202603100015-KBMX-NWUS54-LSRBMX.txt"),
+            Some(Utc.with_ymd_and_hms(2026, 3, 10, 0, 15, 0).unwrap())
+        );
+        assert_eq!(
+            filename_reference_time("archive/202603100015-KWNS-PTSDY1"),
             Some(Utc.with_ymd_and_hms(2026, 3, 10, 0, 15, 0).unwrap())
         );
         assert_eq!(filename_reference_time("AFDBOX.TXT"), None);
