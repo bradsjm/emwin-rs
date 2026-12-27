@@ -139,23 +139,37 @@ pub(crate) fn csv_values(
     (!values.is_empty()).then_some(values)
 }
 
-pub(crate) fn csv_numbers(raw: Option<&str>) -> Option<BTreeSet<u32>> {
-    let values = raw
-        .into_iter()
-        .flat_map(|value| value.split(','))
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .filter_map(|value| value.parse::<u32>().ok())
-        .collect::<BTreeSet<_>>();
+/// Parse comma-delimited ETN numbers and reject invalid tokens instead of dropping them.
+pub(crate) fn csv_numbers(
+    raw: Option<&str>,
+) -> Result<Option<BTreeSet<u32>>, FileFilterInputError> {
+    let mut values = BTreeSet::new();
+    for token in raw.into_iter().flat_map(|value| value.split(',')) {
+        let token = token.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let value = token.parse::<u32>().map_err(|err| {
+            FileFilterInputError::new(format!("invalid etn value `{token}`: {err}"))
+        })?;
+        values.insert(value);
+    }
 
-    (!values.is_empty()).then_some(values)
+    Ok((!values.is_empty()).then_some(values))
 }
 
-pub(crate) fn parse_optional_bool(raw: Option<&str>) -> Option<bool> {
+/// Parse an optional boolean filter and reject values the archive path also rejects.
+pub(crate) fn parse_optional_bool(
+    name: &str,
+    raw: Option<&str>,
+) -> Result<Option<bool>, FileFilterInputError> {
     match raw.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) if value.eq_ignore_ascii_case("true") || value == "1" => Some(true),
-        Some(value) if value.eq_ignore_ascii_case("false") || value == "0" => Some(false),
-        _ => None,
+        Some(value) if value.eq_ignore_ascii_case("true") || value == "1" => Ok(Some(true)),
+        Some(value) if value.eq_ignore_ascii_case("false") || value == "0" => Ok(Some(false)),
+        Some(value) => Err(FileFilterInputError::new(format!(
+            "{name} must be one of: true, false, 1, 0; got `{value}`"
+        ))),
+        None => Ok(None),
     }
 }
 
@@ -267,5 +281,90 @@ mod tests {
             err.message,
             "min_lat, max_lat, min_lon, and max_lon must be provided together"
         );
+    }
+
+    #[test]
+    fn input_validation_rejects_invalid_etn_and_boolean_values() {
+        let etn_error = FileEventFilter::try_from_input(&FileFilterInput {
+            etn: Some("12,abc".to_string()),
+            ..FileFilterInput::default()
+        })
+        .expect_err("invalid etn token should fail");
+        assert!(etn_error.message.contains("invalid etn value `abc`"));
+
+        let boolean_cases = [
+            (
+                "has_issues",
+                FileFilterInput {
+                    has_issues: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_vtec",
+                FileFilterInput {
+                    has_vtec: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_ugc",
+                FileFilterInput {
+                    has_ugc: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_hvtec",
+                FileFilterInput {
+                    has_hvtec: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_latlon",
+                FileFilterInput {
+                    has_latlon: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_time_mot_loc",
+                FileFilterInput {
+                    has_time_mot_loc: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+            (
+                "has_wind_hail",
+                FileFilterInput {
+                    has_wind_hail: Some("yes".to_string()),
+                    ..FileFilterInput::default()
+                },
+            ),
+        ];
+        for (name, input) in boolean_cases {
+            let err =
+                FileEventFilter::try_from_input(&input).expect_err("invalid boolean should fail");
+            assert_eq!(
+                err.message,
+                format!("{name} must be one of: true, false, 1, 0; got `yes`")
+            );
+        }
+    }
+
+    #[test]
+    fn input_validation_accepts_valid_etn_and_boolean_values() {
+        let filter = FileEventFilter::try_from_input(&FileFilterInput {
+            etn: Some(" 12, ,34 ".to_string()),
+            has_vtec: Some("TrUe".to_string()),
+            has_ugc: Some("0".to_string()),
+            has_hvtec: Some("false".to_string()),
+            has_latlon: Some("1".to_string()),
+            has_time_mot_loc: Some("".to_string()),
+            ..FileFilterInput::default()
+        })
+        .expect("valid filter values should parse");
+        assert!(filter.has_constraints());
     }
 }

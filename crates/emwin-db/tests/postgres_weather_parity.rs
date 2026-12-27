@@ -7,7 +7,7 @@ use emwin_service::{
     FileEventFilter, FileFilterInput, FilterFactsV1, ProductListQuery, SourceKind,
 };
 
-const CASES: [(&str, &[u8], u64); 6] = [
+const CASES: [(&str, &[u8], u64); 7] = [
     (
         "SMWMFL.TXT",
         include_bytes!(
@@ -47,6 +47,13 @@ const CASES: [(&str, &[u8], u64); 6] = [
             "../../emwin-parser/tests/fixtures/products/generic/special_weather_statement/SPS-SPSBMX_IBW3.txt"
         ),
         1773101700,
+    ),
+    (
+        "FLWSHVLA.TXT",
+        include_bytes!(
+            "../../emwin-parser/tests/fixtures/products/generic/flood_warning/FLWSHVLA.TXT"
+        ),
+        1773257880,
     ),
 ];
 
@@ -105,6 +112,12 @@ async fn scopes_agree_before_and_after_snapshot_and_persistence() {
             "SPSBMX.TXT" => {
                 verify!(true,min_wind_mph:50.0);
                 verify!(false,min_wind_mph:51.0);
+            }
+            "FLWSHVLA.TXT" => {
+                verify!(true,hvtec_nwslid:"DIBT2",hvtec_severity:"minor",hvtec_cause:"excessive_rainfall",hvtec_record:"no_record");
+                verify!(false,hvtec_severity:"major");
+                verify!(false,hvtec_cause:"snowmelt");
+                verify!(false,hvtec_record:"near_record");
             }
             _ => unreachable!(),
         }
