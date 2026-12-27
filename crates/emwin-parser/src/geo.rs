@@ -26,6 +26,171 @@ pub struct GeoBounds {
 const EARTH_RADIUS_MILES: f64 = 3_958.761_3;
 const EPSILON: f64 = 1e-9;
 
+/// Longitude hemisphere convention used to decode packed NWS coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LongitudeHemisphere {
+    /// Coordinates are western longitudes and receive a negative sign.
+    West,
+    /// Coordinates are eastern longitudes and keep a positive sign.
+    East,
+}
+
+impl LongitudeHemisphere {
+    /// Derives the longitude convention from an issuing office code.
+    pub(crate) fn from_office(office: Option<&str>) -> Self {
+        match office {
+            Some(office) if office_is_eastern_longitude(office) => Self::East,
+            _ => Self::West,
+        }
+    }
+
+    /// Derives the longitude convention from office codes embedded in source text.
+    pub(crate) fn from_text(text: &str) -> Self {
+        if text_has_eastern_longitude_office(text) {
+            Self::East
+        } else {
+            Self::West
+        }
+    }
+}
+
+/// Tests whether an office code belongs to the western Pacific east-longitude region.
+fn office_is_eastern_longitude(office: &str) -> bool {
+    let normalized = office.trim().to_ascii_uppercase();
+    normalized.len() == 4 && normalized.starts_with("PG")
+}
+
+/// Tests whether source text contains a four-character eastern regional office token.
+fn text_has_eastern_longitude_office(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if !bytes[index].is_ascii_alphanumeric() {
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < bytes.len() && bytes[index].is_ascii_alphanumeric() {
+            index += 1;
+        }
+        if index - start == 4
+            && bytes[start].eq_ignore_ascii_case(&b'P')
+            && bytes[start + 1].eq_ignore_ascii_case(&b'G')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Decodes a non-negative packed longitude magnitude with the requested hemisphere.
+///
+/// Western coordinates below 40 degrees are treated as omitted leading `1` values from the
+/// western US, but only under the western convention. Eastern coordinates keep their magnitude.
+pub(crate) fn decode_packed_longitude(
+    magnitude: f64,
+    hemisphere: LongitudeHemisphere,
+) -> Option<f64> {
+    if !magnitude.is_finite() {
+        return None;
+    }
+    let magnitude = magnitude.abs();
+    if magnitude > 180.0 {
+        return None;
+    }
+    let degrees = match hemisphere {
+        LongitudeHemisphere::West => {
+            if magnitude < 40.0 {
+                magnitude + 100.0
+            } else {
+                magnitude
+            }
+        }
+        LongitudeHemisphere::East => magnitude,
+    };
+    (degrees <= 180.0).then_some(match hemisphere {
+        LongitudeHemisphere::West => -degrees,
+        LongitudeHemisphere::East => degrees,
+    })
+}
+
+/// Tests whether a finite latitude/longitude pair lies within valid geographic bounds.
+pub(crate) fn valid_geo_coordinate(lat: f64, lon: f64) -> bool {
+    lat.is_finite()
+        && lon.is_finite()
+        && (-90.0..=90.0).contains(&lat)
+        && (-180.0..=180.0).contains(&lon)
+}
+
+/// Tests whether an open or closed ring has a self-intersecting edge.
+pub(crate) fn polygon_self_intersects(points: &[(f64, f64)]) -> bool {
+    let segment_count = points.len().saturating_sub(1);
+    for first_index in 0..segment_count {
+        let first_start = (points[first_index].1, points[first_index].0);
+        let first_end = (points[first_index + 1].1, points[first_index + 1].0);
+
+        for second_index in (first_index + 1)..segment_count {
+            if second_index == first_index + 1
+                || (first_index == 0 && second_index == segment_count - 1)
+            {
+                continue;
+            }
+
+            let second_start = (points[second_index].1, points[second_index].0);
+            let second_end = (points[second_index + 1].1, points[second_index + 1].0);
+            if segments_intersect(first_start, first_end, second_start, second_end) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Tests whether a polygon has fewer than three distinct vertices or zero area.
+pub(crate) fn polygon_is_degenerate(points: &[(f64, f64)]) -> bool {
+    if points.len() < 3
+        || points
+            .iter()
+            .any(|&(lat, lon)| !valid_geo_coordinate(lat, lon))
+    {
+        return true;
+    }
+    let mut distinct = Vec::new();
+    for &point in points {
+        if !distinct.contains(&point) {
+            distinct.push(point);
+        }
+    }
+    if distinct.len() < 3 {
+        return true;
+    }
+    let mut twice_area = 0.0;
+    for window in points.windows(2) {
+        let (lat1, lon1) = window[0];
+        let (lat2, lon2) = window[1];
+        twice_area += lon1 * lat2 - lon2 * lat1;
+    }
+    twice_area.abs() < EPSILON
+}
+
+fn segments_intersect(
+    first_start: (f64, f64),
+    first_end: (f64, f64),
+    second_start: (f64, f64),
+    second_end: (f64, f64),
+) -> bool {
+    let first_orientation = orientation(first_start, first_end, second_start);
+    let second_orientation = orientation(first_start, first_end, second_end);
+    let third_orientation = orientation(second_start, second_end, first_start);
+    let fourth_orientation = orientation(second_start, second_end, first_end);
+
+    first_orientation * second_orientation < 0.0 && third_orientation * fourth_orientation < 0.0
+}
+
+fn orientation(first: (f64, f64), second: (f64, f64), third: (f64, f64)) -> f64 {
+    (second.1 - first.1) * (third.0 - second.0) - (second.0 - first.0) * (third.1 - second.1)
+}
+
 /// Computes great-circle distance in miles with the haversine formula.
 pub fn distance_miles(a: GeoPoint, b: GeoPoint) -> f64 {
     let lat1 = a.lat.to_radians();

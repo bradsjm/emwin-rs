@@ -107,9 +107,21 @@ pub(crate) fn parse_mcd_bulletin(
     })
 }
 
+/// Finds the first ASCII case-insensitive needle in source text.
+fn find_ascii_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {
+    let haystack_bytes = haystack.as_bytes();
+    let needle_bytes = needle.as_bytes();
+    if needle_bytes.is_empty() {
+        return Some(0);
+    }
+    haystack_bytes
+        .windows(needle_bytes.len())
+        .position(|window| window.eq_ignore_ascii_case(needle_bytes))
+}
+
 fn section_value(text: &str, name: &str) -> Option<String> {
     let needle = format!("{name}...");
-    let start = text.find(&needle)?;
+    let start = find_ascii_case_insensitive(text, &needle)?;
     let remainder = &text[start + needle.len()..];
     let value = remainder
         .split("\n\n")
@@ -124,10 +136,11 @@ fn section_value(text: &str, name: &str) -> Option<String> {
 }
 
 fn attn_list(text: &str, prefix: &str) -> Vec<String> {
-    let Some(start) = text.find(prefix) else {
+    let Some(start) = find_ascii_case_insensitive(text, prefix) else {
         return Vec::new();
     };
-    let mut lines = text[start..].lines();
+    let after_prefix = &text[start + prefix.len()..];
+    let mut lines = after_prefix.lines();
     let first = lines.next().unwrap_or_default();
     let mut joined = String::from(first);
     for line in lines {
@@ -141,12 +154,7 @@ fn attn_list(text: &str, prefix: &str) -> Vec<String> {
         joined.push(' ');
         joined.push_str(trimmed);
     }
-    let normalized = joined
-        .strip_prefix(prefix)
-        .unwrap_or_default()
-        .trim()
-        .trim_matches('.')
-        .replace("...", ",");
+    let normalized = joined.trim().trim_matches('.').replace("...", ",");
     normalized
         .split(',')
         .map(str::trim)
@@ -157,7 +165,7 @@ fn attn_list(text: &str, prefix: &str) -> Vec<String> {
 
 fn most_probable_value(text: &str, name: &str) -> Option<String> {
     let pattern = format!("MOST PROBABLE PEAK {name}...");
-    let start = text.to_ascii_uppercase().find(&pattern)?;
+    let start = find_ascii_case_insensitive(text, &pattern)?;
     let remainder = &text[start + pattern.len()..];
     let value = remainder
         .lines()
@@ -253,6 +261,67 @@ LAT...LON 44738786 45378992 45829078 46369061 46638962 46338801
             Some("PORTIONS OF NRN WI AND THE UPPER PENINSULA OF MI")
         );
         assert!(bulletin.polygon.is_some());
+    }
+
+    #[test]
+    fn parses_mixed_case_fields_and_complete_polygon() {
+        let fixture = include_str!(
+            "../../tests/fixtures/products/specialized/mcd/MCD_MPD-SWOMCD_301_COR.txt"
+        );
+        let reference = Utc
+            .with_ymd_and_hms(2024, 3, 25, 19, 44, 0)
+            .single()
+            .expect("valid reference time");
+        let bulletin =
+            parse_mcd_bulletin(fixture, Some("SWOMCD"), reference).expect("mcd bulletin");
+        assert_eq!(bulletin.center, McdCenter::Spc);
+        assert_eq!(bulletin.discussion_number, 301);
+        assert!(bulletin.is_correction);
+        assert_eq!(
+            bulletin.areas_affected.as_deref(),
+            Some("southwestern Iowa and far northwestern Missouri")
+        );
+        assert_eq!(
+            bulletin.concerning.as_deref(),
+            Some("Severe potential...Watch unlikely")
+        );
+        assert_eq!(bulletin.watch_probability_percent, Some(5));
+        assert_eq!(bulletin.attn_wfo, vec!["DMX", "EAX", "FSD", "OAX"]);
+        assert_eq!(
+            bulletin.valid_from.as_deref(),
+            Some("2024-03-25T19:44:00+00:00")
+        );
+        assert_eq!(
+            bulletin.valid_to.as_deref(),
+            Some("2024-03-25T21:45:00+00:00")
+        );
+        let polygon = bulletin.polygon.expect("mcd polygon");
+        assert_eq!(polygon.points[0], (40.27, -95.53));
+        assert_eq!(polygon.points.first(), polygon.points.last());
+    }
+
+    #[test]
+    fn resolves_month_rollover_validity_and_omitted_western_longitudes() {
+        let fixture =
+            include_str!("../../tests/fixtures/products/specialized/mcd/MCD_MPD-SWOMCD_sep1.txt");
+        let reference = Utc
+            .with_ymd_and_hms(2020, 8, 31, 23, 46, 0)
+            .single()
+            .expect("valid reference time");
+        let bulletin =
+            parse_mcd_bulletin(fixture, Some("SWOMCD"), reference).expect("mcd bulletin");
+        assert_eq!(
+            bulletin.valid_from.as_deref(),
+            Some("2020-09-01T00:05:00+00:00")
+        );
+        assert_eq!(
+            bulletin.valid_to.as_deref(),
+            Some("2020-09-01T01:15:00+00:00")
+        );
+        assert_eq!(bulletin.areas_affected.as_deref(), Some("Central Texas"));
+        let polygon = bulletin.polygon.expect("mcd polygon");
+        assert_eq!(polygon.points[0], (31.79, -99.86));
+        assert_eq!(polygon.points[1], (31.44, -100.68));
     }
 
     #[test]

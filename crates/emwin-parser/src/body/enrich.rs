@@ -6,14 +6,16 @@
 //! products continue to emit a simpler generic body shape.
 
 use crate::body::cap::parse_cap_body_with_issues;
+use crate::body::latlon::parse_latlon_polygons_for_office_with_issues;
+use crate::body::time_mot_loc::parse_time_mot_loc_entries_for_office_with_issues;
+use crate::body::vtec::parse_vtec_codes;
 use crate::body::vtec_events::{
     VtecEventBody, parse_vtec_event_body_with_issues, vtec_event_body_has_marine_only_ugc,
     vtec_event_body_iter_location_points, vtec_event_body_iter_polygons,
 };
 use crate::{
     GeoBounds, GeoPoint, LatLonPolygon, ProductParseIssue, TimeMotLocEntry, UgcSection,
-    WindHailEntry, parse_latlon_polygons_with_issues, parse_time_mot_loc_entries_with_issues,
-    parse_ugc_sections_with_issues, parse_wind_hail_entries_with_issues,
+    WindHailEntry, parse_ugc_sections_with_issues, parse_wind_hail_entries_with_issues,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -327,12 +329,22 @@ fn apply_ugc_extractor(state: &mut BodyExtractionState, context: &BodyExtraction
 }
 
 fn apply_latlon_extractor(state: &mut BodyExtractionState, context: &BodyExtractionContext<'_>) {
-    let (parsed, issues) = parse_latlon_polygons_with_issues(context.text);
+    let office_hint = office_hint_for_text(context.text);
+    let (parsed, issues) =
+        parse_latlon_polygons_for_office_with_issues(context.text, office_hint.as_deref());
     if !parsed.is_empty() {
         state.generic_body.latlon = Some(parsed);
         state.has_generic_content = true;
     }
     state.issues.extend(issues);
+}
+
+/// Finds the issuing office hint in the VTEC codes embedded in a generic body.
+fn office_hint_for_text(text: &str) -> Option<String> {
+    parse_vtec_codes(text)
+        .into_iter()
+        .next()
+        .map(|code| code.office)
 }
 
 fn apply_time_mot_loc_extractor(
@@ -341,8 +353,12 @@ fn apply_time_mot_loc_extractor(
 ) {
     match context.reference_time {
         Some(reference_time) => {
-            let (parsed, issues) =
-                parse_time_mot_loc_entries_with_issues(context.text, reference_time);
+            let office_hint = office_hint_for_text(context.text);
+            let (parsed, issues) = parse_time_mot_loc_entries_for_office_with_issues(
+                context.text,
+                reference_time,
+                office_hint.as_deref(),
+            );
             if !parsed.is_empty() {
                 state.generic_body.time_mot_loc = Some(parsed);
                 state.has_generic_content = true;

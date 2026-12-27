@@ -4,10 +4,11 @@
 //! recovered VTEC, UGC, geography, and ancillary fields stay correlated.
 
 use crate::body::enrich::ParsedPolygon;
+use crate::body::latlon::parse_latlon_polygons_for_office_with_issues;
+use crate::body::time_mot_loc::parse_time_mot_loc_entries_for_office_with_issues;
 use crate::{
     GeoPoint, HvtecCode, LatLonPolygon, ProductParseIssue, TimeMotLocEntry, UgcSection, VtecCode,
-    WindHailEntry, parse_hvtec_codes_with_issues, parse_latlon_polygons_with_issues,
-    parse_time_mot_loc_entries_with_issues, parse_ugc_sections_with_issues,
+    WindHailEntry, parse_hvtec_codes_with_issues, parse_ugc_sections_with_issues,
     parse_vtec_codes_with_issues, parse_wind_hail_entries_with_issues, polygon_bounds,
 };
 use chrono::{DateTime, Utc};
@@ -86,13 +87,19 @@ pub(crate) fn parse_vtec_event_body_with_issues(
         let (hvtec, mut hvtec_issues) = parse_hvtec_codes_with_issues(&raw_segment);
         segment_issues.append(&mut hvtec_issues);
 
-        let (polygons, mut polygon_issues) = parse_latlon_polygons_with_issues(&raw_segment);
+        let office_hint = vtec.first().map(|code| code.office.clone());
+
+        let (polygons, mut polygon_issues) =
+            parse_latlon_polygons_for_office_with_issues(&raw_segment, office_hint.as_deref());
         segment_issues.append(&mut polygon_issues);
 
         let time_mot_loc = match reference_time {
             Some(reference_time) => {
-                let (parsed, mut parse_issues) =
-                    parse_time_mot_loc_entries_with_issues(&raw_segment, reference_time);
+                let (parsed, mut parse_issues) = parse_time_mot_loc_entries_for_office_with_issues(
+                    &raw_segment,
+                    reference_time,
+                    office_hint.as_deref(),
+                );
                 segment_issues.append(&mut parse_issues);
                 parsed
             }
@@ -528,6 +535,16 @@ LAT...LON 3554 7829 3548 7834 3544 7829 3541 7833
         let text = "LEZ040-041-120800-\n/O.CON.KBUF.SC.Y.0019.000000T0000Z-260312T2100Z/\n/O.NEW.KBUF.GL.A.0006.260313T1600Z-260314T0800Z/\n";
         let (body, _issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
         assert_eq!(body.expect("body").segments.len(), 1);
+    }
+
+    #[test]
+    fn guam_vtec_segment_uses_eastern_longitudes() {
+        let text = "GUC100-250015-\n/O.NEW.PGUM.FF.W.0014.181024T2023Z-181025T0015Z/\nLAT...LON 1516 14580 1521 14572 1529 14581\n";
+        let (body, issues) = parse_vtec_event_body_with_issues(text, Some(Utc::now()));
+        assert!(issues.is_empty(), "issues={issues:?}");
+        let polygon = &body.expect("body").segments[0].polygons[0];
+        assert_eq!(polygon.points[0], (15.16, 145.80));
+        assert_eq!(polygon.points[1], (15.21, 145.72));
     }
 
     #[test]

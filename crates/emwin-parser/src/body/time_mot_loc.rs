@@ -9,6 +9,7 @@ use serde::ser::{SerializeSeq, Serializer};
 
 use crate::ProductParseIssue;
 use crate::body::support::{ascii_find_case_insensitive, format_linestring_wkt};
+use crate::geo::{LongitudeHemisphere, decode_packed_longitude, valid_geo_coordinate};
 use crate::time::resolve_clock_time_nearest;
 
 const MARKER: &str = "TIME...MOT...LOC";
@@ -66,6 +67,18 @@ pub fn parse_time_mot_loc_entries_with_issues(
     text: &str,
     reference_time: DateTime<Utc>,
 ) -> (Vec<TimeMotLocEntry>, Vec<ProductParseIssue>) {
+    parse_time_mot_loc_entries_for_office_with_issues(text, reference_time, None)
+}
+
+/// Parses TIME...MOT...LOC entries with an explicit issuing-office longitude hint when available.
+pub(crate) fn parse_time_mot_loc_entries_for_office_with_issues(
+    text: &str,
+    reference_time: DateTime<Utc>,
+    office_hint: Option<&str>,
+) -> (Vec<TimeMotLocEntry>, Vec<ProductParseIssue>) {
+    let hemisphere = office_hint
+        .map(|office| LongitudeHemisphere::from_office(Some(office)))
+        .unwrap_or_else(|| LongitudeHemisphere::from_text(text));
     let mut entries = Vec::new();
     let mut issues = Vec::new();
     let marker_count = count_markers(text);
@@ -83,7 +96,7 @@ pub fn parse_time_mot_loc_entries_with_issues(
             ));
         }
 
-        match parse_time_mot_loc_candidate(candidate, reference_time) {
+        match parse_time_mot_loc_candidate(candidate, reference_time, hemisphere) {
             Ok((entry, parse_issues)) => {
                 entries.push(entry);
                 issues.extend(parse_issues);
@@ -217,6 +230,7 @@ fn has_odd_coordinate_tail(raw: &str) -> bool {
 fn parse_time_mot_loc_candidate(
     candidate: &TimeMotLocCandidate<'_>,
     reference_time: DateTime<Utc>,
+    hemisphere: LongitudeHemisphere,
 ) -> Result<(TimeMotLocEntry, Vec<ProductParseIssue>), ProductParseIssue> {
     let raw = candidate.raw.trim();
     let mut tokens = raw.split_whitespace();
@@ -240,8 +254,8 @@ fn parse_time_mot_loc_candidate(
         parse_degrees_token(&mut tokens).ok_or_else(|| invalid_direction_issue(raw))?;
     let speed_kt = parse_speed_token(&mut tokens).ok_or_else(|| invalid_speed_issue(raw))?;
 
-    let (mut coord_tokens, mut issues) =
-        consume_coordinate_tokens(tokens).ok_or_else(|| invalid_coordinate_format_issue(raw))?;
+    let (mut coord_tokens, mut issues) = consume_coordinate_tokens(tokens, hemisphere)
+        .ok_or_else(|| invalid_coordinate_format_issue(raw))?;
     if coord_tokens.len() % 2 != 0 {
         let dropped = coord_tokens
             .pop()
@@ -269,7 +283,7 @@ fn parse_time_mot_loc_candidate(
 
     let mut points = Vec::with_capacity(coord_tokens.len() / 2);
     for pair in coord_tokens.chunks(2) {
-        let lat = parse_coordinate(&pair[0], true).ok_or_else(|| {
+        let lat = parse_coordinate(&pair[0], true, hemisphere).ok_or_else(|| {
             ProductParseIssue::new(
                 "time_mot_loc_parse",
                 "invalid_time_mot_loc_latitude",
@@ -277,7 +291,7 @@ fn parse_time_mot_loc_candidate(
                 Some(raw.to_string()),
             )
         })?;
-        let lon = parse_coordinate(&pair[1], false).ok_or_else(|| {
+        let lon = parse_coordinate(&pair[1], false, hemisphere).ok_or_else(|| {
             ProductParseIssue::new(
                 "time_mot_loc_parse",
                 "invalid_time_mot_loc_longitude",
@@ -348,15 +362,21 @@ where
     None
 }
 
-fn consume_coordinate_tokens<'a, I>(tokens: I) -> Option<(Vec<String>, Vec<ProductParseIssue>)>
+fn consume_coordinate_tokens<'a, I>(
+    tokens: I,
+    hemisphere: LongitudeHemisphere,
+) -> Option<(Vec<String>, Vec<ProductParseIssue>)>
 where
     I: Iterator<Item = &'a str>,
 {
     let raw_coord_tokens: Vec<&str> = tokens.collect();
-    normalize_coordinate_tokens(&raw_coord_tokens)
+    normalize_coordinate_tokens(&raw_coord_tokens, hemisphere)
 }
 
-fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
+fn normalize_coordinate_tokens(
+    tokens: &[&str],
+    hemisphere: LongitudeHemisphere,
+) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
     let mut normalized = Vec::new();
     let issues = Vec::new();
     let mut index = 0;
@@ -365,7 +385,7 @@ fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<Prod
         // Wrapped source lines sometimes split a single coordinate across
         // whitespace boundaries, e.g. `088` + `53` instead of `08853`.
         let token = consume_coordinate_token(tokens, &mut index)?;
-        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token) {
+        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token, hemisphere) {
             normalized.push(lat);
             normalized.push(lon);
             continue;
@@ -376,15 +396,19 @@ fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<Prod
     Some((normalized, issues))
 }
 
-fn split_packed_coordinate_pair(normalized: &[String], token: &str) -> Option<(String, String)> {
+fn split_packed_coordinate_pair(
+    normalized: &[String],
+    token: &str,
+    hemisphere: LongitudeHemisphere,
+) -> Option<(String, String)> {
     if token.len() != 8 || !normalized.len().is_multiple_of(2) {
         return None;
     }
 
     let lat = token[..4].to_string();
     let lon = token[4..].to_string();
-    parse_coordinate(&lat, true)?;
-    parse_coordinate(&lon, false)?;
+    parse_coordinate(&lat, true, hemisphere)?;
+    parse_coordinate(&lon, false, hemisphere)?;
 
     Some((lat, lon))
 }
@@ -459,9 +483,16 @@ fn looks_like_coordinate_line(line: &str) -> bool {
         .all(|token| !token.is_empty() && token.chars().all(|ch| ch.is_ascii_digit()))
 }
 
-fn parse_coordinate(text: &str, is_lat: bool) -> Option<f64> {
-    let digits = text.trim().trim_start_matches('-');
-    let negative = !is_lat;
+fn parse_coordinate(text: &str, is_lat: bool, hemisphere: LongitudeHemisphere) -> Option<f64> {
+    let trimmed = text.trim();
+    if trimmed.starts_with('-') || trimmed.starts_with('+') {
+        let value = trimmed.parse::<f64>().ok()?;
+        if is_lat {
+            return valid_geo_coordinate(value, 0.0).then_some(value);
+        }
+        return valid_geo_coordinate(0.0, value).then_some(value);
+    }
+    let digits = trimmed;
 
     let value = match digits.len() {
         4 => {
@@ -503,7 +534,11 @@ fn parse_coordinate(text: &str, is_lat: bool) -> Option<f64> {
         _ => return None,
     };
 
-    Some(if negative { -value } else { value })
+    if is_lat {
+        valid_geo_coordinate(value, 0.0).then_some(value)
+    } else {
+        decode_packed_longitude(value, hemisphere)
+    }
 }
 
 fn serialize_points<S>(points: &[(f64, f64)], serializer: S) -> Result<S::Ok, S::Error>
@@ -525,7 +560,10 @@ fn round_coordinate(value: f64) -> f64 {
 mod tests {
     use chrono::{DateTime, Utc};
 
-    use super::{parse_time_mot_loc_entries, parse_time_mot_loc_entries_with_issues};
+    use super::{
+        parse_time_mot_loc_entries, parse_time_mot_loc_entries_for_office_with_issues,
+        parse_time_mot_loc_entries_with_issues,
+    };
 
     fn reference_time() -> DateTime<Utc> {
         chrono::DateTime::parse_from_rfc3339("2026-03-06T23:15:00Z")
@@ -678,6 +716,19 @@ mod tests {
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].points.len(), 3);
+    }
+
+    #[test]
+    fn parse_time_mot_loc_uses_office_hint_and_western_omission() {
+        let west = "TIME...MOT...LOC 2310Z 238DEG 39KT 4906 1987";
+        let west_entries = parse_time_mot_loc_entries(west, reference_time());
+        assert_eq!(west_entries[0].points[0], (49.06, -119.87));
+
+        let guam = "TIME...MOT...LOC 2310Z 238DEG 39KT 1516 14580";
+        let (guam_entries, issues) =
+            parse_time_mot_loc_entries_for_office_with_issues(guam, reference_time(), Some("PGUM"));
+        assert!(issues.is_empty(), "issues={issues:?}");
+        assert_eq!(guam_entries[0].points[0], (15.16, 145.80));
     }
 
     #[test]
