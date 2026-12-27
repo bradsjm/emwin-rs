@@ -16,7 +16,10 @@ pub(crate) fn publish_incident_change(state: &Arc<AppState>, change: IncidentCha
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let _ = state
         .incident_event_tx
-        .send(IncidentBroadcastEvent::Change { id, change });
+        .send(IncidentBroadcastEvent::Change {
+            id,
+            change: Box::new(change),
+        });
 }
 
 /// Forward an upstream lag marker before the next change without assigning an ID.

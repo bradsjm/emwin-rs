@@ -52,7 +52,7 @@ pub enum IncidentBroadcastEvent {
         /// Identifier assigned only to changes.
         id: u64,
         /// Committed incident projection change.
-        change: IncidentChange,
+        change: Box<IncidentChange>,
     },
     /// Upstream loss with the number of dropped source changes.
     Lagged {

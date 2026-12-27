@@ -100,7 +100,7 @@ pub(super) async fn incident_events_handler(
         move |event| match event {
             IncidentBroadcastEvent::Change { id, change } => {
                 // Project the change before applying subscription filters.
-                let payload = IncidentEventPayload::from_change(change);
+                let payload = IncidentEventPayload::from_change(*change);
                 if filter.matches(&payload) {
                     ProjectedEvent::Selected { id, payload }
                 } else {
