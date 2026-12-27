@@ -20,6 +20,7 @@ impl MetadataSink<CompletedFileMetadata> for PostgresMetadataSink {
                 let _publication = self.incident_publication.lock().await;
                 let mut tx = pool.begin().await?;
                 let product_id = write::upsert_product(&mut tx, &prepared).await?;
+                super::boundaries::ensure(&mut tx, &prepared).await?;
                 // Only changed projections generate events.
                 let changes = write::replace_children(&mut tx, product_id, &prepared).await?;
                 write::insert_product_source_event(&mut tx, product_id, &request.metadata).await?;

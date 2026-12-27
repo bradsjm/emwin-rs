@@ -27,6 +27,8 @@ use tracing::info;
 
 mod alerting;
 mod archive_service;
+/// Resolve administrative display boundaries.
+mod boundaries;
 mod connection;
 mod prepare;
 mod query;
