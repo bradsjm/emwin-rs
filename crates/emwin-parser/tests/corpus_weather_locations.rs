@@ -142,6 +142,21 @@ fn resolves_month_rollover_validity_and_omitted_western_longitudes() {
 }
 
 #[test]
+fn missing_storm_location_is_not_a_point() {
+    let p = enrich_product_at(
+        "LSRBOX.TXT",
+        include_bytes!("fixtures/products/specialized/lsr/LSR-LSRBOX.txt"),
+        "2015-12-29T18:23:00Z".parse().unwrap(),
+    );
+    assert!(p.parsed.is_none());
+    assert!(
+        p.issues
+            .iter()
+            .any(|issue| issue.code == "invalid_lsr_bulletin")
+    );
+}
+
+#[test]
 fn birmingham_fixture_resolves_local_observation_to_utc() {
     let text =
         include_str!("fixtures/products/specialized/lsr/202603100015-KBMX-NWUS54-LSRBMX.txt");

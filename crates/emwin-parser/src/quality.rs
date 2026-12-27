@@ -346,7 +346,7 @@ fn count_ugc_groups(groups: &BTreeMap<String, Vec<UgcArea>>, quality: &mut Extra
     for areas in groups.values() {
         for area in areas {
             quality.ugc_identifiers += 1;
-            if area.name.is_none() || area.lat.is_none() || area.lon.is_none() {
+            if area.name.is_none() {
                 quality.unknown_ugc_identifiers += 1;
             }
         }

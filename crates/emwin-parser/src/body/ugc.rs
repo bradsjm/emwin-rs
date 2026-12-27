@@ -158,11 +158,13 @@ fn build_area(
     );
     let entry = lookup.and_then(|lookup| lookup(&canonical));
 
+    // Wildcard 000 names a whole region. Its catalog placeholder (0, 0) is not a location.
+    let location = entry.filter(|_| code.number != 0);
     UgcArea {
         id: code.number,
         name: entry.map(|entry| entry.name),
-        lat: entry.map(|entry| entry.latitude),
-        lon: entry.map(|entry| entry.longitude),
+        lat: location.map(|entry| entry.latitude),
+        lon: location.map(|entry| entry.longitude),
     }
 }
 
@@ -564,6 +566,15 @@ mod tests {
 
     fn test_valid_time() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2025, 3, 5, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn statewide_wildcard_has_an_identifier_but_no_search_point() {
+        let sections = parse_ugc_sections("IAZ000-051200-\n", test_valid_time());
+        let area = &sections[0].zones["IA"][0];
+        assert_eq!(area.id, 0);
+        assert!(area.name.is_some());
+        assert_eq!((area.lat, area.lon), (None, None));
     }
 
     #[test]

@@ -502,7 +502,8 @@ fn parse_lat_lon(lat: &str, lon: &str) -> Option<(f64, f64)> {
     } else {
         -longitude
     };
-    Some((lat, lon))
+    // Missing coordinates such as 99.99N 999.99W must never enter the spatial index.
+    (lat.abs() <= 90.0 && lon.abs() <= 180.0).then_some((lat, lon))
 }
 
 /// Matches numeric LSR magnitude values with optional qualifier and units.
