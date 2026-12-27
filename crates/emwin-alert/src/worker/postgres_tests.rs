@@ -96,6 +96,216 @@ fn rule(office: &str) -> AlertRuleInput {
     }
 }
 
+fn product_rule(name: &str, criteria: FileFilterInput) -> AlertRuleInput {
+    AlertRuleInput {
+        name: name.into(),
+        enabled: true,
+        criteria: AlertMatchCriteria::ProductAvailable(Box::new(criteria)),
+        trigger_policy: AlertTriggerPolicy {
+            cooldown_secs: 0,
+            severity: None,
+        },
+        template: AlertTemplate {
+            title: "product alert".into(),
+            body: "product body".into(),
+        },
+        targets: vec![],
+    }
+}
+
+/// Persist one product version with an intentionally absent payload blob.
+async fn persist_product_source(
+    sink: &PostgresMetadataSink,
+    filename: &str,
+    timestamp: u64,
+    data: &[u8],
+) -> (i64, i64) {
+    let metadata = build_completed_file_metadata(filename, timestamp, SourceKind::Qbt, data);
+    sink.persist(PersistedRequest {
+        request_key: filename.to_string(),
+        metadata,
+        blobs: vec![StoredBlob {
+            role: BlobRole::Payload,
+            location: format!("file:///nonexistent/{filename}"),
+            size_bytes: data.len(),
+            content_type: None,
+        }],
+    })
+    .await
+    .expect("persist product source");
+    let product_id: i64 = sqlx::query_scalar(
+        "SELECT id FROM products WHERE filename = $1 AND source_timestamp_utc = $2",
+    )
+    .bind(filename)
+    .bind(i64::try_from(timestamp).expect("timestamp fits"))
+    .fetch_one(&sink.pool())
+    .await
+    .expect("product row");
+    let source_event_id: i64 = sqlx::query_scalar(
+        "SELECT id FROM alerting.source_events
+         WHERE source_kind = 'product_available' AND source_id = $1
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(product_id.to_string())
+    .fetch_one(&sink.pool())
+    .await
+    .expect("product source event");
+    (product_id, source_event_id)
+}
+
+#[tokio::test]
+async fn delayed_product_evaluation_uses_event_facts_after_overwrite_and_absent_blob() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let filename = "WORKER-TEST-FACTS.BIN";
+    let timestamp = 1_704_070_800u64;
+    let first = include_bytes!("../../README.md");
+    let corrected = b"short corrected product";
+    let (product_id, first_event) = persist_product_source(&sink, filename, timestamp, first).await;
+    let (replay_product, replay_event) =
+        persist_product_source(&sink, filename, timestamp, first).await;
+    let (corrected_product, corrected_event) =
+        persist_product_source(&sink, filename, timestamp, corrected).await;
+    assert_eq!(
+        (replay_product, corrected_product),
+        (product_id, product_id)
+    );
+
+    let delayed = sink
+        .create_alert_rule(product_rule(
+            "worker-test-facts-delayed",
+            FileFilterInput {
+                min_size: Some(first.len()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .expect("delayed rule");
+    let every = sink
+        .create_alert_rule(product_rule(
+            "worker-test-facts-replay",
+            FileFilterInput {
+                filename: Some(filename.into()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .expect("replay rule");
+    let facts_rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM alerting.source_events
+         WHERE source_kind = 'product_available' AND source_id = $1
+           AND payload_json ? 'filter_facts_v1'",
+    )
+    .bind(product_id.to_string())
+    .fetch_one(&sink.pool())
+    .await
+    .expect("snapshot rows");
+    let stats = AlertWorkerStats::default();
+    process_source_events(&sink, &AlertWorkerConfig::default(), &stats)
+        .await
+        .expect("worker poll");
+    let current_size: i64 = sqlx::query_scalar("SELECT size_bytes FROM products WHERE id = $1")
+        .bind(product_id)
+        .fetch_one(&sink.pool())
+        .await
+        .expect("overwritten product");
+    let delayed_events = sink
+        .list_alert_rule_events(delayed.id)
+        .await
+        .expect("delayed firings");
+    let every_events = sink
+        .list_alert_rule_events(every.id)
+        .await
+        .expect("replay firings");
+    cleanup(&sink).await;
+    assert_eq!(facts_rows, 3);
+    assert_eq!(
+        current_size,
+        i64::try_from(corrected.len()).expect("corrected size")
+    );
+    assert_eq!(stats.snapshot().source_events_processed_total, 3);
+    assert_eq!(delayed_events.len(), 1);
+    assert_eq!(delayed_events[0].source_event_id, first_event);
+    let mut replayed_sources = every_events
+        .iter()
+        .map(|event| event.source_event_id)
+        .collect::<Vec<_>>();
+    replayed_sources.sort_unstable();
+    assert_eq!(replayed_sources, [first_event, corrected_event]);
+    assert!(!replayed_sources.contains(&replay_event));
+}
+
+#[tokio::test]
+async fn malformed_product_facts_fail_closed_for_worker_and_simulation() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let filename = "WORKER-TEST-MALFORMED.BIN";
+    let timestamp = chrono::DateTime::parse_from_rfc3339("2037-01-01T00:00:00Z")
+        .expect("timestamp")
+        .with_timezone(&chrono::Utc);
+    let source_event_id: i64 = sqlx::query_scalar(
+        "INSERT INTO alerting.source_events (source_kind, source_id, payload_json, source_timestamp)
+         VALUES ('product_available', 'worker-test-malformed', $1, $2) RETURNING id",
+    )
+    .bind(json!({
+        "filename": filename,
+        "product": {"pil": "SVR"},
+        "filter_facts_v1": {"filename": 7}
+    }))
+    .bind(timestamp)
+    .fetch_one(&sink.pool())
+    .await
+    .expect("insert malformed source");
+    let rule = sink
+        .create_alert_rule(product_rule(
+            "worker-test-malformed",
+            FileFilterInput {
+                filename: Some(filename.into()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .expect("malformed rule");
+    let stats = AlertWorkerStats::default();
+    process_source_events(&sink, &AlertWorkerConfig::default(), &stats)
+        .await
+        .expect("worker survives malformed facts");
+    let processed: bool = sqlx::query_scalar(
+        "SELECT processed_at IS NOT NULL FROM alerting.source_events WHERE id = $1",
+    )
+    .bind(source_event_id)
+    .fetch_one(&sink.pool())
+    .await
+    .expect("source state");
+    let simulation = sink
+        .simulate_alerts(&emwin_service::AlertSimulationRequest {
+            criteria: AlertMatchCriteria::ProductAvailable(Box::new(FileFilterInput {
+                filename: Some(filename.into()),
+                ..Default::default()
+            })),
+            start: timestamp - chrono::Duration::minutes(1),
+            end: timestamp + chrono::Duration::minutes(1),
+            sample_limit: 10,
+        })
+        .await;
+    let events = sink
+        .list_alert_rule_events(rule.id)
+        .await
+        .expect("malformed firings");
+    cleanup(&sink).await;
+    assert!(!processed);
+    assert_eq!(stats.snapshot().source_events_processed_total, 0);
+    assert!(events.is_empty());
+    let error = simulation.expect_err("simulation must fail closed");
+    assert!(matches!(error, emwin_db::PersistError::InvalidRequest(_)));
+    assert!(error.to_string().contains("filter_facts_v1"));
+    assert!(error.to_string().contains("fresh archive"));
+}
+
 async fn enqueue(sink: &PostgresMetadataSink, office: &str, url: String) -> i64 {
     let contact = sink
         .create_alert_contact_point(AlertContactPointInput {
@@ -132,6 +342,9 @@ async fn cleanup(sink: &PostgresMetadataSink) {
         "DELETE FROM alerting.silences WHERE reason = 'worker-test-silence'",
         "WITH removed AS (
             DELETE FROM products WHERE filename = 'WORKER-TEST-SILENCE.BIN' AND source_timestamp_utc = 1704070800 RETURNING id
+         ) DELETE FROM alerting.source_events WHERE source_kind = 'product_available' AND source_id IN (SELECT id::text FROM removed)",
+        "WITH removed AS (
+            DELETE FROM products WHERE filename = 'WORKER-TEST-FACTS.BIN' AND source_timestamp_utc = 1704070800 RETURNING id
          ) DELETE FROM alerting.source_events WHERE source_kind = 'product_available' AND source_id IN (SELECT id::text FROM removed)",
     ] {
         sqlx::query(sql)

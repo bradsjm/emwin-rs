@@ -1,7 +1,7 @@
 use super::super::{IncidentChange, PersistError, PersistResult, Postgres, QueryBuilder};
 use crate::metadata::CompletedFileMetadata;
 use chrono::TimeZone;
-use emwin_service::AlertSourceKind;
+use emwin_service::{AlertSourceKind, FilterFactsV1};
 use sqlx::Transaction;
 
 pub(super) async fn insert_product_source_event(
@@ -27,6 +27,11 @@ pub(super) async fn insert_product_source_event(
             ))
         })?;
 
+    // Freeze filter facts with the event so delayed evaluation never reads mutable product state.
+    let filter_facts = serde_json::to_value(FilterFactsV1::from(metadata)).map_err(|err| {
+        PersistError::InvalidRequest(format!("invalid product filter facts: {err}"))
+    })?;
+
     sqlx::query(
         "INSERT INTO alerting.source_events (
             source_kind,
@@ -45,6 +50,7 @@ pub(super) async fn insert_product_source_event(
         "product": metadata.product,
         "product_summary": metadata.product_summary(),
         "product_detail": metadata.product_detail(),
+        "filter_facts_v1": filter_facts,
     }))
     .bind(source_timestamp)
     .execute(&mut **tx)
