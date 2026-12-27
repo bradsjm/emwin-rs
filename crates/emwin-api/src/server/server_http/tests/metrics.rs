@@ -7,6 +7,8 @@ use emwin_db::{
     build_completed_file_metadata,
 };
 use emwin_service::SourceKind;
+use emwin_service::live::{ExtractionMetrics, FamilyExtractionMetrics};
+use std::collections::BTreeMap;
 use tempfile::tempdir;
 use tower::ServiceExt;
 use url::Url;
@@ -141,6 +143,27 @@ async fn metrics_endpoint_includes_persistence_fields_when_enabled() {
         value.get("archive_pool_timeouts_total"),
         Some(&serde_json::json!(0))
     );
+    assert_eq!(
+        value.get("extraction_totals"),
+        Some(&serde_json::json!({
+            "parsed": 0,
+            "partial": 0,
+            "unstructured": 0,
+            "unsupported": 0,
+            "malformed": 0,
+            "unknown": 0,
+            "expected_extraction_total": 0,
+            "required_geometry_total": 0,
+            "missing_required_geometry_total": 0,
+            "ugc_identifiers_total": 0,
+            "unknown_ugc_identifiers_total": 0,
+            "unresolved_stations_total": 0
+        }))
+    );
+    assert_eq!(
+        value.get("extraction_families"),
+        Some(&serde_json::json!({}))
+    );
 
     runtime.shutdown().await.expect("shutdown should succeed");
 }
@@ -182,6 +205,95 @@ async fn metrics_endpoint_flattens_qbt_active_servers() {
     assert_eq!(
         value.get("server_list_updates_total"),
         Some(&serde_json::json!(2))
+    );
+}
+
+#[tokio::test]
+async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
+    let text_metrics = FamilyExtractionMetrics {
+        partial: 1,
+        expected_extraction_total: 1,
+        required_geometry_total: 1,
+        missing_required_geometry_total: 1,
+        ugc_identifiers_total: 4,
+        unknown_ugc_identifiers_total: 1,
+        ..FamilyExtractionMetrics::default()
+    };
+    let lsr_metrics = FamilyExtractionMetrics {
+        parsed: 1,
+        expected_extraction_total: 1,
+        unresolved_stations_total: 2,
+        ..FamilyExtractionMetrics::default()
+    };
+    let totals = FamilyExtractionMetrics {
+        parsed: 1,
+        partial: 1,
+        expected_extraction_total: 2,
+        required_geometry_total: 1,
+        missing_required_geometry_total: 1,
+        ugc_identifiers_total: 4,
+        unknown_ugc_identifiers_total: 1,
+        unresolved_stations_total: 2,
+        ..FamilyExtractionMetrics::default()
+    };
+    let extraction = ExtractionMetrics {
+        totals,
+        families: BTreeMap::from([
+            ("nws_text_product".to_string(), text_metrics),
+            ("lsr_bulletin".to_string(), lsr_metrics),
+        ]),
+    };
+    let state = build_state(
+        10,
+        emwin_live::test_support::runtime()
+            .telemetry(emwin_live::LiveTelemetry::Unavailable)
+            .extraction_metrics(extraction)
+            .build(),
+        None,
+    );
+    let app = build_router(state, None).expect("router should build");
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/v1/metrics")
+                .method("GET")
+                .body(Body::empty())
+                .expect("request should build"),
+        )
+        .await
+        .expect("request should succeed");
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body should read");
+    let value: serde_json::Value =
+        serde_json::from_slice(&body).expect("body should be json object");
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["unknown_ugc_identifiers_total"],
+        serde_json::json!(1)
+    );
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["missing_required_geometry_total"],
+        serde_json::json!(1)
+    );
+    assert_eq!(
+        value["extraction_families"]["lsr_bulletin"]["unresolved_stations_total"],
+        serde_json::json!(2)
+    );
+    assert_eq!(value["extraction_totals"]["parsed"], serde_json::json!(1));
+    assert_eq!(
+        value["extraction_totals"]["expected_extraction_total"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        value["extraction_totals"]["unknown_ugc_identifiers_total"],
+        serde_json::json!(1)
+    );
+    assert_eq!(
+        value["extraction_totals"]["ugc_identifiers_total"],
+        serde_json::json!(4)
     );
 }
 

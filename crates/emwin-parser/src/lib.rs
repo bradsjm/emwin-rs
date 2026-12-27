@@ -39,6 +39,7 @@ mod header;
 mod issue;
 mod pipeline;
 mod projection;
+mod quality;
 mod specialized;
 mod time;
 
@@ -75,6 +76,9 @@ pub use projection::{
     ProductArtifactDetailV2, ProductDetailV2, ProductHeaderV2, ProductOfficeV2,
     ProductSummaryFacetsV2, ProductSummaryIssuesV2, ProductSummaryKeysV2, ProductSummaryV2,
     detail_product_v2, summarize_product_v2,
+};
+pub use quality::{
+    ExtractionMetrics, ExtractionOutcome, ExtractionQuality, FamilyExtractionMetrics,
 };
 pub use specialized::{
     Cf6Amount, Cf6Bulletin, Cf6DayRow, CliBulletin, CliReport, CwaBulletin, CwaGeometry,

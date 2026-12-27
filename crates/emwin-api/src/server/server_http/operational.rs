@@ -97,6 +97,7 @@ pub(super) async fn metrics_handler(State(state): State<Arc<AppState>>) -> Json<
         telemetry,
         processing: stats.processing,
         persistence: stats.persistence,
+        extraction: stats.extraction,
         archive: archive_status(&state),
     })
 }

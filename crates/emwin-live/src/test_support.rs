@@ -1,5 +1,6 @@
 #![allow(missing_docs)]
 
+use crate::shared::lock_unpoisoned;
 use crate::{LiveRuntime, LiveTelemetry, SourceKind};
 
 #[derive(Default)]
@@ -11,6 +12,7 @@ pub struct LiveRuntimeTestBuilder {
     upstream_endpoint: Option<String>,
     active_servers: usize,
     archive_status: Option<(String, u64, u64)>,
+    extraction_metrics: Option<emwin_service::live::ExtractionMetrics>,
 }
 
 impl LiveRuntimeTestBuilder {
@@ -60,8 +62,16 @@ impl LiveRuntimeTestBuilder {
         self
     }
 
+    pub fn extraction_metrics(
+        mut self,
+        extraction_metrics: emwin_service::live::ExtractionMetrics,
+    ) -> Self {
+        self.extraction_metrics = Some(extraction_metrics);
+        self
+    }
+
     pub fn build(self) -> LiveRuntime {
-        LiveRuntime::from_test_state(
+        let runtime = LiveRuntime::from_test_state(
             self.retained_files,
             self.telemetry.unwrap_or(LiveTelemetry::Unavailable),
             self.archive,
@@ -69,7 +79,11 @@ impl LiveRuntimeTestBuilder {
             self.upstream_endpoint,
             self.active_servers,
             self.archive_status,
-        )
+        );
+        if let Some(extraction_metrics) = self.extraction_metrics {
+            *lock_unpoisoned(&runtime.test_app_state().extraction_metrics) = extraction_metrics;
+        }
+        runtime
     }
 }
 

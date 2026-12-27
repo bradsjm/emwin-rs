@@ -1,5 +1,9 @@
 #![allow(missing_docs)]
 
+pub use emwin_parser::{
+    ExtractionMetrics, ExtractionOutcome, ExtractionQuality, FamilyExtractionMetrics,
+};
+
 use crate::archive::IncidentChange;
 use crate::metadata::CompletedFileMetadata;
 use bytes::Bytes;
@@ -112,4 +116,7 @@ pub struct LiveStatsSnapshot {
     pub upstream_endpoint: Option<String>,
     pub processing: ProcessingStats,
     pub persistence: Option<PersistenceStats>,
+    /// Bounded extraction quality counters grouped by parser family.
+    #[schema(value_type = Object)]
+    pub extraction: ExtractionMetrics,
 }
