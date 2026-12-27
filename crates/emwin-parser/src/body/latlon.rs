@@ -9,6 +9,10 @@ use serde::ser::{SerializeSeq, Serializer};
 
 use crate::ProductParseIssue;
 use crate::body::support::{ascii_find_case_insensitive, format_polygon_wkt};
+use crate::geo::{
+    LongitudeHemisphere, decode_packed_longitude, polygon_is_degenerate, polygon_self_intersects,
+    valid_geo_coordinate,
+};
 
 const MARKER: &str = "LAT...LON";
 
@@ -46,11 +50,22 @@ pub fn parse_latlon_polygons(text: &str) -> Vec<LatLonPolygon> {
 pub fn parse_latlon_polygons_with_issues(
     text: &str,
 ) -> (Vec<LatLonPolygon>, Vec<ProductParseIssue>) {
+    parse_latlon_polygons_for_office_with_issues(text, None)
+}
+
+/// Parses LAT...LON polygons using an explicit issuing-office longitude hint when available.
+pub(crate) fn parse_latlon_polygons_for_office_with_issues(
+    text: &str,
+    office_hint: Option<&str>,
+) -> (Vec<LatLonPolygon>, Vec<ProductParseIssue>) {
+    let hemisphere = office_hint
+        .map(|office| LongitudeHemisphere::from_office(Some(office)))
+        .unwrap_or_else(|| LongitudeHemisphere::from_text(text));
     let mut polygons = Vec::new();
     let mut issues = Vec::new();
 
     for candidate in find_latlon_candidates(text) {
-        let (polygon, parse_issues) = parse_latlon_candidate(&candidate);
+        let (polygon, parse_issues) = parse_latlon_candidate(&candidate, hemisphere);
         if let Some(polygon) = polygon {
             polygons.push(polygon);
         }
@@ -141,6 +156,7 @@ fn marker_has_coordinates(raw: &str) -> bool {
 
 fn parse_latlon_candidate(
     candidate: &LatLonCandidate<'_>,
+    hemisphere: LongitudeHemisphere,
 ) -> (Option<LatLonPolygon>, Vec<ProductParseIssue>) {
     let raw = candidate.raw.trim();
     let mut tokens = raw.split_whitespace();
@@ -152,7 +168,7 @@ fn parse_latlon_candidate(
     }
 
     let raw_coords: Vec<&str> = tokens.collect();
-    let Some((coords, mut issues)) = normalize_coordinate_tokens(&raw_coords) else {
+    let Some((coords, mut issues)) = normalize_coordinate_tokens(&raw_coords, hemisphere) else {
         return (
             None,
             vec![ProductParseIssue::new(
@@ -164,7 +180,7 @@ fn parse_latlon_candidate(
         );
     };
 
-    let points = match parse_points(&coords, raw) {
+    let points = match parse_points(&coords, raw, hemisphere) {
         Ok(points) => points,
         Err(issue) => {
             issues.push(issue);
@@ -197,12 +213,16 @@ fn invalid_format_issue(raw: &str) -> ProductParseIssue {
     )
 }
 
-fn parse_points(coords: &[String], raw: &str) -> Result<Vec<(f64, f64)>, ProductParseIssue> {
+fn parse_points(
+    coords: &[String],
+    raw: &str,
+    hemisphere: LongitudeHemisphere,
+) -> Result<Vec<(f64, f64)>, ProductParseIssue> {
     let mut points = Vec::with_capacity(coords.len() / 2);
     let mut pending_latitude: Option<f64> = None;
 
     for coord in coords {
-        if coord.len() == 8 && !coord.starts_with('-') {
+        if coord.len() == 8 && !coord.starts_with('-') && !coord.starts_with('+') {
             if pending_latitude.is_some() {
                 return Err(ProductParseIssue::new(
                     "latlon_parse",
@@ -212,7 +232,7 @@ fn parse_points(coords: &[String], raw: &str) -> Result<Vec<(f64, f64)>, Product
                 ));
             }
 
-            let lat = parse_coordinate(&coord[..4], true).ok_or_else(|| {
+            let lat = parse_coordinate(&coord[..4], true, hemisphere).ok_or_else(|| {
                 ProductParseIssue::new(
                     "latlon_parse",
                     "invalid_latlon_latitude",
@@ -220,7 +240,7 @@ fn parse_points(coords: &[String], raw: &str) -> Result<Vec<(f64, f64)>, Product
                     Some(raw.to_string()),
                 )
             })?;
-            let lon = parse_coordinate(&coord[4..], false).ok_or_else(|| {
+            let lon = parse_coordinate(&coord[4..], false, hemisphere).ok_or_else(|| {
                 ProductParseIssue::new(
                     "latlon_parse",
                     "invalid_latlon_longitude",
@@ -232,25 +252,26 @@ fn parse_points(coords: &[String], raw: &str) -> Result<Vec<(f64, f64)>, Product
             continue;
         }
 
-        let value = parse_coordinate(coord, pending_latitude.is_none()).ok_or_else(|| {
-            ProductParseIssue::new(
-                "latlon_parse",
-                if pending_latitude.is_none() {
-                    "invalid_latlon_latitude"
-                } else {
-                    "invalid_latlon_longitude"
-                },
-                format!(
-                    "could not parse LAT...LON {} from block: `{raw}`",
+        let value =
+            parse_coordinate(coord, pending_latitude.is_none(), hemisphere).ok_or_else(|| {
+                ProductParseIssue::new(
+                    "latlon_parse",
                     if pending_latitude.is_none() {
-                        "latitude"
+                        "invalid_latlon_latitude"
                     } else {
-                        "longitude"
-                    }
-                ),
-                Some(raw.to_string()),
-            )
-        })?;
+                        "invalid_latlon_longitude"
+                    },
+                    format!(
+                        "could not parse LAT...LON {} from block: `{raw}`",
+                        if pending_latitude.is_none() {
+                            "latitude"
+                        } else {
+                            "longitude"
+                        }
+                    ),
+                    Some(raw.to_string()),
+                )
+            })?;
 
         if let Some(lat) = pending_latitude.take() {
             points.push((lat, value));
@@ -271,7 +292,10 @@ fn parse_points(coords: &[String], raw: &str) -> Result<Vec<(f64, f64)>, Product
     Ok(points)
 }
 
-fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
+fn normalize_coordinate_tokens(
+    tokens: &[&str],
+    hemisphere: LongitudeHemisphere,
+) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
     let mut normalized = Vec::new();
     let mut issues = Vec::new();
     let mut index = 0;
@@ -281,7 +305,7 @@ fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<Prod
             break;
         }
         let token = consume_coordinate_token(tokens, &mut index)?;
-        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token) {
+        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token, hemisphere) {
             normalized.push(lat);
             normalized.push(lon);
             continue;
@@ -291,7 +315,7 @@ fn normalize_coordinate_tokens(tokens: &[&str]) -> Option<(Vec<String>, Vec<Prod
         // `9811 2979`. Only repair the narrow 4+4 case when the stream is
         // already in pairwise 4/5-digit mode and a longitude is definitively
         // expected next.
-        if let Some((lon, lat)) = split_fused_coordinate_token(&normalized, &token) {
+        if let Some((lon, lat)) = split_fused_coordinate_token(&normalized, &token, hemisphere) {
             issues.push(ProductParseIssue::new(
                 "latlon_parse",
                 "latlon_fused_token_repaired",
@@ -312,15 +336,23 @@ fn is_latlon_terminator(token: &str) -> bool {
     matches!(token.trim(), "$$" | "&&")
 }
 
-fn split_packed_coordinate_pair(normalized: &[String], token: &str) -> Option<(String, String)> {
-    if token.starts_with('-') || token.len() != 8 || !normalized.len().is_multiple_of(2) {
+fn split_packed_coordinate_pair(
+    normalized: &[String],
+    token: &str,
+    hemisphere: LongitudeHemisphere,
+) -> Option<(String, String)> {
+    if token.starts_with('-')
+        || token.starts_with('+')
+        || token.len() != 8
+        || !normalized.len().is_multiple_of(2)
+    {
         return None;
     }
 
     let lat = token[..4].to_string();
     let lon = token[4..].to_string();
-    parse_coordinate(&lat, true)?;
-    parse_coordinate(&lon, false)?;
+    parse_coordinate(&lat, true, hemisphere)?;
+    parse_coordinate(&lon, false, hemisphere)?;
 
     Some((lat, lon))
 }
@@ -350,11 +382,21 @@ fn consume_coordinate_token(tokens: &[&str], index: &mut usize) -> Option<String
     None
 }
 
-fn parse_coordinate(coord: &str, is_latitude: bool) -> Option<f64> {
+fn parse_coordinate(
+    coord: &str,
+    is_latitude: bool,
+    hemisphere: LongitudeHemisphere,
+) -> Option<f64> {
     let coord = coord.trim();
 
-    if coord.starts_with('-') {
-        return coord.parse().ok();
+    if coord.starts_with('-') || coord.starts_with('+') {
+        let value = coord.parse::<f64>().ok()?;
+        let valid = if is_latitude {
+            (-90.0..=90.0).contains(&value)
+        } else {
+            (-180.0..=180.0).contains(&value)
+        };
+        return valid.then_some(value);
     }
 
     let value = match coord.len() {
@@ -383,23 +425,23 @@ fn parse_coordinate(coord: &str, is_latitude: bool) -> Option<f64> {
         _ => coord.parse().ok()?,
     };
 
-    let value = if is_latitude {
-        value
-    } else if value < 40.0 {
-        // Some NWS products publish western longitudes without the leading
-        // `10x`, yielding implausibly small magnitudes like `11.23`. Preserve
-        // the existing narrow recovery by shifting those values back into the
-        // expected western-hemisphere range.
-        value + 100.0
+    if is_latitude {
+        valid_geo_coordinate(value, 0.0).then_some(value)
     } else {
-        value
-    };
-
-    Some(if is_latitude { value } else { -value })
+        decode_packed_longitude(value, hemisphere)
+    }
 }
 
-fn split_fused_coordinate_token(normalized: &[String], token: &str) -> Option<(String, String)> {
-    if token.starts_with('-') || token.len() != 8 || normalized.len().is_multiple_of(2) {
+fn split_fused_coordinate_token(
+    normalized: &[String],
+    token: &str,
+    hemisphere: LongitudeHemisphere,
+) -> Option<(String, String)> {
+    if token.starts_with('-')
+        || token.starts_with('+')
+        || token.len() != 8
+        || normalized.len().is_multiple_of(2)
+    {
         return None;
     }
 
@@ -414,9 +456,9 @@ fn split_fused_coordinate_token(normalized: &[String], token: &str) -> Option<(S
     let lat = token[4..].to_string();
     let pending_latitude = normalized.last()?;
 
-    parse_coordinate(pending_latitude, true)?;
-    parse_coordinate(&lon, false)?;
-    parse_coordinate(&lat, true)?;
+    parse_coordinate(pending_latitude, true, hemisphere)?;
+    parse_coordinate(&lon, false, hemisphere)?;
+    parse_coordinate(&lat, true, hemisphere)?;
 
     Some((lon, lat))
 }
@@ -439,7 +481,7 @@ fn validate_polygon(
         points.push(points[0]);
     }
 
-    if points.len() > 4 && has_self_intersection(&points) {
+    if points.len() > 4 && polygon_self_intersects(&points) {
         return Err(ProductParseIssue::new(
             "latlon_parse",
             "latlon_geometry_invalid",
@@ -448,53 +490,16 @@ fn validate_polygon(
         ));
     }
 
-    Ok(points)
-}
-
-fn has_self_intersection(points: &[(f64, f64)]) -> bool {
-    let segment_count = points.len().saturating_sub(1);
-    for first_index in 0..segment_count {
-        let first_start = point_xy(points[first_index]);
-        let first_end = point_xy(points[first_index + 1]);
-
-        for second_index in (first_index + 1)..segment_count {
-            if second_index == first_index + 1
-                || (first_index == 0 && second_index == segment_count - 1)
-            {
-                continue;
-            }
-
-            let second_start = point_xy(points[second_index]);
-            let second_end = point_xy(points[second_index + 1]);
-            if segments_intersect(first_start, first_end, second_start, second_end) {
-                return true;
-            }
-        }
+    if polygon_is_degenerate(&points) {
+        return Err(ProductParseIssue::new(
+            "latlon_parse",
+            "latlon_geometry_invalid",
+            format!("LAT...LON block produced a degenerate polygon: `{raw}`"),
+            Some(raw.to_string()),
+        ));
     }
 
-    false
-}
-
-fn point_xy(point: (f64, f64)) -> (f64, f64) {
-    (point.1, point.0)
-}
-
-fn segments_intersect(
-    first_start: (f64, f64),
-    first_end: (f64, f64),
-    second_start: (f64, f64),
-    second_end: (f64, f64),
-) -> bool {
-    let first_orientation = orientation(first_start, first_end, second_start);
-    let second_orientation = orientation(first_start, first_end, second_end);
-    let third_orientation = orientation(second_start, second_end, first_start);
-    let fourth_orientation = orientation(second_start, second_end, first_end);
-
-    first_orientation * second_orientation < 0.0 && third_orientation * fourth_orientation < 0.0
-}
-
-fn orientation(first: (f64, f64), second: (f64, f64), third: (f64, f64)) -> f64 {
-    (second.1 - first.1) * (third.0 - second.0) - (second.0 - first.0) * (third.1 - second.1)
+    Ok(points)
 }
 
 fn starts_new_section_header(line: &str) -> bool {
@@ -532,7 +537,10 @@ fn round_coordinate(value: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_latlon_polygons, parse_latlon_polygons_with_issues};
+    use super::{
+        parse_latlon_polygons, parse_latlon_polygons_for_office_with_issues,
+        parse_latlon_polygons_with_issues,
+    };
 
     #[test]
     fn parse_simple_polygon_4digit() {
@@ -549,7 +557,7 @@ mod tests {
 
     #[test]
     fn parse_polygon_4digit_hundredths() {
-        let text = "LAT...LON 4430 8930 4530 8830 4430 8930";
+        let text = "LAT...LON 4430 8930 4530 8830 4530 9030 4430 8930";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
@@ -559,7 +567,7 @@ mod tests {
 
     #[test]
     fn parse_polygon_6digit() {
-        let text = "LAT...LON 443012 893056 443015 893100 443012 893056";
+        let text = "LAT...LON 443012 893056 453015 883100 453012 903056 443012 893056";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
@@ -569,7 +577,7 @@ mod tests {
 
     #[test]
     fn parse_polygon_8digit() {
-        let text = "LAT...LON 44308930 45308830 44308930";
+        let text = "LAT...LON 44308930 45308830 45309030 44308930";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
@@ -610,8 +618,7 @@ mod tests {
 
     #[test]
     fn parse_multiple_polygons() {
-        let text =
-            "LAT...LON 4000 9800 4100 9800 4000 9800\nLAT...LON 4200 9900 4300 9900 4200 9900";
+        let text = "LAT...LON 4000 9800 4100 9800 4200 9900 4000 9800\nLAT...LON 4200 9900 4300 9900 4300 9800 4200 9900";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 2);
@@ -619,7 +626,7 @@ mod tests {
 
     #[test]
     fn parse_latlon_case_insensitive() {
-        let text = "lat...lon 4000 9800 4100 9800 4000 9800";
+        let text = "lat...lon 4000 9800 4100 9800 4200 9900 4000 9800";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
@@ -636,11 +643,11 @@ mod tests {
 
     #[test]
     fn parse_latlon_with_split_coordinate_token() {
-        let text = "LAT...LON 4000 9800 4100 98\n00 4000 9800";
+        let text = "LAT...LON 4000 9800 4100 98\n00 4200 9900 4000 9800";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
-        assert_eq!(polygons[0].points.len(), 3);
+        assert_eq!(polygons[0].points.len(), 4);
     }
 
     #[test]
@@ -657,7 +664,7 @@ mod tests {
 
     #[test]
     fn parse_latlon_with_packed_wrapped_tail() {
-        let text = "LAT...LON 44308930 4530\n8830 44308930";
+        let text = "LAT...LON 44308930 4530\n8830 45309030 44308930";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 1);
@@ -724,7 +731,7 @@ mod tests {
 
     #[test]
     fn parse_multiple_latlon_blocks_in_multiline_product() {
-        let text = "LAT...LON 4000 9800 4100 9800 4000 9800\nOTHER TEXT\nlat...lon 4200 9900 4300 9900 4200 9900";
+        let text = "LAT...LON 4000 9800 4100 9800 4200 9900 4000 9800\nOTHER TEXT\nlat...lon 4200 9900 4300 9900 4300 9800 4200 9900";
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 2);
@@ -762,5 +769,50 @@ mod tests {
             let polygons = parse_latlon_polygons(text);
             assert_eq!(polygons.len(), 1, "text={text}");
         }
+    }
+
+    #[test]
+    fn parses_guam_eastern_longitudes_from_office_hint_and_fixture() {
+        let fixture = include_str!(
+            "../../tests/fixtures/products/generic/flash_flood_warning/FFW-FFWGUM.txt"
+        );
+        let (polygons, issues) =
+            parse_latlon_polygons_for_office_with_issues(fixture, Some("PGUM"));
+        assert!(issues.is_empty(), "issues={issues:?}");
+        assert_eq!(polygons.len(), 1);
+        assert_eq!(polygons[0].points[0], (15.16, 145.80));
+        assert_eq!(polygons[0].points[1], (15.16, 145.74));
+        assert_eq!(polygons[0].points.first(), polygons[0].points.last());
+
+        let polygons = parse_latlon_polygons(fixture);
+        assert_eq!(polygons.len(), 1);
+        assert_eq!(polygons[0].points[0], (15.16, 145.80));
+    }
+
+    #[test]
+    fn parses_western_omitted_longitude_without_crossing_eastern_hemisphere() {
+        let text = "LAT...LON 4906 1987 4845 1952 4776 1927 4906 1987";
+        let polygons = parse_latlon_polygons(text);
+        assert_eq!(polygons.len(), 1);
+        assert_eq!(polygons[0].points[0], (49.06, -119.87));
+        assert_eq!(polygons[0].points[1], (48.45, -119.52));
+
+        let guam = parse_latlon_polygons_for_office_with_issues(
+            "LAT...LON 1516 14580 1521 14572 1529 14581 1516 14580",
+            Some("PGUM"),
+        );
+        assert_eq!(guam.0[0].points[0], (15.16, 145.80));
+    }
+
+    #[test]
+    fn rejects_degenerate_latlon_geometry() {
+        let (polygons, issues) =
+            parse_latlon_polygons_with_issues("LAT...LON 4000 9800 4100 9800 4200 9800");
+        assert!(polygons.is_empty());
+        assert!(
+            issues
+                .iter()
+                .any(|issue| issue.code == "latlon_geometry_invalid")
+        );
     }
 }
