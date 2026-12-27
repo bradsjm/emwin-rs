@@ -64,9 +64,29 @@ pub struct IncidentSummary {
 
 pub type IncidentDetail = IncidentSummary;
 
+/// One source segment's action for an area in the selected incident timeline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct IncidentAreaChange {
+    /// Preserve source order and the link to the product body.
+    pub segment_index: Option<i32>,
+    /// A missing UGC means no area was specified.
+    pub ugc_code: Option<String>,
+    /// Original VTEC action.
+    pub action: String,
+    /// Effective lifecycle state after the action.
+    pub source_status: String,
+    /// Start of validity, when supplied.
+    pub start_utc: Option<DateTime<Utc>>,
+    /// End of validity, independent of the UGC purge time.
+    pub end_utc: Option<DateTime<Utc>>,
+}
+
 /// Archive summary row for one persisted product.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ArchivedProductSummary {
+    /// Include only the requested incident's area transitions on timeline pages.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub area_changes: Vec<IncidentAreaChange>,
     pub product_id: i64,
     pub filename: String,
     pub source_timestamp_utc: i64,

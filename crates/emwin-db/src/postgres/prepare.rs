@@ -334,7 +334,7 @@ fn collect_artifact_geometry(
                     source_kind: "lsr".into(),
                     source_index: usize_to_i32(index, "report_index")?,
                     segment_index: None,
-                    observed_at: report.valid.parse().ok(),
+                    observed_at: report.valid.as_deref().and_then(|value| value.parse().ok()),
                     report_state: report.state.clone(),
                     latitude: report.latitude,
                     longitude: report.longitude,

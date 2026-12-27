@@ -7,7 +7,7 @@ use super::{
     decode_optional_cursor, encode_cursor, incident_select_sql, normalize_page_limit,
 };
 use emwin_service::ArchivedProductSummary;
-use sqlx::{PgPool, Postgres, QueryBuilder};
+use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
 pub(crate) async fn list_incidents_query(
     pool: &PgPool,
@@ -15,7 +15,36 @@ pub(crate) async fn list_incidents_query(
 ) -> PersistResult<PaginatedResponse<IncidentSummary>> {
     let limit = normalize_page_limit(query.limit);
     let cursor = decode_optional_cursor::<IncidentCursor>(query.cursor.as_deref())?;
-    let mut builder = QueryBuilder::<Postgres>::new(incident_select_sql());
+    // A historical query must not read newer cancellations or wall-clock expiry.
+    let mut builder = if let Some(at) = query.active_at {
+        // Select the winning transition per UGC before applying its validity.
+        let mut sql = QueryBuilder::<Postgres>::new("WITH cutoff AS (SELECT ");
+        sql.push_bind(at).push("::timestamptz AS at_time),
+            sources AS (
+              SELECT DISTINCT ON (office,phenomena,significance,etn,event_year) h.*
+              FROM incident_history h,cutoff WHERE to_timestamp(h.source_timestamp_utc)<=at_time
+              ORDER BY office,phenomena,significance,etn,event_year,source_timestamp_utc DESC,product_id DESC
+            ), areas AS (
+              SELECT DISTINCT ON (office,phenomena,significance,etn,event_year,ugc_code) a.*
+              FROM incident_area_history a,cutoff WHERE to_timestamp(a.source_timestamp_utc)<=at_time
+              ORDER BY office,phenomena,significance,etn,event_year,ugc_code,source_timestamp_utc DESC,
+                product_id DESC,segment_index DESC NULLS LAST
+            ), active AS (
+              SELECT office,phenomena,significance,etn,event_year,min(start_utc) AS start_utc,
+                CASE WHEN count(*)=count(end_utc) THEN max(end_utc) END AS end_utc
+              FROM areas,cutoff WHERE source_status='active'
+                AND (start_utc IS NULL OR start_utc<=at_time) AND (end_utc IS NULL OR end_utc>=at_time)
+              GROUP BY office,phenomena,significance,etn,event_year
+            ) SELECT * FROM (
+              SELECT active.*,s.latest_vtec_action,'active'::text AS current_status,
+                to_timestamp(s.source_timestamp_utc) AS issued_at,to_timestamp(s.source_timestamp_utc) AS last_updated_at,
+                s.product_id AS latest_product_id,s.first_product_id,to_timestamp(s.source_timestamp_utc) AS latest_product_timestamp_utc
+              FROM sources s JOIN active USING(office,phenomena,significance,etn,event_year)
+            ) snapshot");
+        sql
+    } else {
+        QueryBuilder::new(incident_select_sql())
+    };
     builder.push(" WHERE 1 = 1");
 
     if let Some(office) = query.office.as_deref() {
@@ -53,17 +82,6 @@ pub(crate) async fn list_incidents_query(
         builder
             .push(" AND last_updated_at <= ")
             .push_bind(updated_before);
-    }
-    if let Some(active_at) = query.active_at {
-        builder
-            .push(" AND issued_at <= ")
-            .push_bind(active_at)
-            .push(" AND (start_utc IS NULL OR start_utc <= ")
-            .push_bind(active_at)
-            .push(")")
-            .push(" AND (end_utc IS NULL OR end_utc >= ")
-            .push_bind(active_at)
-            .push(")");
     }
     // Time sorts descending, then the five non-null key columns sort ascending.
     if let Some(cursor) = cursor.as_ref() {
@@ -126,13 +144,14 @@ pub(crate) async fn list_incident_products_query(
 ) -> PersistResult<PaginatedResponse<ArchivedProductSummary>> {
     let limit = normalize_page_limit(query.limit);
     let cursor = decode_optional_cursor::<IncidentProductsCursor>(query.cursor.as_deref())?;
-    let mut builder = QueryBuilder::<Postgres>::new(archived_product_summary_select_sql());
-    builder.push(
-        " WHERE EXISTS (
-            SELECT 1
-            FROM incident_history
-            WHERE incident_history.product_id = products.id
-              AND office = ",
+    // Aggregate only this incident's transitions without losing product pagination.
+    let mut builder = QueryBuilder::<Postgres>::new(format!("SELECT products.*,changes FROM ({}) products
+         CROSS JOIN LATERAL (
+             SELECT jsonb_agg(jsonb_build_object('ugc_code',ugc_code,'action',action,
+                 'source_status',source_status,'segment_index',segment_index,
+                 'start_utc',start_utc,'end_utc',end_utc) ORDER BY segment_index,ugc_code) AS changes
+             FROM incident_area_history a WHERE a.product_id=products.product_id AND office = ",
+             archived_product_summary_select_sql()),
     );
     builder
         .push_bind(&key.office)
@@ -144,7 +163,7 @@ pub(crate) async fn list_incident_products_query(
         .push_bind(key.etn)
         .push(" AND event_year = ")
         .push_bind(key.event_year)
-        .push(")");
+        .push(") history WHERE changes IS NOT NULL");
 
     if let Some(cursor) = cursor.as_ref() {
         builder
@@ -152,12 +171,12 @@ pub(crate) async fn list_incident_products_query(
             .push_bind(cursor.source_timestamp_utc)
             .push(" OR (source_timestamp_utc = ")
             .push_bind(cursor.source_timestamp_utc)
-            .push(" AND id > ")
+            .push(" AND product_id > ")
             .push_bind(cursor.product_id)
             .push("))");
     }
 
-    builder.push(" ORDER BY source_timestamp_utc ASC, id ASC LIMIT ");
+    builder.push(" ORDER BY source_timestamp_utc ASC, product_id ASC LIMIT ");
     builder.push_bind(i64::try_from(limit + 1).expect("limit should fit in i64"));
 
     let mut items = builder
@@ -165,8 +184,13 @@ pub(crate) async fn list_incident_products_query(
         .fetch_all(pool)
         .await?
         .into_iter()
-        .map(|row| archived_product_summary_from_row(&row))
-        .collect::<Vec<_>>();
+        .map(|row| {
+            // The same product can have transitions for other incidents.
+            let mut item = archived_product_summary_from_row(&row);
+            item.area_changes = row.try_get::<sqlx::types::Json<_>, _>("changes")?.0;
+            Ok(item)
+        })
+        .collect::<PersistResult<Vec<_>>>()?;
 
     let next_cursor = if items.len() > limit {
         items.pop().expect("overflow item should exist");

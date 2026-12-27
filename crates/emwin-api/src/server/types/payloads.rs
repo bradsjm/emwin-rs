@@ -274,6 +274,9 @@ impl IncidentDetailPayload {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct ArchiveProductSummaryPayload {
+    /// Changed geographic areas for this incident and source bulletin.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) area_changes: Vec<emwin_service::IncidentAreaChange>,
     pub(crate) product_id: i64,
     pub(crate) filename: String,
     pub(crate) source_timestamp_utc: i64,
@@ -324,6 +327,7 @@ impl ArchiveProductSummaryPayload {
         let detail_url = archive_product_url(product.product_id);
         let raw_url = archive_product_raw_url(product.product_id);
         Self {
+            area_changes: product.area_changes,
             product_id: product.product_id,
             filename: product.filename,
             source_timestamp_utc: product.source_timestamp_utc,

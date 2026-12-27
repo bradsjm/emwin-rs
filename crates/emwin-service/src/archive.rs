@@ -17,9 +17,9 @@ pub use situation::{
 pub use models::{
     AggregateCompleteness, ArchivedFeature, ArchivedIssue, ArchivedPayload, ArchivedProductDetail,
     ArchivedProductSummary, CellAggregateBucket, CellAggregateResult, FacetAggregateBucket,
-    FacetAggregateResult, IncidentChange, IncidentChangeAction, IncidentChangeTrigger,
-    IncidentCleanupResult, IncidentDetail, IncidentSummary, PaginatedResponse,
-    TimeseriesAggregateBucket, TimeseriesAggregateResult,
+    FacetAggregateResult, IncidentAreaChange, IncidentChange, IncidentChangeAction,
+    IncidentChangeTrigger, IncidentCleanupResult, IncidentDetail, IncidentSummary,
+    PaginatedResponse, TimeseriesAggregateBucket, TimeseriesAggregateResult,
 };
 pub use query::{
     ArchiveFilterInput, ArchivedIssueCursor, ArchivedIssueListQuery, CellAggregateQuery,

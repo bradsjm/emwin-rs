@@ -88,6 +88,20 @@ async fn mixed_segment_statement_cancels_only_its_ugc_area() {
     )
     .await;
     let key = incident_key("KCTP", "SV", "W", 9, 2026);
+    let page = sink
+        .list_incident_products(&key, Default::default())
+        .await
+        .unwrap();
+    let changes = &page
+        .items
+        .iter()
+        .find(|p| p.product_id == product_id)
+        .unwrap()
+        .area_changes;
+    assert_eq!(changes.len(), 4);
+    assert_eq!(changes[0].ugc_code.as_deref(), Some("PAC013"));
+    assert_eq!(changes[0].action, "CAN");
+    assert!(changes[1..].iter().all(|change| change.action == "CON"));
     let rows = area_rows(&sink, &key).await;
     assert_eq!(rows.len(), 4);
     assert_eq!(

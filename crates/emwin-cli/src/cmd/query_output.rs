@@ -522,6 +522,7 @@ mod tests {
     fn archived_product_detail() -> ArchivedProductDetail {
         ArchivedProductDetail {
             summary: ArchivedProductSummary {
+                area_changes: vec![],
                 product_id: 42,
                 filename: "FFWOAX.TXT".to_string(),
                 source_timestamp_utc: 1_741_178_000,
