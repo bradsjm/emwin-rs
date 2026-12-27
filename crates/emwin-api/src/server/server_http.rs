@@ -6,6 +6,8 @@ pub(super) mod alerting;
 pub(super) mod archive;
 mod auth;
 pub(super) mod operational;
+/// Authenticated situation queries.
+pub(super) mod situation;
 pub(super) mod streams;
 mod support;
 
@@ -36,6 +38,18 @@ pub(super) fn build_router(state: Arc<AppState>, cors: tower_http::cors::CorsLay
             get(archive::timeseries_aggregate_handler),
         )
         .route("/aggregates/cells", get(archive::cell_aggregate_handler))
+        .route(
+            "/situation/layers/{layer}",
+            get(situation::situation_layer_handler),
+        )
+        .route(
+            "/situation/hotspots",
+            get(situation::situation_hotspots_handler),
+        )
+        .route(
+            "/situation/summary",
+            get(situation::situation_summary_handler),
+        )
         .route("/issues", get(archive::archive_issues_handler))
         .route("/issues/{issue_id}", get(archive::archive_issue_handler))
         .route("/incidents", get(archive::incidents_handler))

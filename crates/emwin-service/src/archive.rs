@@ -7,6 +7,12 @@
 mod models;
 mod query;
 mod service;
+/// Operational snapshots and rolling activity.
+mod situation;
+pub use situation::{
+    SituationBounds, SituationFeature, SituationHotspot, SituationHotspotsQuery, SituationLayer,
+    SituationLayerQuery, SituationSummary, SituationSummaryQuery,
+};
 
 pub use models::{
     AggregateCompleteness, ArchivedFeature, ArchivedIssue, ArchivedPayload, ArchivedProductDetail,

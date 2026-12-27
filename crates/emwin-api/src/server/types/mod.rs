@@ -37,7 +37,10 @@ pub(crate) use query::{
 };
 pub use state::{ApiArchiveStatus, ApiServices, HttpServerOptions};
 pub(crate) use state::{AppState, ClientGuard};
-pub(crate) use urls::{API_PREFIX, OPENAPI_AUTH_SCHEME_NAME, OPENAPI_JSON_PATH};
+pub(crate) use urls::{
+    API_PREFIX, OPENAPI_AUTH_SCHEME_NAME, OPENAPI_JSON_PATH, archive_product_raw_url,
+    archive_product_url,
+};
 
 #[cfg(test)]
 mod tests;

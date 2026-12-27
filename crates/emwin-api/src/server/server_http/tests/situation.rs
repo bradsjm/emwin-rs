@@ -1,0 +1,157 @@
+//! The three archive reads must share authentication, reject bad selectors before SQL,
+//! and distinguish missing storage from an empty archive. Direct query tests cannot
+//! verify router middleware, URL decoding, OpenAPI registration or GeoJSON envelopes.
+use super::{build_state, test_state, test_state_with_auth};
+use crate::server::build_router;
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::{Request, StatusCode},
+};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+async fn get(app: &Router, path: &str, expected: StatusCode) -> Value {
+    let response = app
+        .clone()
+        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        status,
+        expected,
+        "{path}: {}",
+        String::from_utf8_lossy(&bytes)
+    );
+    if expected == StatusCode::OK {
+        serde_json::from_slice(&bytes).unwrap()
+    } else {
+        Value::Null
+    }
+}
+
+const ROUTES: [&str; 3] = [
+    "/v1/situation/layers/warnings",
+    "/v1/situation/hotspots?min_lat=40&max_lat=41&min_lon=-97&max_lon=-96",
+    "/v1/situation/summary",
+];
+
+#[tokio::test]
+async fn situation_routes_require_storage_and_follow_the_openapi_security_setting() {
+    for auth in [false, true] {
+        let state = if auth {
+            test_state_with_auth(10, "test-token")
+        } else {
+            test_state(10)
+        };
+        let app = build_router(state, None).unwrap();
+        let spec = get(&app, "/openapi.json", StatusCode::OK).await;
+        for route in ROUTES {
+            get(
+                &app,
+                route,
+                if auth {
+                    StatusCode::UNAUTHORIZED
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                },
+            )
+            .await;
+            let pattern = route
+                .split('?')
+                .next()
+                .unwrap()
+                .replace("warnings", "{layer}");
+            let op = &spec["paths"][pattern]["get"];
+            assert_eq!(op["tags"][0], "situation");
+            assert_eq!(op["security"].is_array(), auth);
+            assert!(
+                op["parameters"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["name"] == "min_lat")
+            );
+        }
+        for schema in ["SituationCollection", "SituationSummary", "SituationLayer"] {
+            assert!(
+                spec["components"]["schemas"][schema].is_object(),
+                "{schema}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn situation_rejects_unknown_layers_invalid_windows_and_partial_bounds() {
+    let app = build_router(test_state(10), None).unwrap();
+    for suffix in [
+        "layers/nope",
+        "layers/warnings?start=2025-01-01T00:00:00Z",
+        "layers/mcd?active_at=2025-01-01T00:00:00Z",
+        "layers/ero?start=bad",
+        "layers/lsr?limit=2001",
+        "layers/lsr?min_lat=0",
+        "hotspots",
+        "hotspots?min_lat=0&max_lat=1&min_lon=0&max_lon=1&precision=7",
+        "summary?window_minutes=0",
+        "summary?top_n=11",
+        "summary?min_lat=1&max_lat=0&min_lon=0&max_lon=1",
+        "summary?window_minutes=9223372036854775807",
+    ] {
+        get(
+            &app,
+            &format!("/v1/situation/{suffix}"),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn situation_empty_archive_has_valid_collections_and_zero_counts() {
+    let Ok(url) = std::env::var("EMWIN_PG_TEST_DATABASE_URL") else {
+        return;
+    };
+    let sink = emwin_db::PostgresMetadataSink::connect(emwin_db::PostgresConfig::new(url))
+        .await
+        .unwrap();
+    let live = emwin_live::test_support::runtime().archive(sink).build();
+    let app = build_router(build_state(10, live, None), None).unwrap();
+    for layer in ["warnings", "watches", "lsr", "mcd", "ero", "spc_outlook"] {
+        let selector = if matches!(layer, "warnings" | "watches") {
+            "active_at"
+        } else {
+            "end"
+        };
+        let body = get(
+            &app,
+            &format!("/v1/situation/layers/{layer}?{selector}=1900-01-01T00:00:00Z"),
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(body["layer"], layer);
+        assert_eq!(body["type"], "FeatureCollection");
+        assert!(body["generated_at"].is_string());
+        assert_eq!(body["features"], json!([]));
+    }
+    let cells = get(
+        &app,
+        &format!("{}&end=1900-01-01T00:00:00Z", ROUTES[1]),
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(cells["features"], json!([]));
+    assert!(cells.get("layer").is_none());
+    let summary = get(
+        &app,
+        "/v1/situation/summary?end=1900-01-01T00:00:00Z",
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(summary["start"], "1899-12-31T23:00:00Z");
+    assert_eq!(summary["top_states"], json!([]));
+    assert_eq!(summary["active_incident_count"], 0);
+}

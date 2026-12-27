@@ -22,10 +22,12 @@ pub use archive::{
     FeatureCursor, FeatureKind, FeatureListQuery, IncidentChange, IncidentChangeAction,
     IncidentChangeTrigger, IncidentCleanupResult, IncidentCursor, IncidentDetail, IncidentKey,
     IncidentListQuery, IncidentProductsCursor, IncidentProductsQuery, IncidentSummary,
-    PaginatedResponse, ProductCursor, ProductListQuery, TimeseriesAggregateBucket,
-    TimeseriesAggregateQuery, TimeseriesAggregateResult, TimeseriesBucket, TimeseriesMeasure,
-    build_cell_aggregate_query, build_facet_aggregate_query, build_feature_list_query,
-    build_timeseries_aggregate_query, parse_archive_bool,
+    PaginatedResponse, ProductCursor, ProductListQuery, SituationBounds, SituationFeature,
+    SituationHotspot, SituationHotspotsQuery, SituationLayer, SituationLayerQuery,
+    SituationSummary, SituationSummaryQuery, TimeseriesAggregateBucket, TimeseriesAggregateQuery,
+    TimeseriesAggregateResult, TimeseriesBucket, TimeseriesMeasure, build_cell_aggregate_query,
+    build_facet_aggregate_query, build_feature_list_query, build_timeseries_aggregate_query,
+    parse_archive_bool,
 };
 pub use error::{ServiceError, ServiceResult};
 pub use filter::{FileEventFilter, FileFilterInput, FileFilterInputError};

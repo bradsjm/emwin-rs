@@ -620,6 +620,48 @@ impl ArchiveQueryService for TrackedArchiveQueryService {
         })
     }
 
+    /// Return the matching map features.
+    fn list_situation_layer(
+        &self,
+        query: emwin_service::SituationLayerQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<Vec<emwin_service::SituationFeature>>,
+    > {
+        Box::pin(async move {
+            record_archive_result(&self.state, self.archive.list_situation_layer(query).await)
+        })
+    }
+
+    /// Rank intersecting cells by operational activity.
+    fn list_situation_hotspots(
+        &self,
+        query: emwin_service::SituationHotspotsQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<Vec<emwin_service::SituationHotspot>>,
+    > {
+        Box::pin(async move {
+            record_archive_result(
+                &self.state,
+                self.archive.list_situation_hotspots(query).await,
+            )
+        })
+    }
+
+    /// Summarize current and recent activity.
+    fn get_situation_summary(
+        &self,
+        query: emwin_service::SituationSummaryQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<emwin_service::SituationSummary>,
+    > {
+        Box::pin(async move {
+            record_archive_result(&self.state, self.archive.get_situation_summary(query).await)
+        })
+    }
+
     fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

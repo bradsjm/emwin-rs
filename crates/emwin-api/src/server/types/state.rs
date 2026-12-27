@@ -261,6 +261,51 @@ impl emwin_service::ArchiveQueryService for NotConfiguredArchiveService {
         })
     }
 
+    /// Return the matching map features.
+    fn list_situation_layer(
+        &self,
+        _query: emwin_service::SituationLayerQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<Vec<emwin_service::SituationFeature>>,
+    > {
+        Box::pin(async move {
+            Err(emwin_service::ServiceError::NotConfigured(
+                "archive database is not configured".into(),
+            ))
+        })
+    }
+
+    /// Rank intersecting cells by operational activity.
+    fn list_situation_hotspots(
+        &self,
+        _query: emwin_service::SituationHotspotsQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<Vec<emwin_service::SituationHotspot>>,
+    > {
+        Box::pin(async move {
+            Err(emwin_service::ServiceError::NotConfigured(
+                "archive database is not configured".into(),
+            ))
+        })
+    }
+
+    /// Summarize current and recent activity.
+    fn get_situation_summary(
+        &self,
+        _query: emwin_service::SituationSummaryQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<emwin_service::SituationSummary>,
+    > {
+        Box::pin(async move {
+            Err(emwin_service::ServiceError::NotConfigured(
+                "archive database is not configured".into(),
+            ))
+        })
+    }
+
     fn list_cell_aggregate(
         &self,
         _query: emwin_service::CellAggregateQuery,

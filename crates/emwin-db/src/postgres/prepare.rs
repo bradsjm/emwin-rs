@@ -2,8 +2,8 @@ use super::{PersistError, PersistResult};
 use crate::metadata::CompletedFileMetadata;
 use crate::writer::{BlobRole, StoredBlob};
 use emwin_parser::{
-    GenericBody, HvtecCode, ProductBody, ProductHeaderV2, TimeMotLocEntry, UgcArea, UgcSection,
-    VtecCode, VtecEventBody,
+    GenericBody, HvtecCode, ProductArtifact, ProductBody, ProductHeaderV2, TimeMotLocEntry,
+    UgcArea, UgcSection, VtecCode, VtecEventBody,
 };
 use emwin_service::SourceKind;
 use serde::Serialize;
@@ -245,13 +245,14 @@ impl PreparedProduct {
             has_vtec: product_summary.facets.vtec_count > 0,
             has_ugc: product_summary.facets.ugc_count > 0,
             has_hvtec: product_summary.facets.hvtec_count > 0,
-            has_latlon: product_summary.facets.latlon_count > 0,
+            // Finalize spatial flags after collecting body and artifact geometry.
+            has_latlon: false,
             has_time_mot_loc: product_summary.facets.time_mot_loc_count > 0,
             has_wind_hail: product_summary.facets.wind_hail_count > 0,
             vtec_count: usize_to_i32(product_summary.facets.vtec_count, "vtec_count")?,
             ugc_count: usize_to_i32(product_summary.facets.ugc_count, "ugc_count")?,
             hvtec_count: usize_to_i32(product_summary.facets.hvtec_count, "hvtec_count")?,
-            latlon_count: usize_to_i32(product_summary.facets.latlon_count, "latlon_count")?,
+            latlon_count: 0,
             time_mot_loc_count: usize_to_i32(
                 product_summary.facets.time_mot_loc_count,
                 "time_mot_loc_count",
@@ -294,8 +295,65 @@ impl PreparedProduct {
             collect_body_rows(&mut prepared, body)?;
         }
 
+        if let Some(artifact) = &metadata.product.parsed {
+            collect_artifact_geometry(&mut prepared, artifact)?;
+        }
+        prepared.row.has_latlon = !prepared.polygons.is_empty();
+        prepared.row.latlon_count = usize_to_i32(prepared.polygons.len(), "latlon_count")?;
         Ok(prepared)
     }
+}
+
+/// Persist typed report points and polygons not already represented by the body.
+fn collect_artifact_geometry(
+    prepared: &mut PreparedProduct,
+    artifact: &ProductArtifact,
+) -> PersistResult<()> {
+    // Match exact parser WKT so a body polygon retains its segment ownership.
+    let mut add_polygon = |wkt: &str| -> PersistResult<()> {
+        if !prepared.polygons.iter().any(|row| row.polygon_wkt == wkt) {
+            prepared.polygons.push(ProductPolygonRow {
+                segment_index: None,
+                polygon_index: usize_to_i32(prepared.polygons.len(), "polygon_index")?,
+                polygon_wkt: wkt.to_owned(),
+            });
+        }
+        Ok(())
+    };
+    match artifact {
+        ProductArtifact::Lsr(lsr) => {
+            for (index, report) in lsr.reports.iter().enumerate() {
+                prepared.search_points.push(ProductSearchPointRow {
+                    source_kind: "lsr".into(),
+                    source_index: usize_to_i32(index, "report_index")?,
+                    latitude: report.latitude,
+                    longitude: report.longitude,
+                });
+            }
+        }
+        ProductArtifact::Mcd(mcd) => {
+            if let Some(p) = &mcd.polygon {
+                add_polygon(&p.wkt)?;
+            }
+        }
+        ProductArtifact::Ero(ero) => {
+            for p in ero.outlooks.iter().filter_map(|area| area.polygon.as_ref()) {
+                add_polygon(&p.wkt)?;
+            }
+        }
+        ProductArtifact::SpcOutlook(spc) => {
+            for p in spc
+                .days
+                .iter()
+                .flat_map(|day| &day.outlooks)
+                .flat_map(|area| &area.polygons)
+            {
+                add_polygon(&p.wkt)?;
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 fn collect_body_rows(prepared: &mut PreparedProduct, body: &ProductBody) -> PersistResult<()> {

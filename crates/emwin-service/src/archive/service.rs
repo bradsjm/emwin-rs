@@ -61,6 +61,24 @@ pub trait ArchiveQueryService: Send + Sync {
         &self,
         query: TimeseriesAggregateQuery,
     ) -> BoxFuture<'_, ServiceResult<TimeseriesAggregateResult>>;
+    /// Return the matching map features.
+    fn list_situation_layer(
+        &self,
+        query: crate::SituationLayerQuery,
+    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<Vec<crate::SituationFeature>>>;
+
+    /// Rank intersecting cells by operational activity.
+    fn list_situation_hotspots(
+        &self,
+        query: crate::SituationHotspotsQuery,
+    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<Vec<crate::SituationHotspot>>>;
+
+    /// Summarize current and recent activity.
+    fn get_situation_summary(
+        &self,
+        query: crate::SituationSummaryQuery,
+    ) -> crate::archive::BoxFuture<'_, crate::ServiceResult<crate::SituationSummary>>;
+
     fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

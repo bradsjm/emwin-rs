@@ -1,0 +1,186 @@
+//! A mutable projection hides cancellations and replaced geometry at earlier cutoffs.
+//! Exercise the database queries with multiple segments and repeated observations: a single
+//! feature cannot expose cross-segment joins, duplicate counts or incorrect viewport clipping.
+mod common;
+
+use common::{
+    build_vtec_metadata, cleanup_rows, connect_test_sink, persist_metadata, utc_timestamp,
+    vtec_line,
+};
+use emwin_service::{
+    SituationBounds, SituationHotspotsQuery, SituationLayer, SituationLayerQuery,
+    SituationSummaryQuery,
+};
+
+#[tokio::test]
+async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = [
+        "SIT-NEW.TXT",
+        "SIT-CON.TXT",
+        "SIT-CAN.TXT",
+        "SIT-WATCH.TXT",
+        "SIT-LSR.TXT",
+    ];
+    cleanup_rows(&sink, &names, &[]).await;
+    let time = 1741179600;
+    let mut ids = Vec::new();
+    for (i, action) in ["NEW", "CON", "CAN", "NEW", "NEW"].into_iter().enumerate() {
+        let mut vtec = vtec_line(
+            if i == 4 { 'T' } else { 'O' },
+            action,
+            8561,
+            "250305T1200Z",
+            "250305T1800Z",
+        );
+        if i == 3 {
+            vtec = vtec.replace(".W.", ".A.");
+        }
+        let id = persist_metadata(
+            &sink,
+            build_vtec_metadata(
+                names[i],
+                time + [0, 60, 120, 0, 0][i],
+                "NEC001-051800-",
+                &[vtec],
+            ),
+        )
+        .await;
+        ids.push(id);
+        sqlx::query("UPDATE products SET states=ARRAY['NE','IA'],office_code='KOAX' WHERE id=$1")
+            .bind(id)
+            .execute(&sink.pool())
+            .await
+            .unwrap();
+        if i == 4 {
+            continue;
+        }
+        // An unrelated segment has geometry in a different region. The continuation has none of its own.
+        sqlx::query("INSERT INTO product_polygons(product_id,segment_index,polygon_index,polygon_wkt,polygon_geom)
+            SELECT product_id,segment_index+1,0,'other',ST_MakeEnvelope(-80,30,-79,31,4326) FROM product_vtec WHERE product_id=$1")
+            .bind(id).execute(&sink.pool()).await.unwrap();
+        if i != 1 {
+            sqlx::query("INSERT INTO product_polygons(product_id,segment_index,polygon_index,polygon_wkt,polygon_geom)
+                SELECT product_id,segment_index,n,'local',ST_MakeEnvelope(-97,40,-95,42,4326) FROM product_vtec,generate_series(1,2) n WHERE product_id=$1")
+                .bind(id).execute(&sink.pool()).await.unwrap();
+        }
+    }
+    sqlx::query("UPDATE products SET family='lsr_bulletin' WHERE id=$1")
+        .bind(ids[4])
+        .execute(&sink.pool())
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO product_search_points(product_id,source_kind,source_index,latitude,longitude,point_geom)
+        SELECT $1,'lsr',n,41.41,-96.11,ST_SetSRID(ST_Point(-96.11,41.41),4326) FROM generate_series(1,2) n")
+        .bind(ids[4]).execute(&sink.pool()).await.unwrap();
+    sqlx::query(
+        "INSERT INTO product_wind_hail(product_id,entry_index,kind,numeric_value,units) VALUES
+        ($1,0,'max_wind_gust',70,'MPH'),($1,1,'legacy_hail',2,'IN'),($2,0,'legacy_wind',61,'KTS'),
+        ($3,0,'max_hail_size',2,'IN'),($4,0,'legacy_wind',80,'unknown')",
+    )
+    .bind(ids[0])
+    .bind(ids[3])
+    .bind(ids[2])
+    .bind(ids[1])
+    .execute(&sink.pool())
+    .await
+    .unwrap();
+    let bounds =
+        SituationBounds::parse(Some(-96.111), Some(41.409), Some(-96.109), Some(41.411)).unwrap();
+    let layer = |kind, delta, b| {
+        SituationLayerQuery::new(kind, utc_timestamp(time + delta), None, None, None, b, None)
+            .unwrap()
+    };
+    for kind in [SituationLayer::Warnings, SituationLayer::Watches] {
+        let features = sink
+            .list_situation_layer(layer(kind, 0, bounds))
+            .await
+            .unwrap();
+        assert_eq!(features.len(), 1);
+        assert_eq!(features[0].geometry["type"], "Polygon");
+        assert_eq!(features[0].incident.as_ref().unwrap().event_year, 2025);
+    }
+    let far = SituationBounds::parse(Some(-80.), Some(30.), Some(-79.), Some(31.)).unwrap();
+    for (delta, b) in [(0, far), (60, None), (120, None)] {
+        assert!(
+            sink.list_situation_layer(layer(SituationLayer::Warnings, delta, b))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    let summary = |delta, b| {
+        SituationSummaryQuery::new(
+            b,
+            Some(" koax ".into()),
+            Some(" ne ".into()),
+            utc_timestamp(time + delta),
+            None,
+            None,
+        )
+        .unwrap()
+    };
+    let before = sink.get_situation_summary(summary(60, None)).await.unwrap();
+    assert_eq!(
+        (
+            before.active_incident_count,
+            before.active_watch_count,
+            before.new_incident_count,
+            before.updated_incident_count
+        ),
+        (2, 1, 2, 1)
+    );
+    let after = sink
+        .get_situation_summary(summary(120, bounds))
+        .await
+        .unwrap();
+    assert_eq!(
+        (
+            after.active_incident_count,
+            after.new_incident_count,
+            after.updated_incident_count,
+            after.lsr_count,
+            after.severe_threshold_count
+        ),
+        (1, 2, 1, 1, 3)
+    );
+    assert_eq!(after.top_offices[0].count, 2);
+    assert_eq!(
+        after
+            .top_states
+            .iter()
+            .map(|s| (s.value.as_str(), s.count))
+            .collect::<Vec<_>>(),
+        [("IA", 2), ("NE", 2)]
+    );
+    assert_eq!(after.active_incidents_by_phenomena[0].value, "FF");
+    let hotspots = sink
+        .list_situation_hotspots(
+            SituationHotspotsQuery::new(bounds, None, utc_timestamp(time + 120), None, None)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(hotspots.len(), 1);
+    let cell = &hotspots[0];
+    assert_eq!(
+        (
+            cell.active_incident_count,
+            cell.updated_incident_count,
+            cell.warning_product_count,
+            cell.lsr_count,
+            cell.severe_threshold_count
+        ),
+        (1, 1, 2, 1, 3)
+    );
+    assert_eq!(cell.geometry["type"], "Polygon");
+    let empty = sink.get_situation_summary(summary(120, far)).await.unwrap();
+    assert!(empty.top_offices.is_empty());
+    assert_eq!(
+        (empty.active_incident_count, empty.updated_incident_count),
+        (0, 0)
+    );
+    cleanup_rows(&sink, &names, &[]).await;
+}

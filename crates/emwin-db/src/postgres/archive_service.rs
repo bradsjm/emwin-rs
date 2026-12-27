@@ -276,6 +276,51 @@ impl PostgresMetadataSink {
         }
     }
 
+    /// Return the matching map features.
+    pub async fn list_situation_layer(
+        &self,
+        query: emwin_service::SituationLayerQuery,
+    ) -> PersistResult<Vec<emwin_service::SituationFeature>> {
+        // Record connection failures through the shared archive health path.
+        let pool = self.ensure_pool().await?;
+        // Use one statement for a consistent response.
+        let result = query::list_situation_layer(&pool, query).await;
+        if let Err(err) = &result {
+            self.handle_runtime_error(err).await;
+        }
+        result
+    }
+
+    /// Rank intersecting cells by operational activity.
+    pub async fn list_situation_hotspots(
+        &self,
+        query: emwin_service::SituationHotspotsQuery,
+    ) -> PersistResult<Vec<emwin_service::SituationHotspot>> {
+        // Record connection failures through the shared archive health path.
+        let pool = self.ensure_pool().await?;
+        // Use one statement for a consistent response.
+        let result = query::list_situation_hotspots(&pool, query).await;
+        if let Err(err) = &result {
+            self.handle_runtime_error(err).await;
+        }
+        result
+    }
+
+    /// Summarize current and recent activity.
+    pub async fn get_situation_summary(
+        &self,
+        query: emwin_service::SituationSummaryQuery,
+    ) -> PersistResult<emwin_service::SituationSummary> {
+        // Record connection failures through the shared archive health path.
+        let pool = self.ensure_pool().await?;
+        // Use one statement for a consistent response.
+        let result = query::get_situation_summary(&pool, query).await;
+        if let Err(err) = &result {
+            self.handle_runtime_error(err).await;
+        }
+        result
+    }
+
     pub async fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

@@ -810,7 +810,8 @@ where
         .map_err(|message| ServiceError::InvalidRequest(format!("invalid {name}: {message}")))
 }
 
-fn validate_archive_spatial_inputs(
+/// Check the coordinate domain shared by archive and situation requests.
+pub(super) fn validate_archive_spatial_inputs(
     lat: Option<f64>,
     lon: Option<f64>,
     distance_miles: Option<f64>,
