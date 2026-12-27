@@ -447,8 +447,10 @@ The crate ships generated lookup tables for:
 
 - text-product catalog entries
 - WMO office metadata
-- UGC county and zone metadata. Fire forecasts (`FWF`), fire warning segments (`FW`) and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public zones.
+- UGC county, zone, and fire-zone metadata
 - NWSLID metadata
+
+Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public zones.
 
 Relevant helpers include:
 
@@ -500,9 +502,9 @@ Use `uv run --script scripts/generate_outlook_data.py` from the workspace root t
 
 The parser groups forecast paths by day, hazard and threshold. It connects open paths clockwise along the forecast domain. Rainfall outlooks retain the location tokens for each path in `location_tokens`. Each entry is a list of tokens for one paragraph.
 
-Domestic convective SIGMETs use FAA navigation aids, not airport coordinates. `scripts/generate_sigmet_data.py` pins the [FAA navigation data](https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/NAVAIDSystem/FeatureServer/0). The parser estimates closed areas and line corridors from the published bearings, nautical miles and total line width. A negative report has no geometry. An unknown fix, an open area or a line without a width leaves the section without a polygon. These estimates support inspection and spatial search, not navigation.
+Domestic convective SIGMETs use FAA navigation aids, not airport coordinates. `scripts/generate_sigmet_data.py` pins the [FAA navigation data](https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/NAVAIDSystem/FeatureServer/0). [GEMPAK VOR references](https://raw.githubusercontent.com/Unidata/gempak/3407da92f35accf276393cf4f15a90dfe6979fca/gempak/tables/stns/vors.tbl) supplement missing identifiers, including the former Vero Beach code `VRB`. See [the GEMPAK license](data/GEMPAK-LICENSE). The parser estimates closed areas and line corridors from the published compass bearings, distances in nautical miles, and total line width. A negative report has no geometry. An unknown fix, an open area, or a line without a width leaves the section without a polygon. These estimates support inspection and spatial search, not navigation.
 
-The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii standard time (UTC-10). In `.B` headers, each relative time uses the last explicit date and time. The parser skips paired station comments and reports rows without values. Other local times without a supported UTC reference remain unresolved. Unsupported revisions and continuations produce diagnostics.
+The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii Standard Time (UTC-10). Other SHEF local times without a supported UTC reference remain unresolved. Each SHEF relative time uses the last explicit date and time. In `.B` rows, the parser skips paired `:` comments and reports rows without values as issues. Unsupported revisions and continuations produce diagnostics.
 
 ## Current Limitations
 
