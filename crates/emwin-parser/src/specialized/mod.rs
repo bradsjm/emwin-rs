@@ -15,8 +15,12 @@ pub mod mos;
 /// Reconstruct directed contours within the outlook domain.
 mod outlook_geometry;
 pub mod pirep;
+/// Regional weather roundup observation parser.
+pub mod rwr;
 pub mod saw;
 pub mod sel;
+/// SHEF observation text parser for hydrology and ASOS roundups.
+pub mod shef;
 pub mod sigmet;
 pub mod spc_outlook;
 pub mod taf;
@@ -53,8 +57,10 @@ pub use mcd::{McdBulletin, McdCenter, McdMostProbableTags};
 pub use metar::{MetarBulletin, MetarReport, MetarReportKind, MetarSkyCondition, MetarWind};
 pub use mos::{MosBulletin, MosForecastRow, MosSection};
 pub use pirep::{PirepBulletin, PirepKind, PirepReport};
+pub use rwr::{RwrBulletin, RwrObservation, RwrSection, RwrWind};
 pub use saw::{SawAction, SawBulletin};
 pub use sel::SelBulletin;
+pub use shef::{ShefBulletin, ShefFormat, ShefObservation, ShefValue};
 pub use sigmet::{SigmetBulletin, SigmetSection};
 pub use spc_outlook::{
     SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay, SpcOutlookFormat, SpcOutlookKind,

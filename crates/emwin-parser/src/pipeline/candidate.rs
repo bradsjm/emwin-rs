@@ -12,8 +12,9 @@ use crate::data::NonTextProductMeta;
 use crate::{
     BbbKind, Cf6Bulletin, CliBulletin, CwaBulletin, DcpBulletin, DsmBulletin, EroBulletin,
     FdBulletin, HmlBulletin, LsrBulletin, McdBulletin, MetarBulletin, MosBulletin, ParserError,
-    PirepBulletin, ProductEnrichmentSource, ProductParseIssue, SawBulletin, SelBulletin,
-    SigmetBulletin, SpcOutlookBulletin, TafBulletin, TextProductHeader, WmoHeader, WwpBulletin,
+    PirepBulletin, ProductEnrichmentSource, ProductParseIssue, RwrBulletin, SawBulletin,
+    SelBulletin, ShefBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin, TextProductHeader,
+    WmoHeader, WwpBulletin,
 };
 
 /// Internal classification result passed from strategy dispatch into assembly.
@@ -59,6 +60,10 @@ pub(crate) enum ClassificationCandidate {
     Taf(TafCandidate),
     /// Parsed DCP bulletin candidate.
     Dcp(DcpCandidate),
+    /// Parsed regional weather roundup candidate.
+    Rwr(RwrCandidate),
+    /// Parsed SHEF observation candidate.
+    Shef(ShefCandidate),
     /// Recognized supported family whose structured parser failed without losing family identity.
     MalformedFamily(MalformedFamilyCandidate),
     /// Filename-classified non-text product candidate.
@@ -338,6 +343,44 @@ pub(crate) struct TafCandidate {
     pub(crate) body_request: Option<BodyContributionRequest>,
     /// Parsed TAF bulletin payload.
     pub(crate) bulletin: TafBulletin,
+}
+
+/// Parsed regional weather roundup candidate.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RwrCandidate {
+    /// Parsed text product header.
+    pub(crate) header: TextProductHeader,
+    /// Three-character PIL prefix when present.
+    pub(crate) pil: Option<String>,
+    /// Catalog or family title emitted for the candidate.
+    pub(crate) title: &'static str,
+    /// BBB meaning for the text header.
+    pub(crate) bbb_kind: Option<BbbKind>,
+    /// Optional generic body extraction request retained from catalog policy.
+    pub(crate) body_request: Option<BodyContributionRequest>,
+    /// Parsed RWR bulletin payload.
+    pub(crate) bulletin: RwrBulletin,
+    /// Non-fatal parse issues.
+    pub(crate) issues: Vec<ProductParseIssue>,
+}
+
+/// Parsed SHEF observation candidate.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShefCandidate {
+    /// Parsed text product header.
+    pub(crate) header: TextProductHeader,
+    /// Three-character PIL prefix when present.
+    pub(crate) pil: Option<String>,
+    /// Catalog or family title emitted for the candidate.
+    pub(crate) title: &'static str,
+    /// BBB meaning for the text header.
+    pub(crate) bbb_kind: Option<BbbKind>,
+    /// Optional generic body extraction request retained from catalog policy.
+    pub(crate) body_request: Option<BodyContributionRequest>,
+    /// Parsed SHEF bulletin payload.
+    pub(crate) bulletin: ShefBulletin,
+    /// Non-fatal parse issues.
+    pub(crate) issues: Vec<ProductParseIssue>,
 }
 
 /// Parsed DCP bulletin candidate.

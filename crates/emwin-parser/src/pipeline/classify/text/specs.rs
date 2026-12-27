@@ -189,3 +189,27 @@ pub(crate) const SPC_OUTLOOK_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpe
     missing_reference_message: None,
     malformed_pil: None,
 };
+
+pub(crate) const RWR_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
+    source: ProductEnrichmentSource::TextHeader,
+    family: "rwr_bulletin",
+    title: "Weather Roundup",
+    issue_kind: "rwr_parse",
+    invalid_code: "invalid_rwr_bulletin",
+    invalid_message: "recognized weather roundup bulletin, but structured parsing failed",
+    missing_reference_code: None,
+    missing_reference_message: None,
+    malformed_pil: None,
+};
+
+pub(crate) const SHEF_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
+    source: ProductEnrichmentSource::TextHeader,
+    family: "shef_bulletin",
+    title: "SHEF observations",
+    issue_kind: "shef_parse",
+    invalid_code: "invalid_shef_bulletin",
+    invalid_message: "recognized SHEF observation bulletin, but structured parsing failed",
+    missing_reference_code: None,
+    missing_reference_message: None,
+    malformed_pil: None,
+};

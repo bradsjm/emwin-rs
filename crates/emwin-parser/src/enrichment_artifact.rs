@@ -4,8 +4,9 @@
 
 use crate::{
     Cf6Bulletin, CliBulletin, CwaBulletin, DcpBulletin, DsmBulletin, EroBulletin, FdBulletin,
-    HmlBulletin, LsrBulletin, McdBulletin, MetarBulletin, MosBulletin, PirepBulletin, SawBulletin,
-    SelBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin, WwpBulletin,
+    HmlBulletin, LsrBulletin, McdBulletin, MetarBulletin, MosBulletin, PirepBulletin, RwrBulletin,
+    SawBulletin, SelBulletin, ShefBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin,
+    WwpBulletin,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -32,6 +33,8 @@ pub enum ProductArtifact {
     Mcd(McdBulletin),
     Ero(EroBulletin),
     SpcOutlook(SpcOutlookBulletin),
+    Rwr(RwrBulletin),
+    Shef(ShefBulletin),
 }
 
 impl ProductArtifact {
@@ -56,6 +59,8 @@ impl ProductArtifact {
             Self::Mcd(_) => "mcd",
             Self::Ero(_) => "ero",
             Self::SpcOutlook(_) => "spc_outlook",
+            Self::Rwr(_) => "rwr",
+            Self::Shef(_) => "shef",
         }
     }
 
@@ -80,6 +85,8 @@ impl ProductArtifact {
             Self::Mcd(value) => serde_json::to_value(value),
             Self::Ero(value) => serde_json::to_value(value),
             Self::SpcOutlook(value) => serde_json::to_value(value),
+            Self::Rwr(value) => serde_json::to_value(value),
+            Self::Shef(value) => serde_json::to_value(value),
         }
         .unwrap_or(Value::Null)
     }
@@ -213,6 +220,20 @@ impl ProductArtifact {
     pub fn as_spc_outlook(&self) -> Option<&SpcOutlookBulletin> {
         match self {
             Self::SpcOutlook(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_rwr(&self) -> Option<&RwrBulletin> {
+        match self {
+            Self::Rwr(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn as_shef(&self) -> Option<&ShefBulletin> {
+        match self {
+            Self::Shef(value) => Some(value),
             _ => None,
         }
     }
