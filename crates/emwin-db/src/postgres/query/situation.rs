@@ -46,7 +46,11 @@ pub(crate) async fn list_situation_layer(
         SituationLayer::Lsr => (
             "lsr_bulletin",
             Some(
-                "SELECT id,product_id,point_geom AS geom FROM product_search_points WHERE source_kind='lsr'",
+                "SELECT s.source_index AS id,s.product_id,s.point_geom AS geom,
+                  (p.product_json#>'{artifact,data,reports}'->s.source_index) ||
+                   jsonb_build_object('observed_at',s.observed_at,'geometry_sources',ARRAY['report']) AS weather
+                 FROM product_search_points s JOIN products p ON p.id=s.product_id CROSS JOIN params
+                 WHERE s.source_kind='lsr' AND s.observed_at>starts AND s.observed_at<=ends",
             ),
         ),
         layer => (
@@ -55,15 +59,30 @@ pub(crate) async fn list_situation_layer(
                 SituationLayer::Ero => "ero_bulletin",
                 _ => "spc_outlook_bulletin",
             },
-            Some("SELECT id,product_id,polygon_geom AS geom FROM product_polygons"),
+            Some("SELECT polygon_index AS id,product_id,polygon_geom AS geom,forecast AS weather
+                FROM product_polygons g JOIN products p ON p.id=g.product_id CROSS JOIN params
+                WHERE forecast IS NOT NULL
+                  AND (forecast->>'valid_from')::timestamptz <= ends
+                  AND (forecast->>'valid_to')::timestamptz > starts
+                  AND NOT EXISTS (
+                    SELECT FROM products newer JOIN product_polygons other ON other.product_id=newer.id
+                    WHERE newer.family=p.family AND newer.afos=p.afos
+                      AND (newer.source_timestamp_utc,newer.id)>(p.source_timestamp_utc,p.id)
+                      AND newer.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
+                      AND other.forecast IS NOT NULL AND (
+                          (g.forecast->>'discussion_number' IS NOT NULL
+                           AND other.forecast->>'discussion_number'=g.forecast->>'discussion_number'
+                           AND newer.source_timestamp_utc-p.source_timestamp_utc<86400)
+                          OR (other.forecast->>'day'=g.forecast->>'day'
+                           AND other.forecast->>'valid_to'=g.forecast->>'valid_to')))"),
         ),
     };
     // Keep full incident polygons when any matching segment intersects the viewport.
     let features = if let Some(source) = source {
-        format!("SELECT g.id AS feature_id,g.geom,'{}'::jsonb AS weather,p.id AS product_id,p.office_code AS office,
+        format!("SELECT g.id::bigint AS feature_id,g.geom,g.weather,p.id AS product_id,p.office_code AS office,
             NULL::text AS phenomena,NULL::text AS significance,NULL::bigint AS etn,NULL::integer AS event_year
             FROM ({source}) g JOIN products p ON p.id=g.product_id CROSS JOIN params
-            WHERE p.family=$6 AND p.source_timestamp_utc > floor(extract(epoch FROM starts))::bigint
+            WHERE p.family=$6
               AND p.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
               AND (bounds IS NULL OR ST_Intersects(bounds,g.geom))")
     } else {
@@ -109,7 +128,11 @@ pub(crate) async fn list_situation_layer(
                     "{}/{}/{}/{}/{}",
                     k.office, k.phenomena, k.significance, k.etn, k.event_year
                 ),
-                None => format!("{selector}:{}", r.get::<i64, _>("feature_id")),
+                None => format!(
+                    "{selector}:{}:{}",
+                    r.get::<i64, _>("product_id"),
+                    r.get::<i64, _>("feature_id")
+                ),
             };
             SituationFeature {
                 id,

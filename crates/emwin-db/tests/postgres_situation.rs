@@ -31,37 +31,26 @@ async fn situation_layers_use_real_parsed_bulletin_geometry() {
         "SIT-PTSDY1.TXT",
     ];
     cleanup_rows(&sink, &names, &[]).await;
-    let end = 1741180000;
-    let query = |layer, start, bounds| {
-        SituationLayerQuery::new(
-            layer,
-            utc_timestamp(end),
-            None,
-            Some(utc_timestamp(start)),
-            None,
-            bounds,
-            None,
-        )
-        .unwrap()
-    };
-    for (name, (fixture, layer, family)) in names.into_iter().zip([
-        (LSR_FIXTURE, SituationLayer::Lsr, "lsr_bulletin"),
-        (MCD_FIXTURE, SituationLayer::Mcd, "mcd_bulletin"),
-        (ERO_FIXTURE, SituationLayer::Ero, "ero_bulletin"),
+    for (name, (fixture, layer, family, end)) in names.into_iter().zip([
+        (LSR_FIXTURE, SituationLayer::Lsr, "lsr_bulletin", 1773101700),
+        (MCD_FIXTURE, SituationLayer::Mcd, "mcd_bulletin", 1374804480),
+        (ERO_FIXTURE, SituationLayer::Ero, "ero_bulletin", 1626213360),
         (
             SPC_FIXTURE,
             SituationLayer::SpcOutlook,
             "spc_outlook_bulletin",
+            1772888400,
         ),
     ]) {
+        let query = |bounds| {
+            SituationLayerQuery::new(layer, utc_timestamp(end), None, None, None, bounds, None)
+                .unwrap()
+        };
         let metadata = build_completed_file_metadata(name, end, SourceKind::Qbt, fixture);
         assert_eq!(metadata.product.family, Some(family), "{name}");
         assert!(metadata.product.parsed.is_some(), "{name}");
         let id = persist_metadata(&sink, metadata).await;
-        let features = sink
-            .list_situation_layer(query(layer, end - 1, None))
-            .await
-            .unwrap();
+        let features = sink.list_situation_layer(query(None)).await.unwrap();
         assert!(!features.is_empty(), "{name}");
         for row in &features {
             assert_eq!(row.product_id, id);
@@ -71,16 +60,28 @@ async fn situation_layers_use_real_parsed_bulletin_geometry() {
             assert!(row.id.starts_with(family));
             if layer == SituationLayer::Lsr {
                 assert_eq!(row.geometry["coordinates"], json!([-86.47, 34.18]));
+                assert_eq!(row.weather["observed_at"], "2026-03-09T23:50:00+00:00");
+                assert_eq!(row.weather["state"], "AL");
             } else {
                 assert_eq!(row.geometry["type"], "Polygon");
                 let ring = row.geometry["coordinates"][0].as_array().unwrap();
+                assert!(row.weather["valid_to"].is_string(), "{name}");
+                if layer == SituationLayer::SpcOutlook {
+                    assert_eq!(row.weather["day"], 1);
+                    assert_eq!(row.weather["threshold"], "MRGL");
+                    assert!(ring.iter().all(|p| p[0].as_f64().unwrap() < -119.0));
+                }
+                if layer == SituationLayer::Ero {
+                    assert_eq!(row.weather["geometry_sources"], json!(["station_boundary"]));
+                    assert!(row.weather["category"].is_string());
+                }
                 assert!(ring.len() >= 4);
                 assert_eq!(ring.first(), ring.last());
             }
         }
         let far = SituationBounds::parse(Some(10.), Some(-80.), Some(11.), Some(-79.)).unwrap();
         assert!(
-            sink.list_situation_layer(query(layer, end - 1, far))
+            sink.list_situation_layer(query(far))
                 .await
                 .unwrap()
                 .is_empty()
@@ -89,9 +90,9 @@ async fn situation_layers_use_real_parsed_bulletin_geometry() {
             sink.list_situation_layer(
                 SituationLayerQuery::new(
                     layer,
-                    utc_timestamp(end + 1),
+                    utc_timestamp(end - 1),
                     None,
-                    Some(utc_timestamp(end)),
+                    Some(utc_timestamp(end - 3600)),
                     None,
                     None,
                     None
