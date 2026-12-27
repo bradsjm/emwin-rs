@@ -5,14 +5,14 @@ use chrono::{Duration as ChronoDuration, Utc};
 use emwin_db::{AlertContactPointRecord, PostgresMetadataSink};
 use emwin_service::{
     AlertContactPointConfig, AlertDeliveryAttempt, AlertEvent, AlertMatchCriteria, AlertRule,
-    AlertSourceEvent, AlertSourceKind, CompletedFileMetadata, IncidentChange,
+    AlertSourceEvent, AlertSourceKind, FilterFactsV1, IncidentChange,
 };
 use hmac::{Hmac, Mac};
 use minijinja::{Environment, context};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware};
 use reqwest_retry::RetryTransientMiddleware;
 use reqwest_retry::policies::ExponentialBackoff;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -344,9 +344,9 @@ async fn process_source_event(
     };
     // A decision persists by rule ID even if its template or filters have changed.
     if rules.iter().any(|rule| !completed.contains(&rule.id)) {
-        // Only product rules need the retained payload.
-        let metadata = if event.source_kind == AlertSourceKind::ProductAvailable {
-            Some(sink.load_product_metadata_for_source_event(event).await?)
+        // Product rules match the immutable facts stored with the event, not archive blobs.
+        let facts = if event.source_kind == AlertSourceKind::ProductAvailable {
+            Some(sink.product_filter_facts(event)?)
         } else {
             None
         };
@@ -360,7 +360,7 @@ async fn process_source_event(
             if completed.contains(&rule.id) {
                 continue;
             }
-            match evaluate_rule(sink, event, rule, metadata.as_ref(), &silences, env, stats).await {
+            match evaluate_rule(sink, event, rule, facts.as_ref(), &silences, env, stats).await {
                 Ok(Evaluation::Skipped) => skipped.push(rule.id),
                 Ok(Evaluation::Committed) => (),
                 Ok(Evaluation::ClaimLost) => {
@@ -431,23 +431,23 @@ async fn evaluate_rule(
     sink: &PostgresMetadataSink,
     event: &AlertSourceEvent,
     rule: &AlertRule,
-    metadata: Option<&CompletedFileMetadata>,
+    facts: Option<&FilterFactsV1>,
     silences: &[emwin_service::AlertSilence],
     env: &Environment<'_>,
     stats: &AlertWorkerStats,
 ) -> AlertResult<Evaluation> {
-    if !event_matches_criteria(&rule.criteria, event, metadata)? {
+    if !event_matches_criteria(&rule.criteria, event, facts)? {
         return Ok(Evaluation::Skipped);
     }
-    if let Some(silence_id) = matching_silence(event, metadata, silences)? {
+    if let Some(silence_id) = matching_silence(event, facts, silences)? {
         stats
             .alert_matches_silenced_total
             .fetch_add(1, Ordering::Relaxed);
         log_silenced_match(event, rule, silence_id);
         return Ok(Evaluation::Skipped);
     }
-    // Preserve the same idempotency key across source retries.
-    let delivery_key = build_delivery_key(rule, event);
+    // Preserve the same idempotency key across source retries and identical replays.
+    let delivery_key = build_delivery_key(rule, event)?;
     // PostgreSQL checks the claim and cooldown before asking for rendered fields.
     let Some(decision) = sink
         .fire_claimed_alert_rule(rule, event, &delivery_key, || {
@@ -781,13 +781,14 @@ async fn process_delivery_attempts(
     Ok(())
 }
 
+/// Return the first active silence matching the event's immutable facts.
 fn matching_silence(
     event: &AlertSourceEvent,
-    metadata: Option<&CompletedFileMetadata>,
+    facts: Option<&FilterFactsV1>,
     silences: &[emwin_service::AlertSilence],
 ) -> AlertResult<Option<i64>> {
     for silence in silences {
-        if event_matches_criteria(&silence.criteria, event, metadata)? {
+        if event_matches_criteria(&silence.criteria, event, facts)? {
             return Ok(Some(silence.id));
         }
     }
@@ -959,22 +960,27 @@ fn log_delivery_terminal_failure(
     );
 }
 
+/// Match rule or silence criteria against event facts without archive reads.
 fn event_matches_criteria(
     criteria: &AlertMatchCriteria,
     event: &AlertSourceEvent,
-    product_metadata: Option<&CompletedFileMetadata>,
+    product_facts: Option<&FilterFactsV1>,
 ) -> AlertResult<bool> {
     match criteria {
         AlertMatchCriteria::ProductAvailable(input) => {
             if event.source_kind != AlertSourceKind::ProductAvailable {
                 return Ok(false);
             }
-            let Some(metadata) = product_metadata else {
-                return Ok(false);
+            let Some(facts) = product_facts else {
+                return Err(emwin_db::PersistError::InvalidRequest(format!(
+                    "product source event {} is missing filter_facts_v1; a fresh archive is required",
+                    event.id
+                ))
+                .into());
             };
             let filter = emwin_service::FileEventFilter::try_from_input(input.as_ref())
                 .map_err(|err| AlertError::InvalidConfig(err.message))?;
-            Ok(filter.matches_metadata(metadata))
+            Ok(filter.matches_facts(facts))
         }
         AlertMatchCriteria::IncidentChange(input) => {
             if event.source_kind != AlertSourceKind::IncidentChange {
@@ -1077,18 +1083,39 @@ fn normalize_upper(value: &str) -> String {
     value.trim().to_ascii_uppercase()
 }
 
-fn build_delivery_key(rule: &AlertRule, event: &AlertSourceEvent) -> String {
+/// Build the stable delivery key for one rule and source event.
+fn build_delivery_key(rule: &AlertRule, event: &AlertSourceEvent) -> AlertResult<String> {
     match event.source_kind {
         AlertSourceKind::ProductAvailable => {
-            format!("{}:product_available:{}:fire", rule.id, event.source_id)
+            // Include the product snapshot digest so replays deduplicate and corrections fire.
+            let digest = product_payload_digest(event)?;
+            Ok(format!(
+                "{}:product_available:{}:{}:fire",
+                rule.id, event.source_id, digest
+            ))
         }
-        AlertSourceKind::IncidentChange => {
-            format!(
-                "{}:incident_change:{}:{}:fire",
-                rule.id, event.source_id, event.id
-            )
-        }
+        AlertSourceKind::IncidentChange => Ok(format!(
+            "{}:incident_change:{}:{}:fire",
+            rule.id, event.source_id, event.id
+        )),
     }
+}
+
+/// Hash only the deterministic event product, excluding volatile transport fields.
+fn product_payload_digest(event: &AlertSourceEvent) -> AlertResult<String> {
+    // Legacy events without a product snapshot fail closed instead of colliding on a placeholder.
+    let product = event.payload.get("product").ok_or_else(|| {
+        emwin_db::PersistError::InvalidRequest(format!(
+            "product source event {} is missing product snapshot; a fresh archive is required",
+            event.id
+        ))
+    })?;
+    // serde_json object keys are ordered, so equal products always hash identically.
+    let serialized = serde_json::to_vec(product)?;
+    Ok(Sha256::digest(&serialized)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
 }
 
 /// Dispatch one owned delivery and read only a bounded response prefix.
@@ -1383,18 +1410,19 @@ mod postgres_tests;
 mod tests {
     use super::{
         AlertContactPointConfig, AlertDispatchConfig, AlertWorkerConfig, AlertWorkerStats,
-        TestAlertNotification, backoff_seconds, build_delivery_key, log_cooldown_suppressed_match,
-        log_delivery_finalization_claim_loss, log_delivery_retry_exhausted,
-        log_delivery_retry_scheduled, log_delivery_terminal_failure, log_disabled_contact_point,
-        log_missing_alert_event, log_missing_contact_point, log_silenced_match, log_worker_started,
-        send_test_notification, sign_payload,
+        TestAlertNotification, backoff_seconds, build_delivery_key, event_matches_criteria,
+        log_cooldown_suppressed_match, log_delivery_finalization_claim_loss,
+        log_delivery_retry_exhausted, log_delivery_retry_scheduled, log_delivery_terminal_failure,
+        log_disabled_contact_point, log_missing_alert_event, log_missing_contact_point,
+        log_silenced_match, log_worker_started, matching_silence, send_test_notification,
+        sign_payload,
     };
     use chrono::Utc;
-    use emwin_db::AlertContactPointRecord;
+    use emwin_db::{AlertContactPointRecord, build_completed_file_metadata};
     use emwin_service::{
         AlertDeliveryAttempt, AlertDeliveryStatus, AlertEvent, AlertMatchCriteria, AlertRule,
-        AlertRuleTarget, AlertSourceEvent, AlertSourceKind, AlertTemplate, AlertTriggerPolicy,
-        FileFilterInput,
+        AlertRuleTarget, AlertSilence, AlertSourceEvent, AlertSourceKind, AlertTemplate,
+        AlertTriggerPolicy, FileFilterInput, FilterFactsV1, SourceKind,
     };
     use std::io::Write;
     use std::sync::atomic::Ordering;
@@ -1684,14 +1712,45 @@ mod tests {
     }
 
     #[test]
-    fn delivery_key_keeps_product_identity_stable() {
+    fn delivery_key_hashes_product_snapshot_and_ignores_transport() {
+        let rule = test_rule(7);
+        let mut event = test_source_event(AlertSourceKind::ProductAvailable, 10, "42");
+        event.payload = serde_json::json!({
+            "product": {"pil": "SVR", "body": {"vtec": ["NEW"]}},
+            "origin": {"qbt": "receiver-a"},
+        });
+        let key = build_delivery_key(&rule, &event).expect("product key");
+        let parts = key.split(':').collect::<Vec<_>>();
+        assert_eq!(parts.len(), 5);
+        assert_eq!(&parts[..3], ["7", "product_available", "42"]);
+        assert_eq!(parts[3].len(), 64);
+        assert!(parts[3].chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_eq!(parts[4], "fire");
+
+        let mut replay = event.clone();
+        replay.payload["origin"] = serde_json::json!({"qbt": "receiver-b"});
+        replay.payload["transport"] = serde_json::json!("volatile");
+        assert_eq!(build_delivery_key(&rule, &replay).expect("replay key"), key);
+
+        let mut corrected = event;
+        corrected.payload["product"] = serde_json::json!({"pil": "SVR", "body": {"vtec": ["CON"]}});
+        assert_ne!(
+            build_delivery_key(&rule, &corrected).expect("corrected key"),
+            key
+        );
+    }
+
+    #[test]
+    fn product_delivery_key_fails_closed_without_product_snapshot() {
         let rule = test_rule(7);
         let event = test_source_event(AlertSourceKind::ProductAvailable, 10, "42");
 
-        assert_eq!(
-            build_delivery_key(&rule, &event),
-            "7:product_available:42:fire"
-        );
+        let error = build_delivery_key(&rule, &event).expect_err("missing product snapshot");
+        assert!(matches!(
+            error,
+            crate::AlertError::Db(emwin_db::PersistError::InvalidRequest(_))
+        ));
+        assert!(error.to_string().contains("fresh archive"));
     }
 
     #[test]
@@ -1701,13 +1760,52 @@ mod tests {
         let second = test_source_event(AlertSourceKind::IncidentChange, 11, "KOAX/FF/W/1:updated");
 
         assert_ne!(
-            build_delivery_key(&rule, &first),
-            build_delivery_key(&rule, &second)
+            build_delivery_key(&rule, &first).expect("first key"),
+            build_delivery_key(&rule, &second).expect("second key")
         );
         assert_eq!(
-            build_delivery_key(&rule, &first),
+            build_delivery_key(&rule, &first).expect("first key"),
             "7:incident_change:KOAX/FF/W/1:updated:10:fire"
         );
+    }
+
+    #[test]
+    fn product_rules_and_silences_match_event_facts() {
+        let data = b"000\nWUUS53 KOAX 051200\nSVROAX\n\nSevere Thunderstorm Warning\nNational Weather Service Omaha/Valley NE\n1200 PM CST Wed Mar 5 2025\n\nNEC001-051300-\n/O.NEW.KOAX.SV.W.0001.250305T1200Z-250305T1800Z/\n\nLAT...LON 4143 9613 4145 9610\nTIME...MOT...LOC 1200Z 300DEG 25KT 4143 9613\n";
+        let metadata =
+            build_completed_file_metadata("SVROAX.TXT", 1_741_182_000, SourceKind::Qbt, data);
+        let facts = FilterFactsV1::from(&metadata);
+        let mut event = test_source_event(AlertSourceKind::ProductAvailable, 10, "42");
+        event.payload = serde_json::json!({"filter_facts_v1": &facts});
+        let criteria = AlertMatchCriteria::ProductAvailable(Box::new(FileFilterInput {
+            vtec_phenomena: Some("SV".into()),
+            state: Some("NE".into()),
+            ..Default::default()
+        }));
+
+        assert!(
+            event_matches_criteria(&criteria, &event, Some(&facts)).expect("facts should match")
+        );
+        let silence = AlertSilence {
+            id: 55,
+            criteria,
+            starts_at: Utc::now(),
+            ends_at: Utc::now(),
+            reason: "worker-test-silence".into(),
+            created_at: Utc::now(),
+        };
+        assert_eq!(
+            matching_silence(&event, Some(&facts), &[silence]).expect("silence check"),
+            Some(55)
+        );
+        let error = event_matches_criteria(
+            &AlertMatchCriteria::ProductAvailable(Box::<FileFilterInput>::default()),
+            &event,
+            None,
+        )
+        .expect_err("missing facts should fail closed");
+        assert!(error.to_string().contains("filter_facts_v1"));
+        assert!(error.to_string().contains("fresh archive"));
     }
 
     #[tokio::test]

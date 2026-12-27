@@ -5,8 +5,8 @@ use emwin_service::{
     AlertContactPoint, AlertContactPointConfig, AlertContactPointInput, AlertDeliveryAttempt,
     AlertDeliveryStatus, AlertEvent, AlertMatchCriteria, AlertRule, AlertRuleInput,
     AlertRuleTarget, AlertSilence, AlertSilenceInput, AlertSimulationRequest,
-    AlertSimulationResult, AlertSimulationSample, AlertSourceEvent, AlertSourceKind,
-    IncidentChange, SourceKind,
+    AlertSimulationResult, AlertSimulationSample, AlertSourceEvent, AlertSourceKind, FilterFactsV1,
+    IncidentChange,
 };
 use sqlx::Row;
 
@@ -869,10 +869,11 @@ impl PostgresMetadataSink {
                 if event.source_kind != AlertSourceKind::ProductAvailable {
                     return Ok(false);
                 }
-                let metadata = self.load_product_metadata_for_source_event(event).await?;
+                // Match the immutable event snapshot, never the mutable archive projection.
+                let facts = self.product_filter_facts(event)?;
                 let filter = emwin_service::FileEventFilter::try_from_input(input.as_ref())
                     .map_err(|err| PersistError::InvalidRequest(err.message))?;
-                Ok(filter.matches_metadata(&metadata))
+                Ok(filter.matches_facts(&facts))
             }
             AlertMatchCriteria::IncidentChange(input) => {
                 if event.source_kind != AlertSourceKind::IncidentChange {
@@ -885,39 +886,21 @@ impl PostgresMetadataSink {
         }
     }
 
-    pub async fn load_product_metadata_for_source_event(
-        &self,
-        event: &AlertSourceEvent,
-    ) -> PersistResult<emwin_service::CompletedFileMetadata> {
-        let product_id = event
-            .source_id
-            .parse::<i64>()
-            .map_err(|err| PersistError::InvalidRequest(err.to_string()))?;
-        let pool = self.ensure_pool().await?;
-        let row = sqlx::query(
-            "SELECT filename, source_timestamp_utc, source_receiver, source_message_id, payload_location
-             FROM products
-             WHERE id = $1",
-        )
-        .bind(product_id)
-        .fetch_one(&pool)
-        .await?;
-        let filename: String = row.get("filename");
-        let timestamp_utc: i64 = row.get("source_timestamp_utc");
-        let payload_location: String = row.get("payload_location");
-        let source_receiver: String = row.get("source_receiver");
-        let source_message_id: Option<String> = row.get("source_message_id");
-        let bytes = self.blob_reader.read(&payload_location).await?;
-        Ok(crate::build_completed_file_metadata(
-            &filename,
-            u64::try_from(timestamp_utc).map_err(|_| {
-                PersistError::InvalidRequest(format!(
-                    "negative source timestamp for product {product_id}"
-                ))
-            })?,
-            source_kind_from_product_row(&source_receiver, source_message_id),
-            &bytes,
-        ))
+    /// Decode the immutable product filter facts stored on a source event.
+    pub fn product_filter_facts(&self, event: &AlertSourceEvent) -> PersistResult<FilterFactsV1> {
+        // Read only the versioned facts member frozen with the event.
+        let raw = event.payload.get("filter_facts_v1").ok_or_else(|| {
+            PersistError::InvalidRequest(format!(
+                "product source event {} is missing filter_facts_v1; a fresh archive is required",
+                event.id
+            ))
+        })?;
+        serde_json::from_value(raw.clone()).map_err(|err| {
+            PersistError::InvalidRequest(format!(
+                "product source event {} has malformed filter_facts_v1 ({err}); a fresh archive is required",
+                event.id
+            ))
+        })
     }
 
     async fn map_alert_rule_row(&self, row: sqlx::postgres::PgRow) -> PersistResult<AlertRule> {
@@ -1204,17 +1187,41 @@ fn normalize_upper(value: &str) -> String {
     value.trim().to_ascii_uppercase()
 }
 
-fn source_kind_from_product_row(
-    source_receiver: &str,
-    source_message_id: Option<String>,
-) -> SourceKind {
-    match source_receiver {
-        "qbt" => SourceKind::Qbt,
-        "wxwire" => SourceKind::WxWire {
-            message_id: source_message_id.unwrap_or_default(),
-            subject: String::new(),
-            delay_stamp_utc: None,
-        },
-        _ => SourceKind::Unknown,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::postgres::PostgresConfig;
+    use chrono::Utc;
+
+    fn source_event(payload: serde_json::Value) -> AlertSourceEvent {
+        AlertSourceEvent {
+            id: 7,
+            source_kind: AlertSourceKind::ProductAvailable,
+            source_id: "42".into(),
+            payload,
+            source_timestamp: Utc::now(),
+            created_at: Utc::now(),
+            claimed_at: None,
+            processed_at: None,
+        }
+    }
+
+    #[test]
+    fn product_filter_facts_fail_closed_on_missing_or_malformed_snapshot() {
+        let sink = PostgresMetadataSink::new(PostgresConfig::new("postgres://localhost/unused"));
+        let missing = source_event(serde_json::json!({"product": {}}));
+        let error = sink
+            .product_filter_facts(&missing)
+            .expect_err("missing facts");
+        assert!(error.to_string().contains("filter_facts_v1"));
+        assert!(error.to_string().contains("fresh archive"));
+        let malformed = source_event(serde_json::json!({
+            "filter_facts_v1": {"filename": 7}
+        }));
+        let error = sink
+            .product_filter_facts(&malformed)
+            .expect_err("malformed facts");
+        assert!(error.to_string().contains("filter_facts_v1"));
+        assert!(error.to_string().contains("fresh archive"));
     }
 }
