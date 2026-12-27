@@ -92,6 +92,8 @@ struct TimeState {
     raw_date: String,
     /// Latest time control token for raw time preservation.
     time_text: String,
+    /// A relative control shifts observations, not the explicit clock for the next control.
+    relative: Option<(Duration, String)>,
 }
 
 impl TimeState {
@@ -105,6 +107,7 @@ impl TimeState {
             qualifier: None,
             raw_date: date_token.to_string(),
             time_text: String::new(),
+            relative: None,
         }
     }
 
@@ -117,13 +120,19 @@ impl TimeState {
         if !self.time_text.is_empty() {
             parts.push(self.time_text.clone());
         }
+        if let Some((_, token)) = &self.relative {
+            parts.push(token.clone());
+        }
         parts.join(" ")
     }
 
     /// Apply the source offset only after local date and clock controls.
     fn observed_at(&self) -> Option<String> {
         // Converting last also preserves local midnight rollover.
-        let local = NaiveDateTime::new(self.date?, self.time);
+        let mut local = NaiveDateTime::new(self.date?, self.time);
+        if let Some((delta, _)) = self.relative {
+            local = local.checked_add_signed(delta)?;
+        }
         Some(
             local
                 .checked_add_signed(self.utc_adjustment()?)?
@@ -663,30 +672,13 @@ fn parse_b_header(
         ));
         return (parameters, state);
     }
-    // Offsets are relative to the last explicit time, never to another offset (SHEF 5.2.1).
-    let mut anchor = (state.date, state.time, state.time_text.clone());
     for element in control_string.split('/') {
         let element = element.trim();
         if element.is_empty() {
             continue;
         }
         if is_control_element(element) {
-            // Restore only clock fields; unit and qualifier changes stay in effect.
-            let control = element.to_ascii_uppercase();
-            // Date and clock controls start from the last explicit date and time.
-            let time_control = matches!(
-                control.as_bytes().get(1),
-                Some(b'R' | b'S' | b'N' | b'H' | b'D' | b'M' | b'Y' | b'T')
-            );
-            if time_control {
-                (state.date, state.time, state.time_text) = anchor.clone();
-            }
-            match apply_control(&control, &mut state, reference_time) {
-                Ok(_) if control.starts_with("DR") => {
-                    state.time_text.push(' ');
-                    state.time_text.push_str(&control);
-                }
-                Ok(_) if time_control => anchor = (state.date, state.time, state.time_text.clone()),
+            match apply_control(&element.to_ascii_uppercase(), &mut state, reference_time) {
                 Ok(_) => {}
                 Err(message) => {
                     issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
@@ -859,7 +851,8 @@ fn apply_control(
     }
     let kind = bytes[1] as char;
     let rest = token.get(2..).unwrap_or("");
-    match kind {
+    // Discard an earlier shift only after an explicit date or time succeeds.
+    let result = match kind {
         'S' => {
             let seconds = parse_digits(rest, 2)?;
             state.set_time_parts(None, None, Some(seconds))?;
@@ -949,7 +942,11 @@ fn apply_control(
         'I' => parse_interval(token).map(Some),
         'R' => apply_relative(rest, state).map(|_| None),
         _ => Err(format!("unsupported SHEF control element `{token}`")),
+    }?;
+    if matches!(kind, 'S' | 'N' | 'H' | 'D' | 'M' | 'Y' | 'T') {
+        state.relative = None;
     }
+    Ok(result)
 }
 
 /// Resolve DY and DT controls without changing the previous time on failure.
@@ -1046,11 +1043,12 @@ fn apply_relative(rest: &str, state: &mut TimeState) -> Result<(), String> {
     let date = state
         .date
         .ok_or_else(|| "SHEF relative date element has no base date".to_string())?;
-    let shifted = NaiveDateTime::new(date, state.time)
-        .checked_add_signed(Duration::try_seconds(seconds).ok_or("SHEF relative date overflow")?)
-        .ok_or_else(|| "SHEF relative date overflow".to_string())?;
-    state.date = Some(shifted.date());
-    state.time = shifted.time();
+    // Validate the replacement before committing it, including at calendar boundaries.
+    let delta = Duration::try_seconds(seconds).ok_or("SHEF relative date overflow")?;
+    NaiveDateTime::new(date, state.time)
+        .checked_add_signed(delta)
+        .ok_or("SHEF relative date overflow")?;
+    state.relative = Some((delta, format!("DR{rest}")));
     Ok(())
 }
 
@@ -1493,6 +1491,28 @@ mod tests {
             bulletin.observations[0].observed_at.as_deref(),
             Some("2026-12-03T00:00:00+00:00")
         );
+    }
+
+    #[test]
+    fn relative_controls_use_the_explicit_clock_and_keep_the_last_valid_offset() {
+        let text = ".A STN 1227 H DH08/DRH-03/PPT 0/DRH-06/PPQ 0/DH09/PPD 0
+.E STN 1227 HS DH08/DRH-03/DRH-06/PPQ/DIH01/1/2
+.B HFO 1227 H DH08/DRH-03/PPT/DRHXX/PPQ
+MKAH1 1/2
+PLRH1 DRH-06 1/2
+.END";
+        let (bulletin, issues) =
+            parse_shef_bulletin(text, Utc.with_ymd_and_hms(2026, 12, 27, 18, 0, 0).unwrap());
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].code, "invalid_shef_time_element");
+        let obs = bulletin.unwrap().observations;
+        assert_eq!(obs.len(), 9);
+        for (entry, hour) in obs.iter().zip([15, 12, 19, 12, 13, 15, 15, 12, 12]) {
+            assert_eq!(
+                entry.observed_at.as_ref(),
+                Some(&format!("2026-12-27T{hour}:00:00+00:00"))
+            );
+        }
     }
 
     #[test]

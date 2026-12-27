@@ -834,12 +834,23 @@ mod tests {
     fn fire_alert_uses_fire_metadata_for_transmitted_zones() {
         let xml = CAP_WARNING
             .replace(".SV.W.", ".FW.W.")
-            .replace("KYC047", "MEZ101");
+            .replace("KYC047", "MEZ101")
+            .replace("</alert>", r#"<info>
+              <expires>2026-03-16T03:00:00Z</expires>
+              <parameter><valueName>VTEC</valueName><value>/O.NEW.KPAH.SV.W.0042.260316T0203Z-260316T0300Z/</value></parameter>
+              <area><geocode><valueName>UGC</valueName><value>MEZ101</value></geocode></area>
+            </info></alert>"#);
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
         let result = parse_cap_body_with_issues(&xml, &plan, Some(Utc::now()));
         let event = result.body.as_ref().unwrap().as_vtec_event().unwrap();
         assert_eq!(
             event.segments[0].ugc_sections[0].zones["ME"][0].name,
+            Some("Quebec-Maine Borderlands")
+        );
+        assert_eq!(event.segments[1].ugc_sections[0].zones["ME"][0].name, None);
+        let explicit = crate::parse_ugc_sections("MEF101-161500-", Utc::now());
+        assert_eq!(
+            explicit[0].fire_zones["ME"][0].name,
             Some("Quebec-Maine Borderlands")
         );
     }

@@ -70,15 +70,14 @@ def write_zones(zones):
     """Keep legacy public and marine codes, and publish fire lookups separately."""
     # A missing public zone must never get a fire-zone name from a shared identifier.
     base = OUTPUT.parents[2] / "emwin-parser/data"
-    public = base / "ugc_zones.json"
-    # Preserve the original metadata for existing codes and retired districts.
-    catalog = json.loads(public.read_text())
-    for code, entry in zones["public"].items():
-        catalog.setdefault(code, entry)
-    public.write_text(json.dumps(dict(sorted(catalog.items())), indent=2, ensure_ascii=False) + "\n")
-    # Fire identifiers use the same Z prefix in transmitted forecasts.
-    fire = base / "ugc_fire_zones.json"
-    fire.write_text(json.dumps(dict(sorted(zones["fire"].items())), indent=2, ensure_ascii=False) + "\n")
+    for kind, filename in (("public", "ugc_zones.json"), ("fire", "ugc_fire_zones.json")):
+        # Keep retired codes for replay without mixing the two namespaces.
+        path = base / filename
+        # The checked-in catalogs also contain codes absent from the current release.
+        catalog = json.loads(path.read_text())
+        for code, entry in zones[kind].items():
+            catalog.setdefault(code, entry)
+        path.write_text(json.dumps(dict(sorted(catalog.items())), indent=2, ensure_ascii=False) + "\n")
 
 
 def main():
