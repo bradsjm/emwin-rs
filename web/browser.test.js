@@ -78,6 +78,20 @@ beforeAll(async () => {
               },
         )
       if (route === '/v1/incidents') return Response.json({ items: [incident] })
+      if (dense && /^\/v1\/products\/\d+$/.test(route))
+        return Response.json({
+          product: {
+            product_id: Number(path),
+            filename: 'LSROUN.txt',
+            source_timestamp_utc: 1750000000,
+            product_json: {
+              artifact: {
+                kind: 'lsr',
+                data: { reports: [{ event_text: 'Hail', city: 'Norman', state: 'OK' }] },
+              },
+            },
+          },
+        })
       if (route === '/v1/products/3')
         return Response.json({
           product: {
@@ -166,7 +180,7 @@ beforeAll(async () => {
         return Response.json({
           features: Array.from({ length: 1001 }, (_, i) => ({
             type: 'Feature',
-            id: 'lsr_bulletin:' + i + ':0',
+            id: 'lsr_bulletin:' + (i + 1) + ':0',
             geometry: { type: 'Point', coordinates: [-98 + (i % 20) / 50, 35.2 + Math.floor(i / 20) / 50] },
             properties: {
               product_id: i + 1,
@@ -357,6 +371,9 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'Archive unavailable')
   await see(p, 'Stale data')
   await see(p, 'Tornado warning')
+  await p.reload()
+  await see(p, 'Weather layers unavailable.')
+  expect(await p.locator('#workspace').innerText()).not.toContain('0 in view')
   archiveError = false
   await click(p, 'Retry')
   await see(p, 'Tornado warning')
@@ -389,9 +406,17 @@ test('year-qualified timeline cursor, historical cutoff, binary source and keybo
   await click(p, 'Earlier bulletin')
   await see(p, 'Bulletin 1 of 2')
   await click(p, 'Window')
-  await p.locator('.clockmenu').waitFor()
-  await p.keyboard.press('Escape')
+  const field = p.getByLabel('Data cutoff in UTC')
+  const paused = new URL(p.url()).searchParams.get('at')
+  await field.fill('2025-06-16T12:00')
+  await field.press('Escape')
   await p.locator('.clock:focus').waitFor()
+  expect(new URL(p.url()).searchParams.get('at')).toBe(paused)
+  await click(p, 'Window')
+  await field.fill('2025-06-16T12:00')
+  await field.press('Enter')
+  await p.locator('.clock:focus').waitFor()
+  expect(Number(new URL(p.url()).searchParams.get('at'))).toBe(Date.parse('2025-06-16T12:00Z'))
   await see(p, 'Bulletin 1 of 2')
   await click(p, 'Later bulletin')
   await click(p, 'Issues')
@@ -447,6 +472,7 @@ test('truncated links, bounded dense reports, request timeouts and HTML gateway 
     await points.first().click()
     await see(p, 'Storm reports ·')
     await p.locator('.item').first().click()
+    await see(p, 'Selected report · Hail')
     await click(p, 'Back')
     await see(p, 'Storm reports ·')
     stall = true

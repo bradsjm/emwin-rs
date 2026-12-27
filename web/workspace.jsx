@@ -498,7 +498,7 @@ export function Incident({
     [mapped, segments],
   )
   // Search the coverage envelope, independently of hidden layers and map filters.
-  const envelope = shapes.length && L.geoJSON(shapes).getBounds()
+  const envelope = shapes.length ? L.geoJSON(shapes).getBounds() : null
   // Require a positive report envelope for single stations and axis-aligned tracks.
   const box = envelope && boundsOf(envelope)
   // Point and axis-aligned bounds otherwise fail the archive's range check.
@@ -610,7 +610,7 @@ export function Incident({
           )}
           {tab === 'timeline' &&
             (!timeline.data ? (
-              <Pending state={timeline} />
+              !waiting && <Pending state={timeline} />
             ) : (
               <>
                 <div class="row caption">
@@ -691,12 +691,12 @@ export function Incident({
                 timeline.data ? (
                   <p>No linked bulletin.</p>
                 ) : (
-                  <Pending state={timeline} />
+                  !waiting && <Pending state={timeline} />
                 )
               ) : source.data ? (
                 <Issues issues={source.data.product.product_json.issues} />
               ) : (
-                <Pending state={source} />
+                !waiting && <Pending state={source} />
               )}
             </div>
           )}

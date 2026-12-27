@@ -664,6 +664,8 @@ progress {
 .warning {
   left: 18px;
   top: 70px;
+  max-height: calc(100% - 152px);
+  overflow: auto;
   max-width: min(440px, calc(100% - 90px));
 }
 .warning button,
@@ -1153,8 +1155,8 @@ pre {
   .warning {
     left: 10px;
     top: 56px;
-    max-height: calc(100% - 65px);
-    overflow: auto;
+    max-height: calc(100% - 117px);
+    padding: 4px 8px;
   }
   .docktitle {
     padding: 5px 14px;

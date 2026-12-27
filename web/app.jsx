@@ -119,15 +119,24 @@ function TimeBar({ lead, minutes, change, end, q }) {
             key={q.at || 'live'}
             defaultValue={new Date(end).toISOString().slice(0, 16)}
             max={new Date(now()).toISOString().slice(0, 16)}
+            onFocus={(e) => {
+              e.currentTarget.dataset.initial = e.currentTarget.value
+            }}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') e.currentTarget.blur()
+              // Escape discards the draft before removing the focused field.
+              if (e.key === 'Escape') e.currentTarget.value = e.currentTarget.dataset.initial
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                e.currentTarget.blur()
+                set(false)
+              }
             }}
             onBlur={(e) => {
-              // Leave the live clock running if the operator made no edit.
+              // Compare with the value on focus, not a later refresh of the live clock.
               const field = e.currentTarget
-              if (field.value && field.validity.valid && field.value !== field.defaultValue)
+              if (field.value && field.validity.valid && field.value !== field.dataset.initial)
                 change({ at: String(Date.parse(field.value + 'Z')) })
-              else field.value = field.defaultValue
+              else if (field.value !== field.defaultValue) field.value = field.defaultValue
             }}
           />
           <input
@@ -552,7 +561,9 @@ function App() {
                       )
                       .join(', ') + ': '}
                   {errors[0][1]} <button onClick={reload}>Retry</button>
-                  {!demo && <button onClick={switchSource}>Switch to demo</button>}
+                  {!demo && data.stamps && !Object.keys(data.stamps).length && (
+                    <button onClick={switchSource}>Switch to demo</button>
+                  )}
                 </div>
               )}
               {!!region?.caps.length && <div>Cell limit reached: {region.caps.join(', ')}.</div>}

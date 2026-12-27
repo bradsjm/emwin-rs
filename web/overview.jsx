@@ -72,6 +72,7 @@ export function switchSource() {
   const next = new URL(location.href)
   for (const field of [
     'product',
+    'incident',
     'feature',
     'step',
     'tab',
@@ -226,12 +227,17 @@ export function FeatureRow({ f, areas, open, end }) {
   )
 }
 // Incrementally mount short pages rather than thousands of offscreen items.
-export function Rows({ rows, open, areas, end }) {
+export function Rows({ rows, open, areas, end, unavailable }) {
   // Keep keyboard focus on the paging controls across updates.
   const [index, set] = useState(0)
   // Clamp when the visible viewport loses features.
   const offset = Math.max(0, Math.min(index, Math.floor((rows.length - 1) / 30) * 30))
-  if (!rows.length) return <p class="empty">No matching features in this view.</p>
+  if (!rows.length)
+    return (
+      <p class="empty">
+        {unavailable ? 'Weather layers unavailable.' : 'No matching features in this view.'}
+      </p>
+    )
   return (
     <>
       {rows.slice(offset, offset + 30).map((f) => (
@@ -310,12 +316,26 @@ export function Activity({
       </p>
     )
 
+  // Never interpret an unavailable layer as evidence of no weather.
+  const missing = (...ids) =>
+    snapshot.errors.some(
+      ([path, , stamp]) =>
+        !stamp && path.startsWith('layers/') && (!ids.length || ids.includes(path.slice(7))),
+    )
+  // Match the same layer dependencies for both the activity and hotspot panels.
+  function unavailable(feed) {
+    if (feed === 'all') return missing()
+    if (feed === 'incidents') return missing('warnings', 'watches')
+    if (feed === 'guidance') return missing('ero', 'mcd', 'spc_outlook')
+    if (feed === 'severe') return missing('warnings', 'watches', 'lsr')
+    return missing(feed)
+  }
   if (cluster)
     return (
       <>
         <Subhead heading="Activity" back={back} close={close} />
-        <h2 class="pad">Storm reports · {cluster.length}</h2>
-        <Rows {...{ rows: cluster, open, areas, end }} />
+        <h2 class="pad">Storm reports{cluster.length ? ' · ' + cluster.length : ''}</h2>
+        <Rows unavailable={unavailable('lsr')} {...{ rows: cluster, open, areas, end }} />
       </>
     )
   if (q.cell)
@@ -333,6 +353,7 @@ export function Activity({
             <h3 class="insetTitle">{heading}</h3>
             <Rows
               {...{ open, areas, end }}
+              unavailable={unavailable(['incidents', 'lsr', 'guidance'][n])}
               rows={rows.filter((f) =>
                 n === 0
                   ? f.properties.incident
@@ -421,21 +442,24 @@ export function Activity({
               incidents with wind of at least 70 mph or hail of at least 2 in.
             </p>
           )}
-          <div class="row caption">
-            <span>
-              {tab === 'watches'
-                ? countOf(filtered.length, 'watch', 'watches')
-                : tab === 'severe'
-                  ? countOf(filtered.length, 'severe wind or hail feature')
-                  : filtered.length + ' in view'}
-              {hasFilters && ' · Filtered'}
-            </span>
-            <button onClick={() => change({ order: q.order ? null : 'old' })}>
-              <Icon icon={ListFilter} size={14} />
-              {q.order ? 'Oldest first' : 'Latest first'}
-            </button>
-          </div>
+          {(filtered.length > 0 || !unavailable(tab)) && (
+            <div class="row caption">
+              <span>
+                {tab === 'watches'
+                  ? countOf(filtered.length, 'watch', 'watches')
+                  : tab === 'severe'
+                    ? countOf(filtered.length, 'severe wind or hail feature')
+                    : filtered.length + ' in view'}
+                {hasFilters && ' · Filtered'}
+              </span>
+              <button onClick={() => change({ order: q.order ? null : 'old' })}>
+                <Icon icon={ListFilter} size={14} />
+                {q.order ? 'Oldest first' : 'Latest first'}
+              </button>
+            </div>
+          )}
           <Rows
+            unavailable={unavailable(tab)}
             key={tab + q.order}
             {...{ open, areas, end }}
             rows={q.order ? filtered.reverse() : filtered}
