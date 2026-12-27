@@ -16,7 +16,7 @@ use crate::body::vtec_events::{
 };
 use crate::{
     GeoBounds, GeoPoint, LatLonPolygon, ProductParseIssue, TimeMotLocEntry, UgcSection,
-    WindHailEntry, parse_ugc_sections_with_issues, parse_wind_hail_entries_with_issues,
+    WindHailEntry, parse_wind_hail_entries_with_issues,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -200,6 +200,16 @@ pub(crate) enum BodyQcRuleId {
 pub(crate) struct BodyExtractionPlan {
     pub(crate) extractors: &'static [BodyExtractorId],
     pub(crate) qc_rules: &'static [BodyQcRuleId],
+    /// Interpret transmitted Z codes using the fire-weather catalog.
+    fire_weather: bool,
+}
+
+impl BodyExtractionPlan {
+    /// Keep the source forecast kind when deriving a plan from catalog policy.
+    pub(crate) fn for_pil(mut self, pil: &str) -> Self {
+        self.fire_weather = pil == "FWF";
+        self
+    }
 }
 
 /// Input-format hint for plan-driven body parsing.
@@ -242,6 +252,7 @@ pub(crate) fn body_extraction_plan(extractors: &'static [BodyExtractorId]) -> Bo
     BodyExtractionPlan {
         extractors,
         qc_rules,
+        fire_weather: false,
     }
 }
 
@@ -288,7 +299,7 @@ pub(crate) fn enrich_body_from_plan_with_format(
     for extractor in plan.extractors {
         match extractor {
             BodyExtractorId::VtecEvents => apply_vtec_events_extractor(&mut state, &context),
-            BodyExtractorId::Ugc => apply_ugc_extractor(&mut state, &context),
+            BodyExtractorId::Ugc => apply_ugc_extractor(&mut state, &context, plan.fire_weather),
             BodyExtractorId::LatLon => apply_latlon_extractor(&mut state, &context),
             BodyExtractorId::TimeMotLoc => apply_time_mot_loc_extractor(&mut state, &context),
             BodyExtractorId::WindHail => apply_wind_hail_extractor(&mut state, &context),
@@ -324,10 +335,17 @@ fn apply_vtec_events_extractor(
     state.issues.extend(issues);
 }
 
-fn apply_ugc_extractor(state: &mut BodyExtractionState, context: &BodyExtractionContext<'_>) {
+/// Resolve geographic names in the namespace selected by the forecast catalog.
+fn apply_ugc_extractor(
+    state: &mut BodyExtractionState,
+    context: &BodyExtractionContext<'_>,
+    fire_weather: bool,
+) {
     match context.reference_time {
         Some(reference_time) => {
-            let (parsed, issues) = parse_ugc_sections_with_issues(context.text, reference_time);
+            // Keep the Z identity for public search even when the metadata comes from fire zones.
+            let (parsed, issues) =
+                super::ugc::parse_sections(context.text, reference_time, fire_weather);
             if !parsed.is_empty() {
                 state.generic_body.ugc = Some(parsed);
                 state.has_generic_content = true;

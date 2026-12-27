@@ -105,7 +105,7 @@ fn body_extraction_plan_for_policy(
     match policy.body_behavior {
         TextProductBodyBehavior::Never => None,
         TextProductBodyBehavior::Catalog => {
-            Some(crate::body::body_extraction_plan(policy.extractors))
+            Some(crate::body::body_extraction_plan(policy.extractors).for_pil(policy.pil))
         }
     }
 }

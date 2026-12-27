@@ -94,7 +94,12 @@ impl UgcClass {
 }
 
 impl UgcSection {
-    pub(crate) fn from_codes(codes: Vec<UgcCode>, expires: DateTime<Utc>) -> Self {
+    /// Resolve the correct zone catalog without changing transmitted codes.
+    pub(crate) fn from_codes(
+        codes: Vec<UgcCode>,
+        expires: DateTime<Utc>,
+        fire_weather: bool,
+    ) -> Self {
         let mut counties = BTreeMap::new();
         let mut zones = BTreeMap::new();
         let mut fire_zones = BTreeMap::new();
@@ -109,7 +114,16 @@ impl UgcSection {
                         .push(build_area(&code, Some(ugc_county_entry)));
                 }
                 UgcClass::Zone | UgcClass::Unknown => {
-                    let bucket = if is_marine_zone_state(&code.state) {
+                    // Marine Z codes retain their own bucket and public metadata.
+                    let marine = is_marine_zone_state(&code.state);
+                    // Fire forecasts change the lookup, not the transmitted Z identifier.
+                    let lookup = if fire_weather && !marine {
+                        crate::data::fire_zone_entry
+                    } else {
+                        ugc_zone_entry
+                    };
+                    // Keep the same keys in summaries, filters and storage.
+                    let bucket = if marine {
                         &mut marine_zones
                     } else {
                         &mut zones
@@ -117,10 +131,11 @@ impl UgcSection {
                     bucket
                         .entry(code.state.clone())
                         .or_insert_with(Vec::new)
-                        .push(build_area(&code, Some(ugc_zone_entry)));
+                        .push(build_area(&code, Some(lookup)));
                 }
                 UgcClass::FireZone => {
-                    let area = build_area(&code, None);
+                    // Explicit fire-zone codes use the same catalog as fire forecasts.
+                    let area = build_area(&code, Some(crate::data::fire_zone_entry));
                     fire_zones
                         .entry(code.state)
                         .or_insert_with(Vec::new)
@@ -150,12 +165,14 @@ fn build_area(
     code: &UgcCode,
     lookup: Option<fn(&str) -> Option<&'static crate::data::UgcLocationEntry>>,
 ) -> UgcArea {
-    let canonical = format!(
-        "{}{}{:03}",
-        code.state,
-        code.geoclass.as_char(),
-        code.number
-    );
+    // The fire GIS edition uses Z codes even for explicit F input.
+    let class = if code.geoclass == UgcClass::FireZone {
+        'Z'
+    } else {
+        code.geoclass.as_char()
+    };
+    // Only the metadata key changes, not the original class.
+    let canonical = format!("{}{}{:03}", code.state, class, code.number);
     let entry = lookup.and_then(|lookup| lookup(&canonical));
 
     // Wildcard 000 names a whole region. Its catalog placeholder (0, 0) is not a location.
@@ -198,11 +215,20 @@ pub fn parse_ugc_sections_with_issues(
     text: &str,
     valid_time: DateTime<Utc>,
 ) -> (Vec<UgcSection>, Vec<ProductParseIssue>) {
+    parse_sections(text, valid_time, false)
+}
+
+/// Select metadata at the segment boundary, before constructing any UGC areas.
+pub(super) fn parse_sections(
+    text: &str,
+    valid_time: DateTime<Utc>,
+    fire_weather: bool,
+) -> (Vec<UgcSection>, Vec<ProductParseIssue>) {
     let mut sections = Vec::new();
     let mut issues = Vec::new();
 
     for candidate in extract_ugc_candidates(text) {
-        match parse_ugc_capture(&candidate, valid_time) {
+        match parse_ugc_capture(&candidate, valid_time, fire_weather) {
             Ok(section) => sections.push(section),
             Err(issue) => issues.push(issue),
         }
@@ -340,9 +366,11 @@ fn extract_expiration(text: &str) -> Option<(String, String)> {
     Some((code_block.to_string(), expire_code.to_string()))
 }
 
+/// Decode a compact UGC block with the enclosing product's zone policy.
 fn parse_ugc_capture(
     text: &str,
     valid_time: DateTime<Utc>,
+    fire_weather: bool,
 ) -> Result<UgcSection, ProductParseIssue> {
     let (code_block, expire_code) = extract_expiration(text).ok_or_else(|| {
         ProductParseIssue::new(
@@ -370,7 +398,7 @@ fn parse_ugc_capture(
         )
     })?;
 
-    Ok(UgcSection::from_codes(codes, expires))
+    Ok(UgcSection::from_codes(codes, expires, fire_weather))
 }
 
 fn expand_ugc_block(block: &str) -> Option<Vec<UgcCode>> {

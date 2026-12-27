@@ -10,8 +10,8 @@ use crate::body::time_mot_loc::parse_time_mot_loc_entries_for_office_with_issues
 use crate::body::vtec::has_vtec_candidate;
 use crate::{
     GeoPoint, HvtecCode, LatLonPolygon, ProductParseIssue, TimeMotLocEntry, UgcSection, VtecCode,
-    WindHailEntry, parse_hvtec_codes_with_issues, parse_ugc_sections_with_issues,
-    parse_vtec_codes_with_issues, parse_wind_hail_entries_with_issues, polygon_bounds,
+    WindHailEntry, parse_hvtec_codes_with_issues, parse_vtec_codes_with_issues,
+    parse_wind_hail_entries_with_issues, polygon_bounds,
 };
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -64,8 +64,11 @@ pub(crate) fn parse_vtec_event_body_with_issues(
         let mut qc_context = VtecSegmentQcContext::default();
         let ugc_sections = match reference_time {
             Some(reference_time) => {
-                let (parsed, mut parse_issues) =
-                    parse_ugc_sections_with_issues(&raw_segment, reference_time);
+                let (parsed, mut parse_issues) = super::ugc::parse_sections(
+                    &raw_segment,
+                    reference_time,
+                    vtec.iter().any(|c| c.phenomena == "FW"),
+                );
                 segment_issues.append(&mut parse_issues);
                 parsed
             }

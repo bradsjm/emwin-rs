@@ -162,6 +162,16 @@ pub fn ugc_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
         .map(|index| &ugc::zone_catalog()[index])
 }
 
+/// Look up fire metadata without borrowing public-zone positions.
+pub(crate) fn fire_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
+    // Fire metadata is sorted by its published Z code.
+    let catalog = ugc::fire_catalog();
+    catalog
+        .binary_search_by_key(&code, |entry| entry.code)
+        .ok()
+        .map(|index| &catalog[index])
+}
+
 /// Looks up a WMO office entry by ICAO code.
 ///
 /// Both three-letter and four-letter forms are accepted. Four-letter NWS identifiers are
@@ -229,7 +239,9 @@ pub(crate) fn body_extraction_plan_for_entry(
 ) -> Option<BodyExtractionPlan> {
     match entry.body_behavior {
         TextProductBodyBehavior::Never => None,
-        TextProductBodyBehavior::Catalog => Some(body_extraction_plan(entry.extractors)),
+        TextProductBodyBehavior::Catalog => {
+            Some(body_extraction_plan(entry.extractors).for_pil(entry.pil))
+        }
     }
 }
 

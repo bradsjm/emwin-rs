@@ -51,6 +51,46 @@ fn river_cancellation_needs_no_storm_polygon() {
 }
 
 #[test]
+fn fire_and_public_zone_metadata_follow_the_forecast_kind() {
+    let forecast = |pil: &str, codes: &str| {
+        let prefix = if pil == "FWF" { "FN" } else { "FP" };
+        let raw = format!("000\n{prefix}US51 KCAR 271200\n{pil}CAR\n\n{codes}-281200-\n");
+        enrich_product(&format!("{pil}CAR.TXT"), raw.as_bytes())
+    };
+    let fw = forecast(
+        "FWF",
+        "MEZ101-102-103-105-106-108-112-113-114-UTZ478>484-488-489-492>498-GAZ216>219-238>241-SCZ147>152",
+    );
+    let quality = fw.extraction_quality();
+    assert_eq!(
+        (quality.ugc_identifiers, quality.unknown_ugc_identifiers),
+        (39, 0)
+    );
+    let area = |product: emwin_parser::ProductEnrichment, state: &str| {
+        let section = &product
+            .body
+            .as_ref()
+            .unwrap()
+            .as_generic()
+            .unwrap()
+            .ugc
+            .as_ref()
+            .unwrap()[0];
+        assert!(section.fire_zones.is_empty());
+        section.zones[state][0].clone()
+    };
+    let maine = area(fw, "ME");
+    assert_eq!(
+        (maine.id, maine.name, maine.lat),
+        (101, Some("Quebec-Maine Borderlands"), Some(46.6925))
+    );
+    assert_eq!(area(forecast("ZFP", "MEZ101"), "ME").name, None);
+    let akq = forecast("ZFP", "VAZ528>531");
+    assert_eq!(akq.extraction_quality().unknown_ugc_identifiers, 0);
+    assert_eq!(area(akq, "VA").name, Some("Isle of Wight"));
+}
+
+#[test]
 fn classifies_partial_unknown_ugc_fixture() {
     let enrichment = enrich_product("RFWBOI.TXT", UNKNOWN_UGC_FIXTURE);
     let quality = enrichment.extraction_quality();

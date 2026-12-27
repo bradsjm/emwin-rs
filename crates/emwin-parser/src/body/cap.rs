@@ -351,7 +351,14 @@ fn project_cap_alert(
 
         for (area_index, area) in areas.into_iter().enumerate() {
             let description = area.description.clone();
-            let ugc_sections = project_ugc(&area, expires, reference_time, &mut issues);
+            // Fire weather uses a distinct zone map within each CAP information block.
+            let ugc_sections = project_ugc(
+                &area,
+                expires,
+                reference_time,
+                vtec_codes.iter().any(|c| c.phenomena == "FW"),
+                &mut issues,
+            );
             let polygons = project_polygons(&area, &mut issues);
             let mut segment_index = None;
 
@@ -450,10 +457,12 @@ fn project_vtec(info: &CapInfo, issues: &mut Vec<ProductParseIssue>) -> Vec<Vtec
     codes
 }
 
+/// Project source geocodes with their information block's zone policy.
 fn project_ugc(
     area: &CapArea,
     expires: Option<DateTime<Utc>>,
     reference_time: Option<DateTime<Utc>>,
+    fire_weather: bool,
     issues: &mut Vec<ProductParseIssue>,
 ) -> Vec<UgcSection> {
     let Some(expires) = expires.or(reference_time) else {
@@ -489,7 +498,7 @@ fn project_ugc(
     if codes.is_empty() {
         Vec::new()
     } else {
-        vec![UgcSection::from_codes(codes, expires)]
+        vec![UgcSection::from_codes(codes, expires, fire_weather)]
     }
 }
 
@@ -820,6 +829,20 @@ mod tests {
         </area>
     </info>
 </alert>"#;
+
+    #[test]
+    fn fire_alert_uses_fire_metadata_for_transmitted_zones() {
+        let xml = CAP_WARNING
+            .replace(".SV.W.", ".FW.W.")
+            .replace("KYC047", "MEZ101");
+        let plan = crate::body::body_extraction_plan(FULL_PLAN);
+        let result = parse_cap_body_with_issues(&xml, &plan, Some(Utc::now()));
+        let event = result.body.as_ref().unwrap().as_vtec_event().unwrap();
+        assert_eq!(
+            event.segments[0].ugc_sections[0].zones["ME"][0].name,
+            Some("Quebec-Maine Borderlands")
+        );
+    }
 
     #[test]
     fn cap_warning_projects_to_vtec_body() {

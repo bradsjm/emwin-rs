@@ -7,6 +7,7 @@
 
 import hashlib
 import io
+import json
 import re
 import urllib.request
 import zipfile
@@ -62,16 +63,40 @@ def records(source, digest):
                     raise ValueError((source, code))
                 # Fire zones use the same code format in their own namespace.
                 key = ("fire/" if stem.startswith("fz") else "") + code
-                yield key, shape(item.shape)
+                yield key, shape(item.shape), row
+
+
+def write_zones(zones):
+    """Keep legacy public and marine codes, and publish fire lookups separately."""
+    # A missing public zone must never get a fire-zone name from a shared identifier.
+    base = OUTPUT.parents[2] / "emwin-parser/data"
+    public = base / "ugc_zones.json"
+    # Preserve the original metadata for existing codes and retired districts.
+    catalog = json.loads(public.read_text())
+    for code, entry in zones["public"].items():
+        catalog.setdefault(code, entry)
+    public.write_text(json.dumps(dict(sorted(catalog.items())), indent=2, ensure_ascii=False) + "\n")
+    # Fire identifiers use the same Z prefix in transmitted forecasts.
+    fire = base / "ugc_fire_zones.json"
+    fire.write_text(json.dumps(dict(sorted(zones["fire"].items())), indent=2, ensure_ascii=False) + "\n")
 
 
 def main():
     """Merge split districts and preserve islands and holes at display precision."""
     # Some counties have more than one forecast office or source record.
     regions = {}
+    # NWS publishes one point per part. Keep the first published point for a split district.
+    zones = {"public": {}, "fire": {}}
     for source, digest in SOURCES.items():
-        for key, geometry in records(source, digest):
+        for key, geometry, row in records(source, digest):
+            if source.startswith(("WSOM/z_", "WSOM/fz")):
+                # The two editions have separate names and representative locations.
+                catalog = zones["fire" if key.startswith("fire/") else "public"]
+                catalog.setdefault(key.removeprefix("fire/"), {
+                    "name": row.NAME, "latitude": row.LAT, "longitude": row.LON,
+                })
             regions.setdefault(key, []).append(shapely.make_valid(geometry))
+    write_zones(zones)
     OUTPUT.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(OUTPUT, "w") as output:
         for key, parts in sorted(regions.items()):

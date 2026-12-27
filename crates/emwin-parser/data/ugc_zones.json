@@ -2044,6 +2044,16 @@
     "latitude": 35.9775,
     "longitude": -92.7213
   },
+  "ARZ119": {
+    "name": "Northern Crawford",
+    "latitude": 35.6812,
+    "longitude": -94.2435
+  },
+  "ARZ120": {
+    "name": "Northern Franklin",
+    "latitude": 35.6735,
+    "longitude": -93.8358
+  },
   "ARZ121": {
     "name": "Southern Johnson County",
     "latitude": 35.4736,
@@ -2058,6 +2068,11 @@
     "name": "Southeast Van Buren County",
     "latitude": 35.5067,
     "longitude": -92.4247
+  },
+  "ARZ129": {
+    "name": "North and Central Sebastian",
+    "latitude": 35.2592,
+    "longitude": -94.254
   },
   "ARZ130": {
     "name": "Western and Northern Logan County",
@@ -2099,6 +2114,16 @@
     "latitude": 36.0493,
     "longitude": -92.8685
   },
+  "ARZ219": {
+    "name": "Southern Crawford",
+    "latitude": 35.4943,
+    "longitude": -94.2424
+  },
+  "ARZ220": {
+    "name": "Central and Southern Franklin",
+    "latitude": 35.4389,
+    "longitude": -93.9156
+  },
   "ARZ221": {
     "name": "Johnson County Higher Elevations",
     "latitude": 35.6552,
@@ -2113,6 +2138,11 @@
     "name": "Van Buren County Higher Elevations",
     "latitude": 35.6487,
     "longitude": -92.5994
+  },
+  "ARZ229": {
+    "name": "Southern Sebastian",
+    "latitude": 35.0385,
+    "longitude": -94.3278
   },
   "ARZ230": {
     "name": "Southern and Eastern Logan County",
@@ -2544,6 +2574,26 @@
     "latitude": 33.6107,
     "longitude": -110.4548
   },
+  "AZZ570": {
+    "name": "Lake Mead - AZ side",
+    "latitude": 36.1004,
+    "longitude": -114.1643
+  },
+  "AZZ571": {
+    "name": "Lake Mohave - AZ side",
+    "latitude": 35.3682,
+    "longitude": -114.5437
+  },
+  "AZZ575": {
+    "name": "Hualapai Mountains",
+    "latitude": 34.9704,
+    "longitude": -113.8737
+  },
+  "AZZ576": {
+    "name": "Northwest Deserts",
+    "latitude": 35.1924,
+    "longitude": -113.8469
+  },
   "CAZ000": {
     "name": "Any County",
     "latitude": 0.0,
@@ -2808,6 +2858,251 @@
     "name": "Southern Lake County",
     "latitude": 38.9779,
     "longitude": -122.7022
+  },
+  "CAZ116": {
+    "name": "Northwestern and Central Trinity",
+    "latitude": 40.8143,
+    "longitude": -123.1391
+  },
+  "CAZ117": {
+    "name": "Northeastern Trinity",
+    "latitude": 41.0494,
+    "longitude": -122.7321
+  },
+  "CAZ118": {
+    "name": "Western Lake",
+    "latitude": 39.0912,
+    "longitude": -122.9217
+  },
+  "CAZ119": {
+    "name": "Southwestern Lake",
+    "latitude": 38.8578,
+    "longitude": -122.7434
+  },
+  "CAZ120": {
+    "name": "Eastern Lake",
+    "latitude": 38.9668,
+    "longitude": -122.5648
+  },
+  "CAZ121": {
+    "name": "Western Shasta County Mountains Above 3000 ft",
+    "latitude": 40.8407,
+    "longitude": -122.5361
+  },
+  "CAZ122": {
+    "name": "Western Shasta County Foothills Between 1000-3000 ft",
+    "latitude": 40.5427,
+    "longitude": -122.6689
+  },
+  "CAZ123": {
+    "name": "Shasta Lake Area and Interstate 5 Between 1000-3000 ft",
+    "latitude": 40.9047,
+    "longitude": -122.1971
+  },
+  "CAZ124": {
+    "name": "South-Central Shasta County Including Redding Metro",
+    "latitude": 40.5279,
+    "longitude": -122.3164
+  },
+  "CAZ125": {
+    "name": "Eastern Shasta County Foothills Between 1000-3000 ft",
+    "latitude": 40.5996,
+    "longitude": -121.9693
+  },
+  "CAZ126": {
+    "name": "Eastern Shasta County Mountains and Southern Cascades Above 3000 ft",
+    "latitude": 40.8336,
+    "longitude": -121.8099
+  },
+  "CAZ127": {
+    "name": "Burney Basin",
+    "latitude": 40.8707,
+    "longitude": -121.5216
+  },
+  "CAZ128": {
+    "name": "Lassen Volcanic National Park",
+    "latitude": 40.4947,
+    "longitude": -121.3968
+  },
+  "CAZ129": {
+    "name": "Sierra Nevada of Tehama-Butte-Plumas Counties Between 1000-3000 ft",
+    "latitude": 39.9556,
+    "longitude": -121.6755
+  },
+  "CAZ130": {
+    "name": "Sierra Nevada of Tehama-Butte-Plumas Counties Above 3000 ft",
+    "latitude": 40.0511,
+    "longitude": -121.2641
+  },
+  "CAZ131": {
+    "name": "Northern Motherlode Between 1000-3000 ft",
+    "latitude": 39.2082,
+    "longitude": -121.0657
+  },
+  "CAZ132": {
+    "name": "Sierra Nevada of Yuba-Sierra-Nevada-Placer Counties Between 3000-5000 ft Including Interstate 80",
+    "latitude": 39.3162,
+    "longitude": -120.7989
+  },
+  "CAZ133": {
+    "name": "Sierra Nevada of Sierra-Nevada-Placer Counties Above 5000 ft Including Interstate 80",
+    "latitude": 39.3708,
+    "longitude": -120.5456
+  },
+  "CAZ134": {
+    "name": "Central Motherlode Between 1000-3000 ft",
+    "latitude": 38.6559,
+    "longitude": -120.7969
+  },
+  "CAZ135": {
+    "name": "Sierra Nevada of El Dorado and Amador Counties Between 3000-5000 ft Including Highway 50",
+    "latitude": 38.7114,
+    "longitude": -120.5231
+  },
+  "CAZ136": {
+    "name": "Sierra Nevada of El Dorado-Amador-Northern Alpine Counties Above 5000 ft Including Highway 50",
+    "latitude": 38.735,
+    "longitude": -120.2142
+  },
+  "CAZ137": {
+    "name": "Southern Motherlode Between 1000-3000 ft",
+    "latitude": 38.0563,
+    "longitude": -120.4767
+  },
+  "CAZ138": {
+    "name": "Sierra Nevada of Calaveras and Tuolumne Counties Between 3000-5000 ft",
+    "latitude": 38.1073,
+    "longitude": -120.1833
+  },
+  "CAZ139": {
+    "name": "Sierra Nevada of Calaveras-Tuolumne-Southern Alpine Counties Above 5000 ft",
+    "latitude": 38.2942,
+    "longitude": -119.9423
+  },
+  "CAZ140": {
+    "name": "Tehama County Coast Range Above 3000 ft",
+    "latitude": 40.0306,
+    "longitude": -122.8401
+  },
+  "CAZ141": {
+    "name": "Western Tehama County Foothills Between 1000-3000 ft",
+    "latitude": 40.1332,
+    "longitude": -122.6858
+  },
+  "CAZ142": {
+    "name": "Northern Sacramento Valley in Tehama County",
+    "latitude": 40.0862,
+    "longitude": -122.2811
+  },
+  "CAZ143": {
+    "name": "Glenn and Colusa County Coast Range Above 3000 ft",
+    "latitude": 39.5708,
+    "longitude": -122.748
+  },
+  "CAZ144": {
+    "name": "Central Glenn County Including Interstate 5",
+    "latitude": 39.6135,
+    "longitude": -122.3587
+  },
+  "CAZ145": {
+    "name": "Eastern Glenn County",
+    "latitude": 39.5712,
+    "longitude": -122.0517
+  },
+  "CAZ146": {
+    "name": "Butte County Below 1000 ft",
+    "latitude": 39.5687,
+    "longitude": -121.723
+  },
+  "CAZ147": {
+    "name": "Western Glenn and Colusa County Foothills Between 1000-3000 ft",
+    "latitude": 39.347,
+    "longitude": -122.5152
+  },
+  "CAZ148": {
+    "name": "Central Colusa County Including Interstate 5",
+    "latitude": 39.1517,
+    "longitude": -122.2337
+  },
+  "CAZ149": {
+    "name": "Eastern Colusa County",
+    "latitude": 39.1808,
+    "longitude": -122.009
+  },
+  "CAZ150": {
+    "name": "Sutter and Yuba Counties Below 1000 ft",
+    "latitude": 39.0791,
+    "longitude": -121.561
+  },
+  "CAZ151": {
+    "name": "Capay Hills of Yolo County and Vaca Hills of Solano County",
+    "latitude": 38.627,
+    "longitude": -122.183
+  },
+  "CAZ152": {
+    "name": "Western Yolo County Including Capay Valley and Interstate 505",
+    "latitude": 38.7072,
+    "longitude": -122.0506
+  },
+  "CAZ153": {
+    "name": "Central Yolo and Northeast Solano Counties Including Woodland and Davis",
+    "latitude": 38.6295,
+    "longitude": -121.8183
+  },
+  "CAZ154": {
+    "name": "Sacramento Metro and Western El Dorado and Amador Counties",
+    "latitude": 38.5494,
+    "longitude": -121.2743
+  },
+  "CAZ155": {
+    "name": "Central Solano County Including Fairfield and Vacaville",
+    "latitude": 38.2515,
+    "longitude": -121.859
+  },
+  "CAZ156": {
+    "name": "Southwestern Solano County Including Vallejo",
+    "latitude": 38.1424,
+    "longitude": -122.0779
+  },
+  "CAZ157": {
+    "name": "Sacramento County Delta",
+    "latitude": 38.1743,
+    "longitude": -121.612
+  },
+  "CAZ158": {
+    "name": "San Joaquin County Delta",
+    "latitude": 38.0171,
+    "longitude": -121.479
+  },
+  "CAZ159": {
+    "name": "Central San Joaquin County Including Stockton Metro",
+    "latitude": 37.9975,
+    "longitude": -121.1567
+  },
+  "CAZ160": {
+    "name": "Tracy Triangle Below 1000 ft",
+    "latitude": 37.724,
+    "longitude": -121.4116
+  },
+  "CAZ161": {
+    "name": "Northeastern San Joaquin Valley Below 1000 ft",
+    "latitude": 37.9131,
+    "longitude": -120.6834
+  },
+  "CAZ162": {
+    "name": "Eastern Diablo Range Above 1000 ft",
+    "latitude": 37.3828,
+    "longitude": -121.355
+  },
+  "CAZ163": {
+    "name": "Western Stanislaus County Below 1000 ft Including Interstate 5",
+    "latitude": 37.4229,
+    "longitude": -121.1599
+  },
+  "CAZ164": {
+    "name": "Central Stanislaus County Including Modesto Metro",
+    "latitude": 37.6295,
+    "longitude": -120.8803
   },
   "CAZ300": {
     "name": "West Side Mountains north of 198",
@@ -3413,6 +3708,16 @@
     "name": "Chuckwalla Valley",
     "latitude": 33.8125,
     "longitude": -115.0182
+  },
+  "CAZ581": {
+    "name": "Owens Valley South",
+    "latitude": 36.1393,
+    "longitude": -117.8334
+  },
+  "CAZ582": {
+    "name": "Owens Valley North",
+    "latitude": 37.0209,
+    "longitude": -118.256
   },
   "COZ000": {
     "name": "Any County",
@@ -5528,6 +5833,46 @@
     "name": "Coastal Camden",
     "latitude": 30.8884,
     "longitude": -81.5544
+  },
+  "GAZ216": {
+    "name": "Inland Bryan",
+    "latitude": 32.0397,
+    "longitude": -81.4744
+  },
+  "GAZ217": {
+    "name": "Coastal Bryan",
+    "latitude": 31.8109,
+    "longitude": -81.1985
+  },
+  "GAZ218": {
+    "name": "Inland Chatham",
+    "latitude": 32.0778,
+    "longitude": -81.2262
+  },
+  "GAZ219": {
+    "name": "Coastal Chatham",
+    "latitude": 31.9394,
+    "longitude": -81.051
+  },
+  "GAZ238": {
+    "name": "Inland Liberty",
+    "latitude": 31.8505,
+    "longitude": -81.5342
+  },
+  "GAZ239": {
+    "name": "Coastal Liberty",
+    "latitude": 31.6639,
+    "longitude": -81.2056
+  },
+  "GAZ240": {
+    "name": "Inland McIntosh",
+    "latitude": 31.5278,
+    "longitude": -81.4877
+  },
+  "GAZ241": {
+    "name": "Coastal McIntosh",
+    "latitude": 31.4637,
+    "longitude": -81.3223
   },
   "GAZ250": {
     "name": "Northern Ware",
@@ -9498,6 +9843,56 @@
     "name": "Central Plaquemines",
     "latitude": 29.7668,
     "longitude": -89.9679
+  },
+  "LAZ091": {
+    "name": "Lower Plaquemines",
+    "latitude": 29.4298,
+    "longitude": -89.5898
+  },
+  "LAZ092": {
+    "name": "Central Jefferson",
+    "latitude": 29.7688,
+    "longitude": -90.1307
+  },
+  "LAZ093": {
+    "name": "Coastal Jefferson",
+    "latitude": 29.5828,
+    "longitude": -90.0534
+  },
+  "LAZ094": {
+    "name": "Upper Lafourche",
+    "latitude": 29.7437,
+    "longitude": -90.6258
+  },
+  "LAZ095": {
+    "name": "Lower Lafourche",
+    "latitude": 29.4097,
+    "longitude": -90.2759
+  },
+  "LAZ096": {
+    "name": "Upper Terrebonne",
+    "latitude": 29.6347,
+    "longitude": -90.8429
+  },
+  "LAZ097": {
+    "name": "Lower Terrebonne",
+    "latitude": 29.3947,
+    "longitude": -90.8859
+  },
+  "LAZ098": {
+    "name": "Upper St. Charles",
+    "latitude": 30.0242,
+    "longitude": -90.3663
+  },
+  "LAZ099": {
+    "name": "Central St. Charles",
+    "latitude": 29.9622,
+    "longitude": -90.3398
+  },
+  "LAZ100": {
+    "name": "Lower St. Charles",
+    "latitude": 29.8746,
+    "longitude": -90.3983
   },
   "LAZ141": {
     "name": "Northern Calcasieu",
@@ -14049,6 +14444,46 @@
     "latitude": 48.3713,
     "longitude": -98.0841
   },
+  "NDZ055": {
+    "name": "Northwest Ward",
+    "latitude": 48.6332,
+    "longitude": -102.0282
+  },
+  "NDZ056": {
+    "name": "Central and Southern Ward/Minot Area",
+    "latitude": 48.1544,
+    "longitude": -101.4621
+  },
+  "NDZ057": {
+    "name": "Western McLean",
+    "latitude": 47.6977,
+    "longitude": -101.8165
+  },
+  "NDZ058": {
+    "name": "Eastern McLean",
+    "latitude": 47.5483,
+    "longitude": -101.0018
+  },
+  "NDZ059": {
+    "name": "Western Morton",
+    "latitude": 46.8216,
+    "longitude": -101.6268
+  },
+  "NDZ060": {
+    "name": "Eastern Morton",
+    "latitude": 46.6244,
+    "longitude": -100.9809
+  },
+  "NDZ061": {
+    "name": "Western Sioux",
+    "latitude": 46.0377,
+    "longitude": -101.3918
+  },
+  "NDZ062": {
+    "name": "Eastern Sioux",
+    "latitude": 46.166,
+    "longitude": -100.7907
+  },
   "NEZ000": {
     "name": "Any County",
     "latitude": 0.0,
@@ -15168,6 +15603,16 @@
     "name": "Southern Clark County",
     "latitude": 35.5358,
     "longitude": -115.0222
+  },
+  "NVZ025": {
+    "name": "Lake Mead - NV side",
+    "latitude": 36.2015,
+    "longitude": -114.5111
+  },
+  "NVZ026": {
+    "name": "Lake Mohave - NV side",
+    "latitude": 35.5086,
+    "longitude": -114.7303
   },
   "NVZ030": {
     "name": "Humboldt County",
@@ -16508,6 +16953,46 @@
     "name": "McCurtain",
     "latitude": 34.115,
     "longitude": -94.7712
+  },
+  "OKZ154": {
+    "name": "Western Osage",
+    "latitude": 36.7052,
+    "longitude": -96.6728
+  },
+  "OKZ172": {
+    "name": "Northern Sequoyah",
+    "latitude": 35.6028,
+    "longitude": -94.7984
+  },
+  "OKZ176": {
+    "name": "Northern Le Flore",
+    "latitude": 35.2198,
+    "longitude": -94.6472
+  },
+  "OKZ254": {
+    "name": "Northeast Osage",
+    "latitude": 36.7337,
+    "longitude": -96.2122
+  },
+  "OKZ272": {
+    "name": "Central and Southern Sequoyah",
+    "latitude": 35.4583,
+    "longitude": -94.7399
+  },
+  "OKZ276": {
+    "name": "Central Le Flore",
+    "latitude": 34.9587,
+    "longitude": -94.685
+  },
+  "OKZ354": {
+    "name": "Southeast Osage",
+    "latitude": 36.3515,
+    "longitude": -96.2564
+  },
+  "OKZ376": {
+    "name": "Southern Le Flore",
+    "latitude": 34.6736,
+    "longitude": -94.7512
   },
   "ORZ000": {
     "name": "Any County",
@@ -18004,6 +18489,46 @@
     "latitude": -14.5384,
     "longitude": -168.161
   },
+  "PWZ001": {
+    "name": "Kayangel",
+    "latitude": 8.0745,
+    "longitude": 134.7146
+  },
+  "PWZ002": {
+    "name": "Melekeok",
+    "latitude": 7.5623,
+    "longitude": 134.5852
+  },
+  "PWZ003": {
+    "name": "Airai",
+    "latitude": 7.4279,
+    "longitude": 134.5428
+  },
+  "PWZ004": {
+    "name": "Koror",
+    "latitude": 7.2464,
+    "longitude": 134.3979
+  },
+  "PWZ005": {
+    "name": "Peleliu",
+    "latitude": 7.0153,
+    "longitude": 134.2477
+  },
+  "PWZ006": {
+    "name": "Angaur",
+    "latitude": 6.9074,
+    "longitude": 134.1372
+  },
+  "PWZ007": {
+    "name": "Sonsorol",
+    "latitude": 5.0286,
+    "longitude": 132.0991
+  },
+  "PWZ008": {
+    "name": "Tobi",
+    "latitude": 3.0055,
+    "longitude": 131.1563
+  },
   "PZZ000": {
     "name": "Any Zone",
     "latitude": 0.0,
@@ -18603,6 +19128,36 @@
     "name": "Southeastern Orangeburg",
     "latitude": 33.3649,
     "longitude": -80.5375
+  },
+  "SCZ147": {
+    "name": "Inland Jasper",
+    "latitude": 32.4832,
+    "longitude": -81.0495
+  },
+  "SCZ148": {
+    "name": "Beaufort",
+    "latitude": 32.3854,
+    "longitude": -80.7305
+  },
+  "SCZ149": {
+    "name": "Coastal Colleton",
+    "latitude": 32.6081,
+    "longitude": -80.4968
+  },
+  "SCZ150": {
+    "name": "Charleston",
+    "latitude": 32.8337,
+    "longitude": -79.9579
+  },
+  "SCZ151": {
+    "name": "Coastal Jasper",
+    "latitude": 32.2435,
+    "longitude": -80.9542
+  },
+  "SCZ152": {
+    "name": "Tidal Berkeley",
+    "latitude": 32.9595,
+    "longitude": -79.9188
   },
   "SDZ000": {
     "name": "Any County",
@@ -21793,6 +22348,26 @@
     "name": "Central and Southeast Prince William/Manassas/Manassas Park",
     "latitude": 38.6727,
     "longitude": -77.4488
+  },
+  "VAZ528": {
+    "name": "Isle of Wight",
+    "latitude": 36.8908,
+    "longitude": -76.7271
+  },
+  "VAZ529": {
+    "name": "Suffolk",
+    "latitude": 36.8564,
+    "longitude": -76.5242
+  },
+  "VAZ530": {
+    "name": "Norfolk",
+    "latitude": 36.8775,
+    "longitude": -76.2783
+  },
+  "VAZ531": {
+    "name": "Portsmouth",
+    "latitude": 36.8444,
+    "longitude": -76.3656
   },
   "VIZ000": {
     "name": "Any County",

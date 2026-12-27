@@ -9,7 +9,8 @@ pub const UGC_GENERATED_AT_UTC: &str = "2026-03-07T02:10:16Z";
 pub const UGC_COUNTY_SOURCE_PATH: &str = "crates/emwin-parser/data/ugc_counties.json";
 pub const UGC_ZONE_SOURCE_PATH: &str = "crates/emwin-parser/data/ugc_zones.json";
 pub const UGC_COUNTY_ENTRY_COUNT: usize = 3327;
-pub const UGC_ZONE_ENTRY_COUNT: usize = 4655;
+/// Public, marine and retained historical codes including the April 2026 NWS additions.
+pub const UGC_ZONE_ENTRY_COUNT: usize = 4770;
 
 #[derive(Debug, Deserialize)]
 struct RawUgcLocationEntry {
@@ -31,6 +32,13 @@ pub fn zone_catalog() -> &'static [UgcLocationEntry] {
     UGC_ZONE_CATALOG
         .get_or_init(|| parse_catalog(include_str!("../../data/ugc_zones.json")))
         .as_slice()
+}
+
+/// Fire-weather forecasts use an independent namespace for the same Z codes.
+pub(super) fn fire_catalog() -> &'static [UgcLocationEntry] {
+    // Load only when the parser encounters a fire product.
+    static FIRE: OnceLock<Vec<UgcLocationEntry>> = OnceLock::new();
+    FIRE.get_or_init(|| parse_catalog(include_str!("../../data/ugc_fire_zones.json")))
 }
 
 fn parse_catalog(raw: &str) -> Vec<UgcLocationEntry> {
