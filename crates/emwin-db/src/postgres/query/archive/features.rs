@@ -1,6 +1,8 @@
 //! Feature archive queries and feature row mapping.
 
-use super::super::filters::append_product_filters;
+use super::super::filters::{
+    append_feature_scope_filter, append_product_filters, append_segment_cte,
+};
 use super::super::spatial::append_feature_spatial_filter;
 use super::super::{
     archived_feature_select_sql, decode_optional_cursor, encode_cursor, normalize_page_limit,
@@ -20,10 +22,14 @@ pub(crate) async fn list_archived_features_query(
 ) -> PersistResult<PaginatedResponse<ArchivedFeature>> {
     let limit = normalize_page_limit(query.filters.limit);
     let cursor = decode_optional_cursor::<FeatureCursor>(query.filters.cursor.as_deref())?;
-    let mut builder = QueryBuilder::<Postgres>::new(archived_feature_select_sql());
+    let mut builder = QueryBuilder::<Postgres>::new("");
+    // Row scoping uses the same segment set that admits products.
+    let segmented = append_segment_cte(&mut builder, &query.filters)?;
+    builder.push(" ").push(archived_feature_select_sql());
     builder.push(" WHERE 1 = 1");
     append_product_filters(&mut builder, &query.filters)?;
     append_feature_spatial_filter(&mut builder, &query.filters)?;
+    append_feature_scope_filter(&mut builder, &query.filters, segmented);
 
     if let Some(kind) = query.kind {
         builder
