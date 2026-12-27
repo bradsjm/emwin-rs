@@ -493,6 +493,25 @@ pub(super) fn classify_wmo_canadian(
 pub(super) fn classify_wmo_unknown_valid(
     context: &WmoClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
+    // Require a communications marker at the start, not incidental test wording.
+    let mut lines = context
+        .body_text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty());
+    // Only accept known WMO envelopes with their matching body format.
+    let is_test = match (context.header.ttaaii.as_str(), lines.next()) {
+        ("NTXX98", Some(line)) => line
+            .strip_prefix("THIS IS A TEST MESSAGE FROM ")
+            .is_some_and(|origin| !origin.trim().is_empty()),
+        ("WOUS99", Some("@pil")) if context.header.cccc == "KNCF" => {
+            lines.next() == Some("THIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE ANCF")
+        }
+        _ => false,
+    };
+    if is_test {
+        return Some(ClassificationCandidate::WmoTest(context.header.clone()));
+    }
     Some(unsupported_wmo_candidate(
         context.header,
         "unsupported_wmo_bulletin",

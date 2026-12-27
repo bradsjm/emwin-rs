@@ -129,6 +129,12 @@ pub fn transmission_class(product: &ProductEnrichment, status: Option<char>) -> 
             _ => return "unknown",
         }
     }
+    // Communications tests need not carry CAP or a VTEC event.
+    if product.family == Some("wmo_test_message")
+        || (product.header.is_some() && product.pil.as_deref() == Some("TST"))
+    {
+        return "test";
+    }
     match product.parsed.as_ref() {
         Some(ProductArtifact::Saw(s)) if s.is_test => return "test",
         Some(ProductArtifact::Sel(s)) if s.is_test => return "test",
@@ -309,6 +315,46 @@ impl From<&CompletedFileMetadata> for FilterFactsV1 {
                 .map(|i| (i.kind.into(), i.code.into()))
                 .collect(),
             scopes: project_scopes(p),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::transmission_class;
+    use emwin_parser::{ExtractionOutcome, enrich_product};
+
+    #[test]
+    fn communications_tests_require_a_test_product_or_explicit_wmo_marker() {
+        for raw in [
+            "NTXX98 KPDT 271913\nTHIS IS A TEST MESSAGE FROM PDT",
+            "WOUS99 KNCF 271914\n@pil\nTHIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE ANCF\nSYSTEM IN SILVER SPRING.",
+            "NTXX98 PAAQ 271913\nTSTMSG\nTHIS IS A TEST MESSAGE FROM AQS",
+        ] {
+            let product = enrich_product("WIRE.TXT", raw.as_bytes());
+            assert_eq!(transmission_class(&product, None), "test", "{raw}");
+            assert_eq!(
+                product.extraction_quality().outcome,
+                ExtractionOutcome::Unstructured
+            );
+            assert!(product.issues.is_empty());
+            if product.header.is_none() {
+                assert!(product.pil.is_none());
+                assert_eq!(product.wmo_header.as_ref().unwrap().ddhhmm, &raw[12..18]);
+            }
+        }
+        for raw in [
+            "NTXX98 KPDT 271913\nADMINISTRATIVE UPDATE\nTHIS IS A TEST MESSAGE FROM PDT",
+            "NTXX98 KPDT 271913\nTHIS IS A TEST MESSAGE FROM ",
+            "WOUS99 KNCF 271914\n@pil\nSYSTEM UPDATE",
+            "WOUS99 KXXX 271914\n@pil\nTHIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE ANCF",
+        ] {
+            let product = enrich_product("WIRE.TXT", raw.as_bytes());
+            assert_eq!(transmission_class(&product, None), "unknown", "{raw}");
+            assert_eq!(
+                product.extraction_quality().outcome,
+                ExtractionOutcome::Unsupported
+            );
         }
     }
 }

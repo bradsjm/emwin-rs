@@ -40,8 +40,8 @@ The crate currently supports:
   - CF6 climate bulletins
   - DSM collectives
   - HML bulletins with document and row diagnostics
-  - Regional weather roundups (`RWR`) with fixed-width station tables
-  - SHEF observations in supported `.A`, `.B` and `.E` forms of `RR6`, `RR7`, `RRA`, `RRM` and `RRS`
+  - Regional weather roundups (`RWR`) and marine observations (`MAROBS`) with fixed-width tables
+  - SHEF observations in supported `.A`, `.AR`, `.B` and `.E` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins
   - MCD/MPD bulletins
@@ -447,10 +447,16 @@ The crate ships generated lookup tables for:
 
 - text-product catalog entries
 - WMO office metadata
-- UGC county, zone, and fire-zone metadata
+- UGC county, public zone, marine zone, and fire-zone metadata
 - NWSLID metadata
 
-Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public zones.
+Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
+
+### Observation fields
+
+Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. City winds use miles per hour. The fields `speed_mph` and `gust_mph` replace the incorrectly labeled `speed_kt` and `gust_kt`. Marine tables specify knots and degrees. A missing reading is not a calm wind.
+
+In SHEF reports, `format: "ar"` identifies a revised single-station observation. The decoder retains the original row. It does not merge observations across bulletins.
 
 Relevant helpers include:
 

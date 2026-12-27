@@ -73,6 +73,28 @@ pub(super) fn assemble_from_unsupported_wmo(
         line,
     } = candidate;
 
+    assemble_wmo_notice(
+        header,
+        filename,
+        family,
+        title,
+        vec![ProductParseIssue::new(
+            "wmo_bulletin_parse",
+            code,
+            message,
+            line,
+        )],
+    )
+}
+
+/// Preserve the original WMO identity for bulletins without structured fields.
+pub(super) fn assemble_wmo_notice(
+    header: crate::WmoHeader,
+    filename: &str,
+    family: &'static str,
+    title: Option<&'static str>,
+    issues: Vec<ProductParseIssue>,
+) -> ProductEnrichment {
     build_enrichment(EnrichmentBase {
         source: ProductEnrichmentSource::WmoBulletin,
         family: Some(family),
@@ -86,12 +108,7 @@ pub(super) fn assemble_from_unsupported_wmo(
         bbb_kind: None,
         body: None,
         parsed: None,
-        issues: vec![ProductParseIssue::new(
-            "wmo_bulletin_parse",
-            code,
-            message,
-            line,
-        )],
+        issues,
     })
 }
 

@@ -82,6 +82,13 @@ pub(crate) fn assemble_product_enrichment(
             fallback::assemble_from_malformed_family(candidate, filename)
         }
         ClassificationCandidate::NonText(candidate) => fallback::assemble_from_non_text(candidate),
+        ClassificationCandidate::WmoTest(header) => fallback::assemble_wmo_notice(
+            header,
+            filename,
+            "wmo_test_message",
+            Some("Test Message"),
+            Vec::new(),
+        ),
         ClassificationCandidate::UnsupportedWmo(candidate) => {
             fallback::assemble_from_unsupported_wmo(candidate, filename)
         }

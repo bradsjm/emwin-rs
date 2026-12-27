@@ -248,7 +248,7 @@ fn expected_extraction(
     if family == "nws_text_product" {
         return generic_text_expects_extraction(enrichment);
     }
-    if family == "unknown" || is_unsupported(enrichment) {
+    if matches!(family, "unknown" | "wmo_test_message") || is_unsupported(enrichment) {
         return false;
     }
     true

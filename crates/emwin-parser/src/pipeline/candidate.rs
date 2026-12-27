@@ -68,6 +68,8 @@ pub(crate) enum ClassificationCandidate {
     MalformedFamily(MalformedFamilyCandidate),
     /// Filename-classified non-text product candidate.
     NonText(NonTextProductMeta),
+    /// Explicitly identified communications test without an AFOS identifier.
+    WmoTest(WmoHeader),
     /// Recognized WMO bulletin that is intentionally unsupported.
     UnsupportedWmo(UnsupportedWmoCandidate),
     /// Text parse failure that preserves the legacy issue shape.
