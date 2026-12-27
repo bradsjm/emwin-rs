@@ -115,6 +115,7 @@ function TimeBar({ lead, minutes, change, end, q }) {
           </div>
           <input
             type="datetime-local"
+            required
             aria-label="Data cutoff in UTC"
             key={q.at || 'live'}
             defaultValue={new Date(end).toISOString().slice(0, 16)}
@@ -127,14 +128,19 @@ function TimeBar({ lead, minutes, change, end, q }) {
               if (e.key === 'Escape') e.currentTarget.value = e.currentTarget.dataset.initial
               if (e.key === 'Enter') {
                 e.preventDefault()
+                if (!e.currentTarget.reportValidity()) return
                 e.currentTarget.blur()
                 set(false)
               }
             }}
             onBlur={(e) => {
-              // Compare with the value on focus, not a later refresh of the live clock.
+              // An untouched field can retain the old value or follow a live refresh.
               const field = e.currentTarget
-              if (field.value && field.validity.valid && field.value !== field.dataset.initial)
+              if (
+                field.validity.valid &&
+                field.value !== field.dataset.initial &&
+                field.value !== field.defaultValue
+              )
                 change({ at: String(Date.parse(field.value + 'Z')) })
               else if (field.value !== field.defaultValue) field.value = field.defaultValue
             }}

@@ -352,11 +352,23 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   const p = await open('')
   await see(p, 'Tornado warning')
   await waitForLive(p)
+  await click(p, 'Window')
+  const cutoff = p.getByLabel('Data cutoff in UTC')
+  await cutoff.focus()
+  await p.clock.setFixedTime(new Date(Date.now() + 120000))
   const refreshed = p.waitForResponse((r) => r.url().includes('/summary?'), { timeout: 7000 })
   feeds.incidents.enqueue(enc.encode('event: warning\ndata: {"message":"Missing changes"}\n\n'))
   await see(p, 'Missing changes')
   await refreshed
   await p.getByText(/Missing changes/).waitFor({ state: 'hidden' })
+  await cutoff.blur()
+  expect(new URL(p.url()).searchParams.has('at')).toBe(false)
+  for (const invalid of ['2999-01-01T00:00', '']) {
+    await cutoff.fill(invalid)
+    await cutoff.press('Enter')
+    expect(await cutoff.evaluate((e) => e === document.activeElement && !e.validity.valid)).toBe(true)
+  }
+  await cutoff.press('Escape')
   feeds.products.close()
   await see(p, 'Reconnecting')
   await waitForLive(p)
