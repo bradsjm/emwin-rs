@@ -30,6 +30,7 @@ fn with_specialized_context<T>(
         afos: afos.to_string(),
     };
     let policy = resolved_text_product_policy(afos).expect("expected catalog policy");
+    let reference_time = Utc.with_ymd_and_hms(2026, 3, 10, 0, 0, 0).unwrap();
     let context = TextClassificationContext {
         filename: "sample.TXT",
         header: &header,
@@ -39,7 +40,8 @@ fn with_specialized_context<T>(
         title: Some(policy.title),
         body_plan,
         bbb_kind: None,
-        reference_time: Some(Utc::now()),
+        reference_time: Some(reference_time),
+        source_reference_time: reference_time,
     };
 
     f(&context)

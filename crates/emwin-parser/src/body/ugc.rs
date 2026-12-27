@@ -6,7 +6,7 @@
 
 use crate::ProductParseIssue;
 use crate::data::{ugc_county_entry, ugc_zone_entry};
-use crate::time::resolve_day_time_not_before;
+use crate::time::resolve_day_time_nearest;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
 
@@ -536,7 +536,7 @@ fn parse_expire_time(expire_code: &str, valid_time: DateTime<Utc>) -> Option<Dat
     let hour: u32 = expire_code[2..4].parse().ok()?;
     let minute: u32 = expire_code[4..6].parse().ok()?;
 
-    resolve_day_time_not_before(valid_time, day, hour, minute)
+    resolve_day_time_nearest(valid_time, day, hour, minute)
 }
 
 #[cfg(test)]
@@ -727,5 +727,33 @@ IAC001-\n\
 
         assert!(sections.is_empty());
         assert!(issues.is_empty());
+    }
+
+    #[test]
+    fn stale_expiration_stays_in_reference_month() {
+        let sections = parse_ugc_sections("IAC001-051100-\n", test_valid_time());
+
+        assert_eq!(sections.len(), 1);
+        assert_eq!(
+            sections[0].expires,
+            Utc.with_ymd_and_hms(2025, 3, 5, 11, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn expiration_rolls_across_month_and_leap_day_midnight() {
+        let month_ref = Utc.with_ymd_and_hms(2026, 3, 31, 23, 55, 0).unwrap();
+        let month_sections = parse_ugc_sections("IAC001-010005-\n", month_ref);
+        assert_eq!(
+            month_sections[0].expires,
+            Utc.with_ymd_and_hms(2026, 4, 1, 0, 5, 0).unwrap()
+        );
+
+        let leap_ref = Utc.with_ymd_and_hms(2024, 2, 29, 23, 55, 0).unwrap();
+        let leap_sections = parse_ugc_sections("IAC001-010005-\n", leap_ref);
+        assert_eq!(
+            leap_sections[0].expires,
+            Utc.with_ymd_and_hms(2024, 3, 1, 0, 5, 0).unwrap()
+        );
     }
 }

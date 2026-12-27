@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use chrono::{DateTime, Utc};
+
 use crate::ParserError;
 use crate::data::{NonTextProductMeta, classify_non_text_product};
 use crate::header::{
@@ -50,10 +52,18 @@ pub(crate) struct ParsedEnvelope {
     pub(crate) parse_error: Option<ParserError>,
     /// Filename-derived metadata for non-text products.
     pub(crate) non_text_meta: Option<NonTextProductMeta>,
+    /// Source reference instant used to resolve partial bulletin timestamps.
+    pub(crate) source_reference_time: DateTime<Utc>,
 }
 
 impl ParsedEnvelope {
-    /// Builds an envelope from normalized input using the legacy fallback order.
+    /// Builds an envelope anchored at the Unix epoch for deterministic unit-test callers.
+    #[cfg(test)]
+    pub(crate) fn build(normalized: NormalizedInput) -> Self {
+        Self::build_at(normalized, DateTime::<Utc>::UNIX_EPOCH)
+    }
+
+    /// Builds an envelope from normalized input anchored at the supplied source reference time.
     ///
     /// The order is intentionally strict:
     /// 1. ZIP-framed text stays unknown.
@@ -62,19 +72,22 @@ impl ParsedEnvelope {
     /// 4. Non-text filename classification runs for non-text products only.
     /// 5. Anything else remains unknown, optionally retaining the text parse
     ///    error so assembly can emit the same issue shape as before.
-    pub(crate) fn build(mut normalized: NormalizedInput) -> Self {
+    pub(crate) fn build_at(
+        mut normalized: NormalizedInput,
+        source_reference_time: DateTime<Utc>,
+    ) -> Self {
         if normalized.container == "zip" && normalized.is_text_product {
-            return Self::unknown(normalized, None);
+            return Self::unknown(normalized, None, source_reference_time);
         }
 
         if normalized.is_text_product {
             let Some(text_bytes) = normalized.text_bytes() else {
-                return Self::unknown(normalized, None);
+                return Self::unknown(normalized, None, source_reference_time);
             };
             // Conditioning handles malformed UTF-8 without a preliminary validation pass.
             let conditioned = match condition_text_bytes(text_bytes) {
                 Ok(conditioned) => conditioned,
-                Err(error) => return Self::unknown(normalized, Some(error)),
+                Err(error) => return Self::unknown(normalized, Some(error), source_reference_time),
             };
 
             match parse_text_product_conditioned_ref(&conditioned) {
@@ -91,6 +104,7 @@ impl ParsedEnvelope {
                         body_range,
                         parse_error: None,
                         non_text_meta: None,
+                        source_reference_time,
                     };
                 }
                 Err(error) => {
@@ -114,10 +128,11 @@ impl ParsedEnvelope {
                             body_range,
                             parse_error: Some(error),
                             non_text_meta: None,
+                            source_reference_time,
                         };
                     }
 
-                    return Self::unknown(normalized, Some(error));
+                    return Self::unknown(normalized, Some(error), source_reference_time);
                 }
             }
         }
@@ -131,10 +146,11 @@ impl ParsedEnvelope {
                 body_range: None,
                 parse_error: None,
                 non_text_meta: Some(non_text_meta),
+                source_reference_time,
             };
         }
 
-        Self::unknown(normalized, None)
+        Self::unknown(normalized, None, source_reference_time)
     }
 
     /// Returns the normalized filename.
@@ -154,7 +170,12 @@ impl ParsedEnvelope {
         std::str::from_utf8(bytes).ok()
     }
 
-    fn unknown(normalized: NormalizedInput, parse_error: Option<ParserError>) -> Self {
+    /// Builds an unknown envelope while retaining the source reference instant.
+    fn unknown(
+        normalized: NormalizedInput,
+        parse_error: Option<ParserError>,
+        source_reference_time: DateTime<Utc>,
+    ) -> Self {
         Self {
             normalized,
             kind: EnvelopeKind::Unknown,
@@ -163,6 +184,7 @@ impl ParsedEnvelope {
             body_range: None,
             parse_error,
             non_text_meta: None,
+            source_reference_time,
         }
     }
 }

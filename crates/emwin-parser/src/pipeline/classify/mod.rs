@@ -12,14 +12,13 @@ mod wmo;
 #[cfg(test)]
 mod tests;
 
-use chrono::{DateTime, Utc};
-
 use crate::ProductEnrichmentSource;
 use crate::pipeline::candidate::{ClassificationCandidate, DsmCandidate};
 use crate::pipeline::{EnvelopeKind, ParsedEnvelope};
 use crate::specialized::dsm::parse_dsm_bulletin;
+use crate::time::filename_reference_time;
 
-use self::common::{filename_stem, first_nonempty_line, malformed_supported_family};
+use self::common::{first_nonempty_line, malformed_supported_family};
 use self::context::{TextClassificationContext, WmoClassificationContext};
 
 type TextStrategy = for<'a> fn(&TextClassificationContext<'a>) -> Option<ClassificationCandidate>;
@@ -262,7 +261,8 @@ fn classify_unknown_text_envelope(envelope: &ParsedEnvelope) -> Option<Classific
     if !text::looks_like_dsm_text_product("", text) {
         return None;
     }
-    let reference_time = filename_reference_time(envelope.filename()).unwrap_or_else(Utc::now);
+    let reference_time =
+        filename_reference_time(envelope.filename()).unwrap_or(envelope.source_reference_time);
     let Some((bulletin, issues)) = parse_dsm_bulletin(text, reference_time) else {
         return Some(malformed_supported_family(
             ProductEnrichmentSource::Unknown,
@@ -290,12 +290,4 @@ fn classify_unknown_text_envelope(envelope: &ParsedEnvelope) -> Option<Classific
         bulletin,
         issues,
     }))
-}
-
-fn filename_reference_time(filename: &str) -> Option<DateTime<Utc>> {
-    let stem = filename_stem(filename);
-    let prefix = stem.get(..12)?;
-    chrono::NaiveDateTime::parse_from_str(prefix, "%Y%m%d%H%M")
-        .ok()
-        .map(|naive| naive.and_utc())
 }

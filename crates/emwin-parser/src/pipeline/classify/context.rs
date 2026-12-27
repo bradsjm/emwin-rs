@@ -32,8 +32,10 @@ pub(super) struct TextClassificationContext<'a> {
     pub(super) body_plan: Option<BodyExtractionPlan>,
     /// BBB meaning for amendment/correction markers.
     pub(super) bbb_kind: Option<BbbKind>,
-    /// Timestamp resolved from the WMO header.
+    /// Timestamp resolved from the WMO header against the source reference instant.
     pub(super) reference_time: Option<DateTime<Utc>>,
+    /// Source reference instant supplied by the caller.
+    pub(super) source_reference_time: DateTime<Utc>,
 }
 
 impl<'a> TextClassificationContext<'a> {
@@ -52,7 +54,8 @@ impl<'a> TextClassificationContext<'a> {
             body_plan: body_extraction_plan_for_policy(policy),
             policy,
             bbb_kind: header_enrichment.bbb_kind,
-            reference_time: header.timestamp(Utc::now()),
+            reference_time: header.timestamp(envelope.source_reference_time),
+            source_reference_time: envelope.source_reference_time,
             header,
             body_text,
         })
@@ -76,6 +79,8 @@ pub(super) struct WmoClassificationContext<'a> {
     pub(super) header: &'a WmoHeader,
     /// Conditioned body text after header removal.
     pub(super) body_text: &'a str,
+    /// Source reference instant supplied by the caller.
+    pub(super) source_reference_time: DateTime<Utc>,
 }
 
 impl<'a> WmoClassificationContext<'a> {
@@ -88,6 +93,7 @@ impl<'a> WmoClassificationContext<'a> {
             filename: envelope.filename(),
             header,
             body_text,
+            source_reference_time: envelope.source_reference_time,
         })
     }
 }
