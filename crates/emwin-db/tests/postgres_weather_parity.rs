@@ -7,7 +7,14 @@ use emwin_service::{
     FileEventFilter, FileFilterInput, FilterFactsV1, ProductListQuery, SourceKind,
 };
 
-const CASES: [(&str, &[u8], u64); 7] = [
+const CASES: [(&str, &[u8], u64); 8] = [
+    (
+        "SIGC.TXT",
+        include_bytes!(
+            "../../emwin-parser/tests/fixtures/products/wmo/sigmet_bulletin/SIGC_line.txt"
+        ),
+        1773552900,
+    ),
     (
         "SMWMFL.TXT",
         include_bytes!(
@@ -84,6 +91,12 @@ async fn scopes_agree_before_and_after_snapshot_and_persistence() {
             }};
         }
         match filename {
+            "SIGC.TXT" => {
+                verify!(true,lat:43.9,lon:-93.55);
+                verify!(false,lat:43.9,lon:-91.0);
+                verify!(true,min_lat:43.8,max_lat:44.0,min_lon:-93.8,max_lon:-93.5);
+                verify!(false,min_lat:43.8,max_lat:44.0,min_lon:-92.5,max_lon:-92.1);
+            }
             "SMWMFL.TXT" => {
                 verify!(true,marine_zone:"AMZ630",vtec_action:"NEW");
                 verify!(false,zone:"AMZ630");

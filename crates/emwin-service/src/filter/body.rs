@@ -247,6 +247,12 @@ fn project_scopes(product: &ProductEnrichment) -> Vec<Scope> {
         );
     }
     match product.parsed.as_ref() {
+        Some(ProductArtifact::Sigmet(s)) => scope.polygons.extend(
+            s.sections
+                .iter()
+                .filter_map(|section| section.geometry.as_ref())
+                .map(|polygon| polygon.points.clone()),
+        ),
         Some(ProductArtifact::Mcd(m)) => scope
             .polygons
             .extend(m.polygon.iter().map(|p| p.points.clone())),

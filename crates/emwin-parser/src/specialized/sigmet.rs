@@ -1,6 +1,9 @@
 //! Structured SIGMET bulletin parsing.
 
+use geo::{Bearing, Buffer, Destination, Distance, Geodesic, LineString, Point};
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use crate::{LatLonPolygon, parse_latlon_polygons};
 
@@ -40,7 +43,7 @@ pub struct SigmetSection {
     /// Raw location/fix expression
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fixes_raw: Option<String>,
-    /// Polygon geometry only when directly encoded in the bulletin
+    /// Explicit polygon or estimated domestic footprint from a complete chain of FAA fixes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub geometry: Option<LatLonPolygon>,
     /// True when the section is a cancellation
@@ -112,6 +115,10 @@ fn split_sigmet_sections(text: &str) -> Vec<String> {
         let line = strip_control_chars(raw_line);
         let trimmed = line.trim();
         if trimmed.is_empty() {
+            // Blank lines sometimes separate a FROM chain from its descriptor.
+            if current.starts_with("CONVECTIVE SIGMET ") {
+                continue;
+            }
             push_section(&mut sections, &mut current);
             continue;
         }
@@ -192,7 +199,12 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
 
     let mut valid_to = None;
     let mut states_buffer = String::new();
+    // A FROM chain may wrap before a fix or continue after a hyphen.
     let mut fixes_raw = None::<String>;
+    // Only explicit FROM expressions can define a polygon or a corridor.
+    let mut collecting = false;
+    // Capture the shape and published width separately from storm movement.
+    let mut descriptor = String::new();
     let mut hazard = hazard_from_descriptor(first).map(str::to_string);
 
     for line in lines {
@@ -202,16 +214,25 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
             }
             continue;
         }
-        if let Some(fixes) = line.strip_prefix("FROM ") {
+        if let Some(fixes) = line.strip_prefix("FROM ")
+            && fixes_raw.is_none()
+        {
             fixes_raw = Some(fixes.trim().to_string());
-            if hazard.is_none() {
-                hazard = hazard_from_descriptor(line).map(str::to_string);
-            }
+            collecting = true;
             continue;
         }
         let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+        if collecting {
+            if trimmed
+                .split_whitespace()
+                .any(|word| matches!(word, "AREA" | "LINE" | "ISOL"))
+            {
+                collecting = false;
+            } else if let Some(fixes) = &mut fixes_raw {
+                fixes.push(' ');
+                fixes.push_str(trimmed);
+                continue;
+            }
         }
         if fixes_raw.is_none() && looks_like_location_line(trimmed) {
             fixes_raw = Some(trimmed.to_string());
@@ -219,6 +240,11 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
         }
         if hazard.is_none() {
             hazard = hazard_from_descriptor(line).map(str::to_string);
+        }
+        if fixes_raw.is_some() {
+            descriptor.push(' ');
+            descriptor.push_str(trimmed);
+            continue;
         }
         if !states_buffer.is_empty() {
             states_buffer.push(' ');
@@ -235,11 +261,119 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
         valid_to,
         origin: None,
         states_raw: (!states_buffer.is_empty()).then_some(states_buffer),
+        geometry: fixes_raw
+            .as_deref()
+            .and_then(|fixes| convective_geometry(fixes, &descriptor)),
         fixes_raw,
-        geometry: None,
         is_cancellation: false,
         raw: raw.to_string(),
     })
+}
+
+/// Convert nautical miles to the units of geodesic and planar geometry.
+const METRES_PER_NM: f64 = 1852.0;
+
+/// Resolve a radio navigation aid or a compass offset, never a same-named airport.
+fn fix_point(expression: &str) -> Option<Point> {
+    // Read the generated, versioned FAA table only for domestic notices.
+    static FIXES: OnceLock<HashMap<String, (f64, f64)>> = OnceLock::new();
+    // Parsing an unknown entry must not join the neighboring vertices across a gap.
+    let table = FIXES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../data/sigmet_fixes.json")).unwrap_or_default()
+    });
+    // Offset syntax is one integer distance and one compass point before the identifier.
+    let fields: Vec<_> = expression.split_whitespace().collect();
+    // A single token denotes the aid itself.
+    let (offset, code) = match fields.as_slice() {
+        [code] => (None, *code),
+        [offset, code] => (Some(*offset), *code),
+        _ => return None,
+    };
+    // geo uses longitude first.
+    let &(lat, lon) = table.get(code)?;
+    // Measure from the aid, not from the previous fix.
+    let origin = Point::new(lon, lat);
+    // Bare identifiers require no displacement.
+    let Some(offset) = offset else {
+        return Some(origin);
+    };
+    // Domestic fixes use up to three digits for the distance.
+    let digits = offset.bytes().take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    // The distance prefix contains ASCII digits only.
+    let (miles, direction) = offset.split_at(digits);
+    // Each interval on the 16-point compass is 22.5 degrees.
+    let compass = [
+        "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW",
+        "NW", "NNW",
+    ];
+    // Invalid bearings must not default to north.
+    let bearing = compass.iter().position(|d| *d == direction)? as f64 * 22.5;
+    Some(Geodesic.destination(origin, bearing, miles.parse::<f64>().ok()? * METRES_PER_NM))
+}
+
+/// Decode a closed area or an explicitly sized line. Never close an open chain by inference.
+fn convective_geometry(fixes: &str, descriptor: &str) -> Option<LatLonPolygon> {
+    // Reject the entire shape when a single fix cannot be resolved.
+    let mut points = fixes
+        .split('-')
+        .map(fix_point)
+        .collect::<Option<Vec<_>>>()?;
+    points.dedup();
+    // Only the hazard description can supply a width, not the following movement or remarks.
+    let words: Vec<_> = descriptor
+        .split_whitespace()
+        .take_while(|s| !matches!(*s, "MOV" | "STNR" | "TOPS"))
+        .collect();
+    if words.contains(&"AREA") && !words.contains(&"LINE") {
+        if points.len() < 4 || points.first() != points.last() {
+            return None;
+        }
+        return LatLonPolygon::from_points(points.iter().map(|p| (p.y(), p.x())).collect()).ok();
+    }
+    if !words.contains(&"LINE") || words.contains(&"AREA") || points.len() < 2 {
+        return None;
+    }
+    // The bulletin states the total width, not the distance on each side.
+    let width = words.windows(3).find(|s| s[1..] == ["NM", "WIDE"])?[0]
+        .parse::<u16>()
+        .ok()?;
+    if width == 0 {
+        return None;
+    }
+    // Use a local azimuthal equidistant projection about a central fix.
+    let origin = points[points.len() / 2];
+    // Buffer the projected path in metres.
+    let path = LineString::from_iter(points.into_iter().map(|p| {
+        // The forward azimuth runs clockwise from north.
+        let angle = Geodesic.bearing(origin, p).to_radians();
+        // Use the physical distance from the projection origin.
+        let distance = Geodesic.distance(origin, p);
+        (distance * angle.sin(), distance * angle.cos())
+    }));
+    // A section can represent only one exterior ring.
+    let buffered = path.buffer(f64::from(width) * METRES_PER_NM / 2.);
+    // Multipart results cannot fit the section schema.
+    let [polygon] = buffered.0.as_slice() else {
+        return None;
+    };
+    if !polygon.interiors().is_empty() {
+        return None;
+    }
+    // Transform the corridor back to the parser's latitude-first convention.
+    let ring = polygon
+        .exterior()
+        .points()
+        .map(|p| {
+            // Invert the local projection at each exterior point.
+            let position =
+                Geodesic.destination(origin, p.x().atan2(p.y()).to_degrees(), p.x().hypot(p.y()));
+            (position.y(), position.x())
+        })
+        .collect();
+    LatLonPolygon::from_points(ring).ok()
 }
 
 /// Recognizes the short location lines used by convective SIGMETs without `FROM`.
@@ -560,7 +694,52 @@ mod tests {
         assert_eq!(bulletin.sections.len(), 1);
         assert_eq!(bulletin.sections[0].identifier.as_deref(), Some("54E"));
         assert_eq!(bulletin.sections[0].hazard.as_deref(), Some("EMBD TS"));
-        assert!(bulletin.sections[0].geometry.is_none());
+        let points = &bulletin.sections[0]
+            .geometry
+            .as_ref()
+            .expect("line corridor")
+            .points;
+        assert!(points.len() > 5);
+        assert_eq!(points.first(), points.last());
+        // The first line endpoint is 10 NM northwest of EWC; the cap is 17.5 NM farther.
+        let north = points.iter().map(|p| p.0).reduce(f64::max).unwrap();
+        assert!((north - 41.235).abs() < 0.015);
+    }
+
+    #[test]
+    fn convective_geometry_requires_complete_known_chains_and_published_width() {
+        let section = |fixes: &str, descriptor: &str| {
+            let input = format!(
+                "CONVECTIVE SIGMET 7E\nVALID UNTIL 1755Z\nFL AND CSTL WTRS\nFROM {fixes}\n{descriptor} MOV FROM 22010KT."
+            );
+            parse_sigmet_bulletin(&input).unwrap().sections.remove(0)
+        };
+        let fl = section(
+            "10SSW TRV-50NE PBI-40SSE EYW-80WSW EYW-110WNW\nEYW-10SSW TRV",
+            "AREA EMBD TS",
+        );
+        let p = fl.geometry.unwrap();
+        assert_eq!(p.points.len(), 6);
+        assert!((p.points[0].0 - 27.524).abs() < 0.003 && (p.points[0].1 + 80.562).abs() < 0.003);
+        assert_eq!(p.points.first(), p.points.last());
+        assert!(
+            section(
+                "30W RDU-40N ILM-100ESE CHS-60E OMN-30NNE CRG-30W RDU",
+                "AREA TS"
+            )
+            .geometry
+            .is_some()
+        );
+        for (fixes, kind) in [
+            ("TRV-XXX-PBI-EYW-TRV", "AREA TS"),
+            ("TRV-PBI-EYW", "AREA TS"),
+            ("TRV-20XX PBI-EYW-TRV", "AREA TS"),
+            ("TRV-PBI", "LINE TS"),
+            ("TRV-PBI", "LINE TS 0 NM WIDE"),
+            ("TRV-TRV", "LINE TS 30 NM WIDE"),
+        ] {
+            assert!(section(fixes, kind).geometry.is_none(), "{fixes} {kind}");
+        }
     }
 
     #[test]

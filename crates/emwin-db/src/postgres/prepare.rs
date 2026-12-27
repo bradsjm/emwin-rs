@@ -342,12 +342,12 @@ fn collect_artifact_geometry(
     artifact: &ProductArtifact,
 ) -> PersistResult<()> {
     // A shared ring can carry several forecast thresholds. Do not collapse those records.
-    let mut add_polygon = |wkt: &str, weather: Value| -> PersistResult<()> {
+    let mut add_polygon = |wkt: &str, weather: Option<Value>| -> PersistResult<()> {
         prepared.polygons.push(ProductPolygonRow {
             segment_index: None,
             polygon_index: usize_to_i32(prepared.polygons.len(), "polygon_index")?,
             polygon_wkt: wkt.to_owned(),
-            forecast: Some(weather),
+            forecast: weather,
         });
         Ok(())
     };
@@ -372,16 +372,25 @@ fn collect_artifact_geometry(
                 });
             }
         }
+        ProductArtifact::Sigmet(s) => {
+            for polygon in s
+                .sections
+                .iter()
+                .filter_map(|section| section.geometry.as_ref())
+            {
+                add_polygon(&polygon.wkt, None)?;
+            }
+        }
         ProductArtifact::Mcd(mcd) => {
             if let Some(p) = &mcd.polygon {
                 add_polygon(
                     &p.wkt,
-                    serde_json::json!({
+                    Some(serde_json::json!({
                         "geometry_sources":["product"], "center":mcd.center,
                         "discussion_number":mcd.discussion_number,"concerning":mcd.concerning,
                         "is_correction":mcd.is_correction,"watch_probability_percent":mcd.watch_probability_percent,
                         "valid_from":mcd.valid_from,"valid_to":mcd.valid_to
-                    }),
+                    })),
                 )?;
             }
         }
@@ -390,11 +399,11 @@ fn collect_artifact_geometry(
                 for p in &area.polygons {
                     add_polygon(
                         &p.wkt,
-                        serde_json::json!({
+                        Some(serde_json::json!({
                             "geometry_sources":["station_boundary"], "day":ero.day,"cycle":ero.cycle,
                             "category":area.category,"threshold":area.threshold,
                             "valid_from":ero.valid_from,"valid_to":ero.valid_to
-                        }),
+                        })),
                     )?;
                 }
             }
@@ -411,11 +420,11 @@ fn collect_artifact_geometry(
                         };
                         add_polygon(
                             &p.wkt,
-                            serde_json::json!({
+                            Some(serde_json::json!({
                                 "geometry_sources":[provenance],"product_kind":spc.product_kind,
                                 "day":day.day,"cycle":day.cycle,"category":area.category,
                                 "threshold":area.threshold,"valid_from":day.valid_from,"valid_to":day.valid_to
-                            }),
+                            })),
                         )?;
                     }
                 }
