@@ -229,7 +229,7 @@ Archive/incident notes:
 - `has_issues`, `issue_kind`, `issue_code` - parse/QC issue filters
 - `has_vtec`, `has_ugc`, `has_hvtec`, `has_latlon`, `has_time_mot_loc`, `has_wind_hail` - parsed body presence filters using `true`/`false` or `1`/`0`
 - `state`, `county`, `zone`, `fire_zone`, `marine_zone` - UGC geographic filters using canonical codes such as `NE`, `IAC001`, `CAZ041`, `COF214`, `AMZ250`
-- `vtec_phenomena`, `vtec_significance`, `vtec_action`, `vtec_office`, `etn` - VTEC filters using canonical codes such as `TO`, `W`, `NEW`, `KDMX`, and `123`
+- `vtec_phenomena`, `vtec_significance`, `vtec_action`, `vtec_office`, `etn`, `transmission` - VTEC and transmission status filters using canonical codes such as `TO`, `W`, `NEW`, `KDMX`, `123`, and `operational`
 - `hvtec_nwslid`, `hvtec_severity`, `hvtec_cause`, `hvtec_record` - HVTEC filters using values such as `MSRM1`, `major`, `excessive_rainfall`, and `no_record`
 - `wind_hail_kind`, `min_wind_mph`, `min_hail_inches` - severe-tag filters using kinds such as `max_wind_gust`, `hail_threat`, `legacy_hail`
 - `lat`, `lon`, `distance_miles` - parsed location filters; `lat`/`lon` are required together, `distance_miles` defaults to `5.0`, products match if the point falls inside any parsed `LAT...LON` polygon or within range of any parsed `TIME...MOT...LOC`, `UGC`, or `HVTEC` point

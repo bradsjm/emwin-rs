@@ -310,7 +310,7 @@ pub(crate) struct ArchiveFilterArgs {
     min_lon: Option<f64>,
     #[arg(long, allow_negative_numbers = true)]
     max_lon: Option<f64>,
-    /// Wind and hail thresholds can match separate reports in the same product.
+    /// Wind and hail thresholds can match different observations in the same segment.
     #[arg(long)]
     min_wind_mph: Option<f64>,
     #[arg(long)]

@@ -112,7 +112,7 @@ These read-only routes require archive metadata and use the same bearer token as
 - `GET /v1/situation/hotspots` requires a box. It returns full GeoJSON cell polygons for activity inside the box. The default geohash `precision` is 4 (2 to 6). The default `limit` is 50 (1 to 200). Cells rank by active incidents, updated incidents, warning products, individual storm reports and severe products, then by cell code.
 - `GET /v1/situation/summary` returns JSON counts and rankings. Filter by `office`, `state` or a box. The default `top_n` is 5 (1 to 10). The office and state lists count distinct incidents with activity in the window. Without a box, records need no geometry.
 
-Hotspots and summaries accept `end` and a positive `window_minutes` (default 60). A new incident has its first product in the window. An update is any later product, including a cancellation. An incident can count in both groups. Count each incident, report or severe product once per region or cell. A severe product reports wind of at least 70 mph or hail of at least 2 inches.
+Hotspots and summaries accept `end` and a positive `window_minutes` (default 60). A new incident has its first product in the window. An update is any later product, including a cancellation. An incident can count in both groups. Each metric counts each incident, report or severe product once per region or cell. A severe product reports wind of at least 70 mph or hail of at least 2 inches.
 
 For warnings and watches, the latest operational action for each area determines its status at the cutoff. A cancellation in one county does not cancel adjacent counties. Use `area_changes` on the incident product timeline to inspect each transition. An event without an area code does not acquire an inferred county.
 
@@ -120,9 +120,11 @@ All layer features include `properties.weather`. Read `geometry_sources` before 
 
 - `product` means the bulletin supplied the outline. `repaired_product` identifies a repaired shape. `clipped_product` excludes areas that no longer belong to that segment.
 - `administrative` uses simplified NWS county, forecast, fire or marine boundaries. Use `areas[].boundary_edition` to label the edition. The same edition applies to historical queries. This is not a historical boundary archive.
-- `approximate_watch` is a national watch outline, not exact county coverage. `watch_product_id` links the matching watch notice. Motion and measurement entries identify their product and segment. The server does not extrapolate a storm position.
+- `approximate_watch` is a national watch outline, not exact county coverage. `watch_product_id` links the matching watch notice.
 - `report` means an observation point. The report window uses `observed_at`, not the bulletin timestamp. Reports with unresolved times remain in product detail.
 - `station_boundary` identifies a rainfall outlook derived from station offsets. `forecast_boundary` identifies an SPC contour closed along the forecast domain. Treat both as approximations.
+
+For warnings and watches, motion and measurement entries identify their product and segment. The server does not extrapolate a storm position.
 
 For discussions and outlooks, `end` limits which issuances the server knows about. The default interval selects overlapping validity periods. To select one forecast instant instead, replace `start` with `valid_at`. The validity interval includes `valid_from` and excludes `valid_to`. For example:
 

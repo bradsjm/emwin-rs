@@ -254,7 +254,7 @@ Recommended delivery-key shape:
 
 Examples:
 
-- `rule_id + product_id`
+- `rule_id + product_id + content_sha256`
 - `rule_id + incident identity + incident action`
 - `rule_id + phase + incident identity`
 
