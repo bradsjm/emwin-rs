@@ -156,7 +156,7 @@ fn aviation_taf_preserves_visibility_by_group() {
         .as_ref()
         .and_then(ProductArtifact::as_taf)
         .expect("KHKY");
-    assert_eq!(taf.groups[1].valid_from.as_deref(), Some("1407"));
+    assert_eq!(taf.groups[1].valid_from.as_deref(), Some("140700"));
     assert_eq!(
         taf.groups[1].conditions.visibility.as_deref(),
         Some("1 1/2SM")

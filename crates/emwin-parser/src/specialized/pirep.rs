@@ -187,7 +187,7 @@ fn parse_pirep_report_ref(report: &str) -> Option<ParsedPirepRef<'_>> {
     };
     let mut fields = parse_pirep_fields(body);
 
-    let time = fields.remove("TM").map(|value| normalize_time(&value));
+    let time = fields.remove("TM").and_then(|value| normalize_time(&value));
     let location_raw = fields.remove("OV");
     let location = location_raw.as_deref().and_then(parse_ov_latlon);
     let flight_level_ft = fields
@@ -259,13 +259,7 @@ fn parse_arp_pirep_report_ref(report: &str) -> Option<ParsedPirepRef<'_>> {
     }
     let location_raw = tokens.get(2).map(|value| value.to_string());
     let location = location_raw.as_deref().and_then(parse_ov_latlon);
-    let time = tokens.get(3).map(|value| {
-        value
-            .chars()
-            .filter(|ch| ch.is_ascii_digit())
-            .take(4)
-            .collect()
-    });
+    let time = tokens.get(3).and_then(|value| normalize_time(value));
     let flight_level_ft = tokens.get(4).and_then(|value| parse_flight_level(value));
     let temperature_c = tokens
         .get(5)
@@ -288,12 +282,19 @@ fn parse_arp_pirep_report_ref(report: &str) -> Option<ParsedPirepRef<'_>> {
     })
 }
 
-fn normalize_time(value: &str) -> String {
-    value
+fn normalize_time(value: &str) -> Option<String> {
+    // Keep only digits so a damaged token cannot silently lose fewer than four.
+    let digits = value
         .chars()
         .filter(|ch| ch.is_ascii_digit())
-        .take(4)
-        .collect()
+        .collect::<String>();
+    if digits.len() != 4 {
+        return None;
+    }
+    // Validate the HHMM components before exposing the time.
+    let hour = digits[..2].parse::<u32>().ok()?;
+    let minute = digits[2..].parse::<u32>().ok()?;
+    (hour <= 23 && minute <= 59).then_some(digits)
 }
 
 fn parse_ov_latlon(value: &str) -> Option<GeoPoint> {
@@ -312,6 +313,10 @@ fn parse_ov_latlon(value: &str) -> Option<GeoPoint> {
         .name("lon_min")
         .and_then(|value| value.as_str().parse::<f64>().ok())
         .unwrap_or(0.0);
+    // Reject coordinates whose degrees or minutes cannot exist.
+    if lat_degrees > 90.0 || lat_minutes >= 60.0 || lon_degrees > 180.0 || lon_minutes >= 60.0 {
+        return None;
+    }
     let mut lat = lat_degrees + lat_minutes / 60.0;
     let mut lon = lon_degrees + lon_minutes / 60.0;
     if captures.name("lat_hemi")?.as_str() == "S" {
@@ -382,7 +387,7 @@ fn ov_latlon_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
         Regex::new(
-            r"^(?P<lat_deg>\d{2})(?P<lat_min>\d{2})?(?P<lat_hemi>[NS])(?P<lon_deg>\d{3})(?P<lon_min>\d{2})?(?P<lon_hemi>[EW])$",
+            r"^(?P<lat_deg>\d{1,2})(?P<lat_min>\d{2})?(?P<lat_hemi>[NS])(?P<lon_deg>\d{2,3})(?P<lon_min>\d{2})?(?P<lon_hemi>[EW])$",
         )
         .expect("pirep ov latlon regex compiles")
     })
@@ -458,5 +463,32 @@ mod tests {
         assert_eq!(bulletin.reports[0].time.as_deref(), Some("1457"));
         assert_eq!(bulletin.reports[0].flight_level_ft, Some(36_000));
         assert_eq!(bulletin.reports[0].temperature_c, Some(-63));
+    }
+
+    #[test]
+    fn parses_short_longitude_degree_form() {
+        let text = "MIA UA /OV 3900N 4500W/TM 2100/FL320=";
+        let bulletin = parse_pirep_bulletin(text).expect("short-longitude pirep should parse");
+
+        let location = bulletin.reports[0]
+            .location
+            .as_ref()
+            .expect("expected direct coordinate location");
+        assert!((location.lat - 39.0).abs() < f64::EPSILON);
+        assert!((location.lon + 45.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn rejects_unavailable_pirep_time() {
+        let text = "CPR UA /OV DDY170015/TM 2IE7/FL280/TP EPIC=";
+        let bulletin = parse_pirep_bulletin(text).expect("pirep with damaged time should parse");
+
+        assert_eq!(bulletin.reports.len(), 1);
+        assert_eq!(bulletin.reports[0].time, None);
+        assert_eq!(
+            bulletin.reports[0].location_raw.as_deref(),
+            Some("DDY170015")
+        );
+        assert!(bulletin.reports[0].location.is_none());
     }
 }

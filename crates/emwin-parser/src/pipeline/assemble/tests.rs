@@ -584,6 +584,8 @@ fn assembles_hml_candidate_shape() {
             station_name: Some("ARROYO SECO".to_string()),
             originator: Some("MTR".to_string()),
             generation_time: Some("2026-03-10T00:02:00Z".to_string()),
+            quality: None,
+            quality_trace: None,
             observed: Some(HmlSeries {
                 issued: Some("2026-03-10T00:00:00Z".to_string()),
                 primary_name: Some("Stage".to_string()),

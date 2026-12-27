@@ -60,7 +60,7 @@ pub use spc_outlook::{
     SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay, SpcOutlookFormat, SpcOutlookKind,
 };
 pub use taf::{
-    TafBulletin, TafConditions, TafForecastGroup, TafForecastGroupKind, TafSkyCondition, TafWind,
-    TafWindShear,
+    TafBulletin, TafConditions, TafForecastGroup, TafForecastGroupKind, TafReport, TafSkyCondition,
+    TafWind, TafWindShear,
 };
 pub use wwp::{SpcWatchType, WwpBulletin};

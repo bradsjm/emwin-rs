@@ -1,9 +1,6 @@
 //! Structured SIGMET bulletin parsing.
 
 use serde::Serialize;
-use winnow::Parser;
-use winnow::error::ContextError;
-use winnow::token::take_while;
 
 use crate::{LatLonPolygon, parse_latlon_polygons};
 
@@ -62,18 +59,20 @@ pub(crate) fn parse_sigmet_bulletin(text: &str) -> Option<SigmetBulletin> {
     let parsed = sections
         .into_iter()
         .filter_map(|raw| {
-            parse_cancellation_section(&raw)
-                .or_else(|| parse_convective_section(&raw))
-                .or_else(|| parse_oceanic_section(&raw))
+            parse_convective_section(&raw)
+                .or_else(|| parse_header_section(&raw))
+                .or_else(|| parse_cancellation_section(&raw))
         })
         .collect::<Vec<_>>();
 
     (!parsed.is_empty()).then_some(SigmetBulletin { sections: parsed })
 }
 
+/// Fallback parsing for cancellation sections with incomplete headers.
 fn parse_cancellation_section(raw: &str) -> Option<SigmetSection> {
+    // Marker detection works on normalized case before returning a minimal section.
     let upper = raw.to_ascii_uppercase();
-    if !upper.contains("CANCEL SIGMET") && !upper.contains("CNL SIGMET") {
+    if !contains_cancellation_marker(&upper) {
         return None;
     }
 
@@ -91,6 +90,17 @@ fn parse_cancellation_section(raw: &str) -> Option<SigmetSection> {
         is_cancellation: true,
         raw: raw.to_string(),
     })
+}
+
+/// Recognizes both `CNL SIGMET` and `CNL <origin> SIGMET` cancellation markers.
+fn contains_cancellation_marker(upper: &str) -> bool {
+    let tokens = upper.split_whitespace().collect::<Vec<_>>();
+    tokens
+        .windows(2)
+        .any(|pair| (pair[0] == "CANCEL" || pair[0] == "CNL") && pair[1] == "SIGMET")
+        || tokens
+            .windows(3)
+            .any(|triple| triple[0] == "CNL" && triple[2] == "SIGMET")
 }
 
 /// Splits SIGMET text into individual sections in a single pass over the lines.
@@ -177,12 +187,16 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
             }
             continue;
         }
-        if hazard.is_none() {
-            hazard = hazard_from_descriptor(line).map(str::to_string);
-        }
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
+        }
+        if fixes_raw.is_none() && looks_like_location_line(trimmed) {
+            fixes_raw = Some(trimmed.to_string());
+            continue;
+        }
+        if hazard.is_none() {
+            hazard = hazard_from_descriptor(line).map(str::to_string);
         }
         if !states_buffer.is_empty() {
             states_buffer.push(' ');
@@ -206,59 +220,237 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
     })
 }
 
-fn parse_oceanic_section(raw: &str) -> Option<SigmetSection> {
+/// Recognizes the short location lines used by convective SIGMETs without `FROM`.
+fn looks_like_location_line(line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    let Some(place) = parts.next() else {
+        return false;
+    };
+    let Some(fix) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    place.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && matches!(place.as_bytes().last(), Some(b'N' | b'S' | b'E' | b'W'))
+        && fix.chars().all(|ch| ch.is_ascii_uppercase())
+}
+
+/// Parses oceanic, international and cancellation headers with explicit validity.
+fn parse_header_section(raw: &str) -> Option<SigmetSection> {
+    // Tokenize the compact section once to walk header fields in order.
     let compact = compact_section(raw);
-    let mut input = compact.as_str();
-
-    let origin = take_while::<_, _, ContextError>(4..=4, |ch: char| ch.is_ascii_uppercase())
-        .parse_next(&mut input)
-        .ok()?;
-    input = input.strip_prefix(" SIGMET ")?;
-
-    let first = next_token(&mut input)?;
-    let second = next_token(&mut input)?;
-    let (series, identifier) = if second == "VALID" {
-        (None, first)
-    } else {
-        let third = next_token(&mut input)?;
-        if third != "VALID" {
+    let tokens = compact.split_whitespace().collect::<Vec<_>>();
+    let mut index = 0;
+    // Multiple responsible offices can precede the SIGMET keyword.
+    let mut origins = Vec::new();
+    while let Some(token) = tokens.get(index).copied() {
+        if token == "SIGMET" {
+            break;
+        }
+        if token.len() != 4
+            || !token.bytes().all(|byte| byte.is_ascii_uppercase())
+            || origins.len() >= 8
+        {
             return None;
         }
-        (Some(first), second)
-    };
+        origins.push(token);
+        index += 1;
+    }
+    if origins.is_empty() || tokens.get(index).copied() != Some("SIGMET") {
+        return None;
+    }
+    index += 1;
 
-    let validity = next_token(&mut input)?;
+    // The identifier may be series-prefixed or a bare number before VALID.
+    let first = *tokens.get(index)?;
+    index += 1;
+    let (series, identifier) = if tokens.get(index).copied() == Some("VALID") {
+        (None, first.to_string())
+    } else {
+        let second = *tokens.get(index)?;
+        index += 1;
+        (Some(first.to_string()), second.to_string())
+    };
+    if tokens.get(index).copied() != Some("VALID") {
+        return None;
+    }
+    index += 1;
+    // Validity must carry both DDHHMM endpoints.
+    let validity = *tokens.get(index)?;
     let (valid_from, valid_to) = validity.split_once('/')?;
     if !is_ddhhmm(valid_from) || !is_ddhhmm(valid_to) {
         return None;
     }
 
-    let fixes_raw = compact
-        .split(" FIR ")
-        .nth(1)
-        .map(str::trim)
-        .map(|rest| rest.trim_end_matches('.').to_string())
-        .filter(|rest| !rest.is_empty());
-    let geometry = parse_latlon_polygons(raw).into_iter().next();
+    // Cancellation notices keep the same header metadata as normal sections.
+    let is_cancellation = contains_cancellation_marker(&compact.to_ascii_uppercase());
+    // Prefer explicit LAT...LON polygons, then direct SIGMET coordinate lists.
+    let fixes_raw = extract_fixes_after_fir(&compact, is_cancellation);
+    let geometry = parse_latlon_polygons(raw)
+        .into_iter()
+        .next()
+        .or_else(|| parse_explicit_sigmet_polygon(raw));
 
     Some(SigmetSection {
-        kind: "international".to_string(),
-        series: series.map(str::to_string),
-        identifier: Some(identifier.to_string()),
-        hazard: compact
-            .split('.')
-            .next()
-            .and_then(hazard_from_descriptor)
-            .map(str::to_string),
+        kind: if is_cancellation {
+            "cancellation".to_string()
+        } else {
+            "international".to_string()
+        },
+        series,
+        identifier: Some(identifier),
+        hazard: hazard_from_descriptor(&compact).map(str::to_string),
         valid_from: Some(valid_from.to_string()),
         valid_to: Some(valid_to.to_string()),
-        origin: Some(origin.to_string()),
+        origin: Some(origins[0].to_string()),
         states_raw: None,
         fixes_raw,
         geometry,
-        is_cancellation: false,
+        is_cancellation,
         raw: raw.to_string(),
     })
+}
+
+/// Extracts the fix or hazard expression following the `FIR` designator.
+fn extract_fixes_after_fir(compact: &str, is_cancellation: bool) -> Option<String> {
+    // Locate the FIR designator without changing the preserved source casing.
+    let upper = compact.to_ascii_uppercase();
+    let position = upper.find(" FIR")?;
+    // Drop punctuation separating the header from its fix expression.
+    let rest = compact[position + 4..]
+        .trim_start_matches(|ch: char| ch == '.' || ch == ',' || ch.is_whitespace());
+    // Remove the sentence terminator before exposing the fix text.
+    let trimmed = rest.trim_end_matches('.').trim();
+    if trimmed.is_empty()
+        || (is_cancellation
+            && (trimmed.to_ascii_uppercase().starts_with("CNL ")
+                || trimmed.to_ascii_uppercase().starts_with("CANCEL ")))
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+/// Builds a polygon only from coordinates explicitly written in the section.
+fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
+    // Strip punctuation so coordinate tokens can be parsed uniformly.
+    let tokens = raw
+        .split_whitespace()
+        .map(|token| token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()))
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>();
+    // Only three or more explicitly written vertices become geometry.
+    let mut points = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        if let Some(point) = parse_combined_coordinate(tokens[index]) {
+            points.push(point);
+            index += 1;
+            continue;
+        }
+        if let Some(lat) = parse_sigmet_latitude(tokens[index])
+            && let Some(lon) = tokens
+                .get(index + 1)
+                .and_then(|token| parse_sigmet_longitude(token))
+        {
+            points.push((lat, lon));
+            index += 2;
+            continue;
+        }
+        index += 1;
+    }
+    (points.len() >= 3)
+        .then(|| LatLonPolygon::from_points(points).ok())
+        .flatten()
+}
+
+/// Parses a packed coordinate such as `N2220E14456` or `N12E156`.
+fn parse_combined_coordinate(token: &str) -> Option<(f64, f64)> {
+    // The latitude hemisphere is always the first byte.
+    let first = *token.as_bytes().first()?;
+    let lat_sign = match first {
+        b'N' => 1.0,
+        b'S' => -1.0,
+        _ => return None,
+    };
+    // Split on the longitude hemisphere after the latitude digits.
+    let lon_offset = token[1..].find(['E', 'W'])? + 1;
+    let lon_byte = *token.as_bytes().get(lon_offset)?;
+    let lon_sign = match lon_byte {
+        b'E' => 1.0,
+        b'W' => -1.0,
+        _ => return None,
+    };
+    // Convert each component before applying hemisphere signs.
+    let lat = parse_latitude_component(&token[1..lon_offset])? * lat_sign;
+    let lon = parse_longitude_component(&token[lon_offset + 1..])? * lon_sign;
+    Some((lat, lon))
+}
+
+/// Parses a standalone hemisphere-prefixed latitude token.
+fn parse_sigmet_latitude(token: &str) -> Option<f64> {
+    let first = *token.as_bytes().first()?;
+    let sign = match first {
+        b'N' => 1.0,
+        b'S' => -1.0,
+        _ => return None,
+    };
+    parse_latitude_component(&token[1..]).map(|value| value * sign)
+}
+
+/// Parses a standalone hemisphere-prefixed longitude token.
+fn parse_sigmet_longitude(token: &str) -> Option<f64> {
+    let first = *token.as_bytes().first()?;
+    let sign = match first {
+        b'E' => 1.0,
+        b'W' => -1.0,
+        _ => return None,
+    };
+    parse_longitude_component(&token[1..]).map(|value| value * sign)
+}
+
+/// Converts latitude digits in degrees or degrees-minutes form.
+fn parse_latitude_component(digits: &str) -> Option<f64> {
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Two digits are whole degrees; four digits include minutes.
+    let value = match digits.len() {
+        2 => digits.parse::<f64>().ok()?,
+        4 => {
+            let degrees = digits[..2].parse::<f64>().ok()?;
+            let minutes = digits[2..].parse::<f64>().ok()?;
+            if minutes >= 60.0 {
+                return None;
+            }
+            degrees + minutes / 60.0
+        }
+        _ => return None,
+    };
+    (value <= 90.0).then_some(value)
+}
+
+/// Converts longitude digits in degrees or degrees-minutes form.
+fn parse_longitude_component(digits: &str) -> Option<f64> {
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Three digits are whole degrees; five digits include minutes.
+    let value = match digits.len() {
+        3 => digits.parse::<f64>().ok()?,
+        5 => {
+            let degrees = digits[..3].parse::<f64>().ok()?;
+            let minutes = digits[3..].parse::<f64>().ok()?;
+            if minutes >= 60.0 {
+                return None;
+            }
+            degrees + minutes / 60.0
+        }
+        _ => return None,
+    };
+    (value <= 180.0).then_some(value)
 }
 
 fn compact_section(raw: &str) -> String {
@@ -279,20 +471,6 @@ fn compact_section(raw: &str) -> String {
     }
 
     compact
-}
-
-fn next_token<'a>(input: &mut &'a str) -> Option<&'a str> {
-    if input.is_empty() {
-        return None;
-    }
-    if let Some((token, rest)) = input.split_once(' ') {
-        *input = rest;
-        Some(token)
-    } else {
-        let token = *input;
-        *input = "";
-        Some(token)
-    }
 }
 
 fn strip_control_chars(line: &str) -> String {
@@ -378,5 +556,33 @@ mod tests {
 
         assert_eq!(bulletin.sections.len(), 1);
         assert!(bulletin.sections[0].is_cancellation);
+        assert_eq!(bulletin.sections[0].series.as_deref(), Some("ALFA"));
+        assert_eq!(bulletin.sections[0].identifier.as_deref(), Some("3"));
+        assert_eq!(bulletin.sections[0].valid_from.as_deref(), Some("090100"));
+    }
+
+    #[test]
+    fn parses_multiple_origin_sigmet_and_explicit_polygon() {
+        let text = "KZNY KZMA SIGMET ALFA 4 VALID 111915/112315 KKCI-\nNEW YORK OCEANIC FIR MIAMI OCEANIC FIR FRQ TS OBS AT 1915Z WI\nN3100 W07600 - N2930 W06600 - N2630 W07700 - N3100 W07600. TOP\nFL450. MOV SE 30KT. INTSF.\n";
+        let bulletin = parse_sigmet_bulletin(text).expect("sigmet bulletin should parse");
+
+        let section = &bulletin.sections[0];
+        assert_eq!(section.origin.as_deref(), Some("KZNY"));
+        assert_eq!(section.series.as_deref(), Some("ALFA"));
+        assert_eq!(section.identifier.as_deref(), Some("4"));
+        assert_eq!(section.valid_from.as_deref(), Some("111915"));
+        assert_eq!(section.valid_to.as_deref(), Some("112315"));
+        let geometry = section.geometry.as_ref().expect("explicit SIGMET polygon");
+        assert_eq!(geometry.points.len(), 4);
+    }
+
+    #[test]
+    fn leaves_named_fix_only_sigmet_without_geometry() {
+        let text = "CONVECTIVE SIGMET 17C\nVALID UNTIL 0155Z\nNM\n30ESE FTI\nDVLPG ISOL SEV TS D30 MOV FROM 32010KT. TOPS ABV FL450.\n";
+        let bulletin = parse_sigmet_bulletin(text).expect("sigmet bulletin should parse");
+
+        let section = &bulletin.sections[0];
+        assert_eq!(section.fixes_raw.as_deref(), Some("30ESE FTI"));
+        assert!(section.geometry.is_none());
     }
 }

@@ -62,6 +62,7 @@ pub enum TafForecastGroupKind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TafForecastGroup {
     pub change_kind: TafForecastGroupKind,
+    /// Group start in `DDHH` for range groups or `DDHHMM` for FM groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_from: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,30 +73,61 @@ pub struct TafForecastGroup {
     pub raw: String,
 }
 
-/// TAF bulletin containing a terminal aerodrome forecast.
+/// Complete terminal aerodrome forecast report inside a bulletin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct TafBulletin {
-    /// ICAO station identifier (e.g., `KBOS`)
+pub struct TafReport {
+    /// ICAO station identifier (e.g., `KBOS`).
     pub station: String,
-    /// Issue time in `HHMMSSZ` format
+    /// Issue time as published (`DDHHMM` or `DDHHMMZ`).
     pub issue_time: String,
-    /// Validity period start (`DDHH`)
+    /// Validity period start in `DDHH` when published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_from: Option<String>,
-    /// Validity period end (`DDHH`)
+    /// Validity period end in `DDHH` when published.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub valid_to: Option<String>,
-    /// True if this is an amended forecast (`TAF AMD`)
+    /// True when the report or its bulletin preamble marks an amendment.
     pub amendment: bool,
-    /// True if this is a corrected forecast (`TAF COR`)
+    /// True when the report or its bulletin preamble marks a correction.
+    pub correction: bool,
+    /// True when the report body is `NIL` rather than an empty forecast.
+    pub nil: bool,
+    /// Initial forecast conditions before any explicit change group.
+    pub initial_conditions: TafConditions,
+    /// Ordered change groups attached to this report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<TafForecastGroup>,
+    /// Published text of this individual report.
+    pub raw: String,
+}
+
+/// TAF bulletin containing one or more complete terminal aerodrome forecasts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TafBulletin {
+    /// ICAO station identifier of the first report (e.g., `KBOS`)
+    pub station: String,
+    /// Issue time of the first report as published
+    pub issue_time: String,
+    /// Validity period start of the first report (`DDHH`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_from: Option<String>,
+    /// Validity period end of the first report (`DDHH`)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub valid_to: Option<String>,
+    /// True if the first report or bulletin is an amended forecast (`TAF AMD`)
+    pub amendment: bool,
+    /// True if the first report or bulletin is a corrected forecast (`TAF COR`)
     pub correction: bool,
     /// Initial forecast conditions before any explicit change group
     pub initial_conditions: TafConditions,
     /// Ordered change groups
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<TafForecastGroup>,
-    /// Complete raw TAF text
+    /// Complete raw bulletin text
     pub raw: String,
+    /// Individual complete reports, including the first report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reports: Vec<TafReport>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,47 +147,231 @@ impl Preamble {
     }
 }
 
+/// Issue clock used to resolve legacy hour-only time groups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TafClock {
+    /// Issue day of month used for legacy hour resolution.
+    day: u32,
+    /// Issue hour used to choose the first matching hour.
+    hour: u32,
+}
+
+impl TafClock {
+    /// Reads the day and hour from a published `DDHHMM` issue time.
+    fn from_issue_time(issue_time: &str) -> Option<Self> {
+        // Ignore the optional UTC suffix before reading fixed-width digits.
+        let digits = issue_time.trim_end_matches('Z');
+        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        // Day and hour are the only components required by legacy groups.
+        let day = digits[..2].parse::<u32>().ok()?;
+        let hour = digits[2..4].parse::<u32>().ok()?;
+        (1..=31).contains(&day).then_some(Self { day, hour })
+    }
+
+    /// Chooses the issue-day or next-day occurrence of an hour of day.
+    fn next_day(self) -> u32 {
+        if self.day >= 31 { 1 } else { self.day + 1 }
+    }
+
+    /// Resolves a legacy hour to its day relative to the issue hour.
+    fn resolve_hour(self, hour: u32) -> (u32, u32) {
+        // Hours before the issue hour belong to the following day.
+        let day = if hour >= self.hour {
+            self.day
+        } else {
+            self.next_day()
+        };
+        (day, hour)
+    }
+}
+
 /// Parses a TAF bulletin from text content.
 pub(crate) fn parse_taf_bulletin(text: &str) -> Option<TafBulletin> {
+    // Normalize separators once so report chunks share identical spacing.
     let compact = compact_ascii_whitespace(text);
     let compact = compact.trim().trim_end_matches('=');
-    let compact = strip_leading_marker_line(compact);
-    let mut input = compact;
-    let preamble = parse_taf_prefix(&mut input).or_else(|| {
-        looks_like_station_led_taf_report(input).then_some(Preamble {
+    // Collect every completed report before mirroring the first into the bulletin fields.
+    let mut reports = Vec::new();
+    let mut inherited_preamble = None;
+
+    for chunk in compact
+        .split('=')
+        .map(str::trim)
+        .filter(|chunk| !chunk.is_empty())
+    {
+        if let Some((report, preamble)) = parse_taf_report(chunk, inherited_preamble) {
+            // The first accepted report supplies the bulletin-wide pre-amble.
+            if inherited_preamble.is_none() {
+                inherited_preamble = Some(preamble);
+            }
+            reports.push(report);
+        }
+    }
+
+    // Legacy single-report consumers read the mirrored top-level fields.
+    let first = reports.first()?.clone();
+    // Preserve normalized source text for single reports and the full bulletin for collectives.
+    let raw = if reports.len() == 1 {
+        first.raw.clone()
+    } else {
+        compact.to_string()
+    };
+    Some(TafBulletin {
+        station: first.station,
+        issue_time: first.issue_time,
+        valid_from: first.valid_from,
+        valid_to: first.valid_to,
+        amendment: first.amendment,
+        correction: first.correction,
+        initial_conditions: first.initial_conditions,
+        groups: first.groups,
+        raw,
+        reports,
+    })
+}
+
+/// Parses one completed TAF report chunk and returns its effective preamble.
+fn parse_taf_report(
+    chunk: &str,
+    inherited_preamble: Option<Preamble>,
+) -> Option<(TafReport, Preamble)> {
+    // Remove a duplicate bulletin marker line before attempting prefix parsing.
+    let stripped = strip_leading_marker_line(chunk);
+    let mut input = stripped;
+    // Capture any explicit report prefix so raw text keeps its published marker.
+    let explicit_prefix = parse_taf_prefix(&mut input);
+    if explicit_prefix.is_none() {
+        // A failed prefix parse must not consume the station token.
+        input = stripped;
+    }
+    // Effective preamble combines the explicit prefix with bulletin-level inheritance.
+    let mut preamble = explicit_prefix.unwrap_or_else(|| {
+        inherited_preamble.unwrap_or(Preamble {
             amendment: false,
             correction: false,
         })
-    })?;
+    });
+    // Keep the body after any consumed prefix for normalized report text.
     let report_body = input;
+    // Normalize duplicated markers while leaving station-led reports as published.
+    let raw = match explicit_prefix {
+        Some(prefix) if report_body.is_empty() => prefix.normalized_prefix().to_string(),
+        Some(prefix) => format!("{} {}", prefix.normalized_prefix(), report_body),
+        None => chunk.to_string(),
+    };
+
+    // The station is the first token after any consumed report prefix.
     let station = next_token(&mut input)?;
-    let issue_time = next_token(&mut input)?;
-    if !is_station_token(station) || !is_issue_time_token(issue_time) {
+    if !is_station_token(station) {
         return None;
     }
 
-    let (valid_from, valid_to) = next_token(&mut input)
-        .and_then(parse_validity_range)
-        .map(|(from, to)| (Some(from.to_string()), Some(to.to_string())))
-        .unwrap_or((None, None));
-    let remainder = input.trim();
-    let (initial_conditions, groups) = parse_forecast_groups(remainder);
+    // Per-station markers can amend or correct the inherited bulletin preamble.
+    let mut amendment = preamble.amendment;
+    let mut correction = preamble.correction;
+    // Skip optional station-level markers before reading the issue time.
+    let issue_time = loop {
+        let token = next_token(&mut input)?;
+        match token {
+            "AMD" => amendment = true,
+            "COR" => correction = true,
+            "TAF" => {}
+            other => break other,
+        }
+    };
+    if !is_issue_time_token(issue_time) {
+        return None;
+    }
+    preamble.amendment = amendment;
+    preamble.correction = correction;
 
-    Some(TafBulletin {
-        station: station.to_string(),
-        issue_time: issue_time.to_string(),
-        valid_from,
-        valid_to,
-        amendment: preamble.amendment,
-        correction: preamble.correction,
-        initial_conditions,
-        groups,
-        raw: if report_body.is_empty() {
-            preamble.normalized_prefix().to_string()
-        } else {
-            format!("{} {}", preamble.normalized_prefix(), report_body)
+    if input.split_whitespace().next() == Some("NIL") {
+        return Some((
+            TafReport {
+                station: station.to_string(),
+                issue_time: issue_time.to_string(),
+                valid_from: None,
+                valid_to: None,
+                amendment,
+                correction,
+                nil: true,
+                initial_conditions: TafConditions::default(),
+                groups: Vec::new(),
+                raw,
+            },
+            preamble,
+        ));
+    }
+
+    // Peek the next token so conditions are not consumed as a missing validity range.
+    let (valid_from, valid_to) = match first_token(input) {
+        Some((candidate, rest)) => {
+            if let Some((from, to)) = parse_validity_range(candidate) {
+                input = rest;
+                (Some(from.to_string()), Some(to.to_string()))
+            } else if let Some((from, to)) = parse_compact_validity_range(candidate) {
+                input = rest;
+                (Some(from), Some(to))
+            } else {
+                (None, None)
+            }
+        }
+        None => (None, None),
+    };
+
+    // Remaining tokens hold initial conditions and change groups.
+    let remainder = input.trim();
+    if remainder.split_whitespace().next() == Some("NIL") {
+        return Some((
+            TafReport {
+                station: station.to_string(),
+                issue_time: issue_time.to_string(),
+                valid_from,
+                valid_to,
+                amendment,
+                correction,
+                nil: true,
+                initial_conditions: TafConditions::default(),
+                groups: Vec::new(),
+                raw,
+            },
+            preamble,
+        ));
+    }
+
+    // Resolve legacy hour-only groups against the issued day and hour.
+    let clock = TafClock::from_issue_time(issue_time);
+    let (initial_conditions, groups) = parse_forecast_groups(remainder, clock);
+
+    Some((
+        TafReport {
+            station: station.to_string(),
+            issue_time: issue_time.to_string(),
+            valid_from,
+            valid_to,
+            amendment,
+            correction,
+            nil: false,
+            initial_conditions,
+            groups,
+            raw,
         },
-    })
+        preamble,
+    ))
+}
+
+/// Returns the first whitespace-delimited token and the unconsumed remainder.
+fn first_token(input: &str) -> Option<(&str, &str)> {
+    let trimmed = input.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match trimmed.split_once(' ') {
+        Some((token, rest)) => Some((token, rest)),
+        None => Some((trimmed, "")),
+    }
 }
 
 fn strip_leading_marker_line(text: &str) -> &str {
@@ -173,17 +389,6 @@ fn strip_leading_marker_line(text: &str) -> &str {
     } else {
         text
     }
-}
-
-fn looks_like_station_led_taf_report(text: &str) -> bool {
-    let mut parts = text.split_whitespace();
-    let Some(station) = parts.next() else {
-        return false;
-    };
-    let Some(issue_time) = parts.next() else {
-        return false;
-    };
-    is_station_token(station) && is_issue_time_token(issue_time)
 }
 
 /// Compacts ASCII whitespace in one pass.
@@ -262,7 +467,10 @@ fn parse_taf_prefix(input: &mut &str) -> Option<Preamble> {
 }
 
 /// Splits only the forecast portion into initial conditions and change groups.
-fn parse_forecast_groups(remainder: &str) -> (TafConditions, Vec<TafForecastGroup>) {
+fn parse_forecast_groups(
+    remainder: &str,
+    clock: Option<TafClock>,
+) -> (TafConditions, Vec<TafForecastGroup>) {
     if remainder.is_empty() {
         return (TafConditions::default(), Vec::new());
     }
@@ -270,10 +478,10 @@ fn parse_forecast_groups(remainder: &str) -> (TafConditions, Vec<TafForecastGrou
     let mut segments = Vec::<Vec<&str>>::new();
     let mut current = Vec::new();
 
-    // Remarks can contain both four-digit pressures and apparent group markers.
+    // Remarks and amendment trailers can contain pressures and apparent group markers.
     for token in remainder
         .split_whitespace()
-        .take_while(|token| *token != "RMK")
+        .take_while(|token| !matches!(*token, "RMK" | "AMD"))
     {
         if is_group_marker(token) && !current.is_empty() {
             segments.push(std::mem::take(&mut current));
@@ -326,30 +534,87 @@ fn parse_forecast_groups(remainder: &str) -> (TafConditions, Vec<TafForecastGrou
     let groups = merged_segments
         .into_iter()
         .skip(1)
-        .filter_map(|segment| parse_group(&segment))
+        .filter_map(|segment| parse_group(&segment, clock))
         .collect();
 
     (initial, groups)
 }
 
-fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
+/// Resolves a group validity token in either standard or legacy form.
+fn parse_group_validity(token: &str, clock: Option<TafClock>) -> Option<(String, String)> {
+    if let Some((from, to)) = parse_validity_range(token) {
+        return Some((from.to_string(), to.to_string()));
+    }
+    if token.len() != 4 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Legacy four-digit groups encode start and end hours only.
+    let start_hour = token[..2].parse::<u32>().ok()?;
+    let end_hour = token[2..].parse::<u32>().ok()?;
+    if start_hour > 23 || end_hour > 24 {
+        return None;
+    }
+    // The issue clock anchors both days for compact hour-only groups.
+    let clock = clock?;
+    let (start_day, start_hour) = clock.resolve_hour(start_hour);
+    // End hours wrap to the next day when they do not move forward.
+    let (end_day, end_hour) = if end_hour >= 24 {
+        (next_day(start_day), end_hour - 24)
+    } else if end_hour <= start_hour {
+        (next_day(start_day), end_hour)
+    } else {
+        (start_day, end_hour)
+    };
+    Some((
+        format!("{start_day:02}{start_hour:02}"),
+        format!("{end_day:02}{end_hour:02}"),
+    ))
+}
+
+/// Advances a day-of-month value to the next day without a calendar month.
+fn next_day(day: u32) -> u32 {
+    if day >= 31 { 1 } else { day + 1 }
+}
+
+/// Resolves an FM group prefix in modern `DDHHMM` or legacy `HHMM` form.
+fn parse_fm_validity(from: &str, clock: Option<TafClock>) -> Option<String> {
+    if !from.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    match from.len() {
+        // Modern FM groups already carry day, hour and minute.
+        6 => Some(from.to_string()),
+        4 => {
+            // Legacy FM groups carry clock time only and need the issue day.
+            let hour = from[..2].parse::<u32>().ok()?;
+            let minute = from[2..].parse::<u32>().ok()?;
+            if hour > 23 || minute > 59 {
+                return None;
+            }
+            let clock = clock?;
+            let (day, _) = clock.resolve_hour(hour);
+            Some(format!("{day:02}{from}"))
+        }
+        _ => None,
+    }
+}
+
+fn parse_group(tokens: &[&str], clock: Option<TafClock>) -> Option<TafForecastGroup> {
     let first = *tokens.first()?;
     let mut index = 1;
     let (change_kind, valid_from, valid_to, probability_percent, body_end) =
         if let Some(from) = first.strip_prefix("FM") {
-            if from.len() != 6 || !from.chars().all(|ch| ch.is_ascii_digit()) {
-                return None;
-            }
+            let valid_from = parse_fm_validity(from, clock)?;
             (
                 TafForecastGroupKind::Fm,
-                Some(from[..4].to_string()),
+                Some(valid_from),
                 None,
                 None,
                 tokens.len(),
             )
         } else if matches!(first, "TEMPO" | "BECMG" | "INTER") {
             let validity = *tokens.get(index)?;
-            let (from, to) = parse_validity_range(validity)?;
+            let (from, to) = parse_group_validity(validity, clock)?;
             index += 1;
             let mut body_end = tokens.len();
             let probability_percent = tokens
@@ -365,8 +630,8 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
                     "INTER" => TafForecastGroupKind::Inter,
                     _ => unreachable!("matched TAF group marker"),
                 },
-                Some(from.to_string()),
-                Some(to.to_string()),
+                Some(from),
+                Some(to),
                 probability_percent,
                 body_end,
             )
@@ -377,7 +642,7 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
             let (change_kind, valid_from, valid_to) = if matches!(next, "TEMPO" | "INTER") {
                 index += 1;
                 let validity = *tokens.get(index)?;
-                let (from, to) = parse_validity_range(validity)?;
+                let (from, to) = parse_group_validity(validity, clock)?;
                 index += 1;
                 (
                     if next == "TEMPO" {
@@ -385,17 +650,13 @@ fn parse_group(tokens: &[&str]) -> Option<TafForecastGroup> {
                     } else {
                         TafForecastGroupKind::Inter
                     },
-                    Some(from.to_string()),
-                    Some(to.to_string()),
+                    Some(from),
+                    Some(to),
                 )
             } else {
-                let (from, to) = parse_validity_range(next)?;
+                let (from, to) = parse_group_validity(next, clock)?;
                 index += 1;
-                (
-                    TafForecastGroupKind::Prob,
-                    Some(from.to_string()),
-                    Some(to.to_string()),
-                )
+                (TafForecastGroupKind::Prob, Some(from), Some(to))
             };
             (
                 change_kind,
@@ -510,13 +771,20 @@ fn parse_wind_shear(token: &str) -> Option<TafWindShear> {
 }
 
 fn parse_sky_condition(token: &str) -> Option<TafSkyCondition> {
-    let cover = token.get(..3)?;
-    if !matches!(cover, "SKC" | "NSC" | "FEW" | "SCT" | "BKN" | "OVC" | "VV0") {
-        return None;
-    }
+    // Vertical visibility uses a two-letter prefix followed by three height digits.
+    let (cover, height_start, height_end) = if token.starts_with("VV") {
+        ("VV", 2, 5)
+    } else {
+        let cover = token.get(..3)?;
+        if !matches!(cover, "SKC" | "NSC" | "FEW" | "SCT" | "BKN" | "OVC") {
+            return None;
+        }
+        (cover, 3, 6)
+    };
+    // Height groups are hundreds of feet above ground level.
     let height_ft_agl = token
-        .get(3..6)
-        .filter(|digits| digits.chars().all(|ch| ch.is_ascii_digit()))
+        .get(height_start..height_end)
+        .filter(|digits| digits.len() == 3 && digits.chars().all(|ch| ch.is_ascii_digit()))
         .and_then(|digits| digits.parse::<u32>().ok())
         .map(|height| height * 100);
     Some(TafSkyCondition {
@@ -554,7 +822,10 @@ fn is_station_token(token: &str) -> bool {
 }
 
 fn is_issue_time_token(token: &str) -> bool {
-    token.len() == 7 && token.ends_with('Z') && token[..6].chars().all(|ch| ch.is_ascii_digit())
+    let digits = token.strip_suffix('Z').unwrap_or(token);
+    (token.len() == 6 || token.len() == 7)
+        && digits.len() == 6
+        && digits.chars().all(|ch| ch.is_ascii_digit())
 }
 
 fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
@@ -564,6 +835,30 @@ fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
         && valid_from.chars().all(|ch| ch.is_ascii_digit())
         && valid_to.chars().all(|ch| ch.is_ascii_digit()))
     .then_some((valid_from, valid_to))
+}
+
+/// Parses the legacy six-digit `DDHHhh` validity token into `DDHH/DDHH` bounds.
+fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
+    if token.len() != 6 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let start_day = token[..2].parse::<u32>().ok()?;
+    let start_hour = token[2..4].parse::<u32>().ok()?;
+    let end_hour = token[4..6].parse::<u32>().ok()?;
+    if !(1..=31).contains(&start_day) || start_hour > 23 || end_hour > 24 {
+        return None;
+    }
+    let (end_day, end_hour) = if end_hour >= 24 {
+        (next_day(start_day), end_hour - 24)
+    } else if end_hour <= start_hour {
+        (next_day(start_day), end_hour)
+    } else {
+        (start_day, end_hour)
+    };
+    Some((
+        format!("{start_day:02}{start_hour:02}"),
+        format!("{end_day:02}{end_hour:02}"),
+    ))
 }
 
 #[cfg(test)]
@@ -695,5 +990,59 @@ mod tests {
         assert_eq!(taf.groups[0].probability_percent, Some(30));
         assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0200"));
         assert_eq!(taf.groups[0].valid_to.as_deref(), Some("0206"));
+    }
+
+    #[test]
+    fn preserves_fm_group_minute_precision() {
+        let text = "TAF AMD\nKHPN 200931Z 2010/2106 16005KT 6SM BR VCSH SCT008 OVC010\n     FM201030 13005KT 2SM BR VCSH OVC004 WS020/23030KT\n       TEMPO 2011/2012 1/2SM FG VV002=";
+        let taf = parse_taf_bulletin(text).expect("expected minute-precision TAF parsing");
+
+        assert_eq!(taf.groups[0].change_kind, TafForecastGroupKind::Fm);
+        assert_eq!(taf.groups[0].valid_from.as_deref(), Some("201030"));
+        assert_eq!(taf.groups[1].valid_from.as_deref(), Some("2011"));
+        assert_eq!(taf.groups[1].conditions.sky_conditions[0].cover, "VV");
+        assert_eq!(
+            taf.groups[1].conditions.sky_conditions[0].height_ft_agl,
+            Some(200)
+        );
+    }
+
+    #[test]
+    fn resolves_legacy_compact_time_groups_against_issue_time() {
+        let text = "TAF AMD\nPAGK 061909Z 061918 01006KT P6SM SCT020 BKN040 TEMPO 1904 5SM\n      -SHSN BKN020\n     FM0400 01006KT P6SM SCT035 BKN070 TEMPO 0409 BKN035\n     FM0900 VRB03KT P6SM SCT020 BKN040 TEMPO 0918 3SM -SHSN BR\n      SCT010 BKN020=";
+        let taf = parse_taf_bulletin(text).expect("expected legacy TAF parsing");
+
+        assert_eq!(taf.valid_from.as_deref(), Some("0619"));
+        assert_eq!(taf.valid_to.as_deref(), Some("0718"));
+        assert_eq!(taf.groups.len(), 5);
+        assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0619"));
+        assert_eq!(taf.groups[0].valid_to.as_deref(), Some("0704"));
+        assert_eq!(taf.groups[1].valid_from.as_deref(), Some("070400"));
+        assert_eq!(taf.groups[3].valid_from.as_deref(), Some("070900"));
+        assert_eq!(taf.groups[4].valid_to.as_deref(), Some("0718"));
+    }
+
+    #[test]
+    fn preserves_independent_complete_reports_with_nil() {
+        let text = "TAF\nTTPP 281600Z 2818/2918 10005KT 8000 SCT016\n      TEMPO 2818/2912 5000 SHRA SCT015 SCT036=\nTAF\nTTCP 281600Z 2818/2918 10008KT 9999 FEW016\n      TEMPO 2818/2912 5000 SHRA SCT015 SCT036=\nTAF TGPY 281600Z NIL=\n";
+        let taf = parse_taf_bulletin(text).expect("expected collective TAF parsing");
+
+        assert_eq!(taf.reports.len(), 3);
+        assert_eq!(taf.station, "TTPP");
+        assert_eq!(taf.reports[1].station, "TTCP");
+        assert_eq!(taf.reports[2].station, "TGPY");
+        assert!(taf.reports[2].nil);
+        assert!(taf.reports[2].groups.is_empty());
+    }
+
+    #[test]
+    fn preserves_station_level_amendment_marker() {
+        let text = "TAF AMD\nPAED AMD 010021 VRB04KT 0400 SN SCT015 BKN025\n      BECMG 0405 03008KT 4800 -SN BR=";
+        let taf = parse_taf_bulletin(text).expect("expected amended station TAF parsing");
+
+        assert_eq!(taf.station, "PAED");
+        assert_eq!(taf.issue_time, "010021");
+        assert!(taf.amendment);
+        assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0104"));
     }
 }
