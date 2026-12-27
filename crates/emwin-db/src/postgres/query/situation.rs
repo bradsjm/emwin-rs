@@ -9,38 +9,7 @@ use sqlx::{PgPool, Row};
 
 /// Bind the exclusive start, inclusive cutoff, envelope, office and state in that order.
 /// Pick the winner before applying any interval, office, state or spatial restriction.
-const HISTORY: &str = "WITH params AS (
-    SELECT $1::timestamptz AS starts, $2::timestamptz AS ends,
-           ST_MakeEnvelope(($3::float8[])[1], $3[2], $3[3], $3[4], 4326) AS bounds,
-           $4::text AS office_filter, $5::text AS state_filter
-), winners AS (
-    SELECT DISTINCT ON (office,phenomena,significance,etn,event_year) h.*
-    FROM incident_history h, params
-    WHERE source_timestamp_utc <= floor(extract(epoch FROM ends))::bigint
-    ORDER BY office,phenomena,significance,etn,event_year,source_timestamp_utc DESC,product_id DESC
-), selected AS (
-    SELECT w.*,true AS active FROM winners w,params
-    WHERE source_status='active' AND (start_utc IS NULL OR start_utc<=ends)
-      AND (end_utc IS NULL OR end_utc>=ends)
-    UNION ALL
-    SELECT h.*,false FROM incident_history h,params
-    WHERE source_timestamp_utc > floor(extract(epoch FROM starts))::bigint
-      AND source_timestamp_utc <= floor(extract(epoch FROM ends))::bigint
-), events AS (
-    SELECT h.*, (h.office,h.phenomena,h.significance,h.etn,h.event_year) AS event_key,
-           p.states, shape.geom
-    FROM selected h JOIN products p ON p.id=h.product_id CROSS JOIN params
-    LEFT JOIN LATERAL (
-        SELECT ST_Union(ST_CollectionExtract(ST_MakeValid(g.polygon_geom),3)) AS geom
-        FROM product_polygons g WHERE g.product_id=h.product_id AND EXISTS (
-            SELECT FROM product_vtec v WHERE v.product_id=h.product_id AND v.status='O'
-            AND (v.office,v.phenomena,v.significance,v.etn)=(h.office,h.phenomena,h.significance,h.etn)
-            AND v.segment_index IS NOT DISTINCT FROM g.segment_index)
-    ) shape ON true
-    WHERE (office_filter IS NULL OR h.office=office_filter)
-      AND (state_filter IS NULL OR state_filter=ANY(p.states))
-      AND (bounds IS NULL OR ST_Intersects(bounds,shape.geom))
-)";
+const HISTORY: &str = include_str!("situation_history.sql");
 
 /// Collect product measures once per bulletin, not once per report or observation.
 const BULLETINS: &str = ", bulletins AS (
@@ -91,14 +60,14 @@ pub(crate) async fn list_situation_layer(
     };
     // Keep full incident polygons when any matching segment intersects the viewport.
     let features = if let Some(source) = source {
-        format!("SELECT g.id AS feature_id,g.geom,p.id AS product_id,p.office_code AS office,
+        format!("SELECT g.id AS feature_id,g.geom,'{}'::jsonb AS weather,p.id AS product_id,p.office_code AS office,
             NULL::text AS phenomena,NULL::text AS significance,NULL::bigint AS etn,NULL::integer AS event_year
             FROM ({source}) g JOIN products p ON p.id=g.product_id CROSS JOIN params
             WHERE p.family=$6 AND p.source_timestamp_utc > floor(extract(epoch FROM starts))::bigint
               AND p.source_timestamp_utc<=floor(extract(epoch FROM ends))::bigint
               AND (bounds IS NULL OR ST_Intersects(bounds,g.geom))")
     } else {
-        String::from("SELECT NULL::bigint AS feature_id,geom,product_id,office,phenomena,significance,etn,event_year
+        String::from("SELECT NULL::bigint AS feature_id,geom,weather,product_id,office,phenomena,significance,etn,event_year
             FROM events WHERE active AND significance=$6 AND NOT ST_IsEmpty(geom)")
     };
     // Stable tie order keeps repeated bounded requests deterministic.
@@ -145,6 +114,7 @@ pub(crate) async fn list_situation_layer(
             SituationFeature {
                 id,
                 geometry: r.get("geometry"),
+                weather: r.get("weather"),
                 product_id: r.get("product_id"),
                 title: r.get("title"),
                 office: r.get("office"),

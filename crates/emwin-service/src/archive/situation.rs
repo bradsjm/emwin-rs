@@ -245,6 +245,8 @@ pub struct SituationFeature {
     pub issue_count: i32,
     /// VTEC row total.
     pub vtec_count: i32,
+    /// Layer-specific facts, including geometry provenance and validity.
+    pub weather: Value,
     /// Only warnings and watches have an incident key.
     pub incident: Option<IncidentKey>,
 }

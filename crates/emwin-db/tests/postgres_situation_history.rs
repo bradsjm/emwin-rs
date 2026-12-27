@@ -103,7 +103,16 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
         assert_eq!(features[0].incident.as_ref().unwrap().event_year, 2025);
     }
     let far = SituationBounds::parse(Some(-80.), Some(30.), Some(-79.), Some(31.)).unwrap();
-    for (delta, b) in [(0, far), (60, None), (120, None)] {
+    let continued = sink
+        .list_situation_layer(layer(SituationLayer::Warnings, 60, None))
+        .await
+        .unwrap();
+    assert_eq!(continued.len(), 1);
+    assert_eq!(
+        continued[0].weather["geometry_sources"],
+        serde_json::json!(["administrative"])
+    );
+    for (delta, b) in [(0, far), (60, bounds), (120, None)] {
         assert!(
             sink.list_situation_layer(layer(SituationLayer::Warnings, delta, b))
                 .await
@@ -153,7 +162,7 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
             .iter()
             .map(|s| (s.value.as_str(), s.count))
             .collect::<Vec<_>>(),
-        [("IA", 2), ("NE", 2)]
+        [("NE", 2)]
     );
     assert_eq!(after.active_incidents_by_phenomena[0].value, "FF");
     let hotspots = sink

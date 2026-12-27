@@ -96,6 +96,7 @@ pub(super) async fn situation_layer_handler(
                 "source_timestamp_utc": row.source_timestamp_utc,
                 "issue_count": row.issue_count,
                 "vtec_count": row.vtec_count,
+                "weather": row.weather,
             });
             if let Some(key) = row.incident {
                 // The incident feature ID is the complete year-qualified route suffix.

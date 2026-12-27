@@ -28,7 +28,7 @@ pub(crate) fn parse_sel_bulletin(text: &str) -> Option<SelBulletin> {
         } else {
             SpcWatchType::SevereThunderstorm
         },
-        is_test: watch_number > 9000 || normalized.to_ascii_uppercase().contains("...TEST"),
+        is_test: normalized.to_ascii_uppercase().contains("...TEST"),
     })
 }
 
@@ -99,7 +99,7 @@ Tornado Watch Number 9999
     }
 
     #[test]
-    fn detects_watch_number_test_threshold() {
+    fn does_not_infer_test_status_from_watch_number() {
         let text = "\
 URGENT - IMMEDIATE BROADCAST REQUESTED
 Severe Thunderstorm Watch Number 9001
@@ -109,7 +109,7 @@ Severe Thunderstorm Watch Number 9001
             Some(SelBulletin {
                 watch_number: 9001,
                 watch_type: SpcWatchType::SevereThunderstorm,
-                is_test: true,
+                is_test: false,
             })
         );
     }

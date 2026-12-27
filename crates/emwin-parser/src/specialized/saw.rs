@@ -72,7 +72,7 @@ pub(crate) fn parse_saw_bulletin(
             SpcWatchType::SevereThunderstorm
         },
         action,
-        is_test: watch_number > 9000 || normalized.to_ascii_uppercase().contains("...TEST"),
+        is_test: normalized.to_ascii_uppercase().contains("...TEST"),
         replaces_watch_number: replaces_re()
             .captures(&normalized)
             .and_then(|captures| captures.name("num")?.as_str().parse().ok()),
