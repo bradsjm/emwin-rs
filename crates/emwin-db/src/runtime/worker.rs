@@ -10,7 +10,7 @@ use crate::writer::StoredBlob;
 use std::sync::Arc;
 use tracing::{info, warn};
 
-/// Distinguish retry exhaustion from permanent failures and shutdown.
+/// Distinguish retry exhaustion from permanent failures.
 enum PersistOutcome {
     Persisted(String),
     /// Report a failure without removing written blobs.
@@ -44,22 +44,13 @@ where
             Err(_) => break,
         }
 
-        let Some(request) = pop_request(&producer) else {
-            if is_closed(&producer) {
-                break;
-            }
-            continue;
+        // One permit covers each queued request plus a final wakeup on close.
+        let Some(request) = lock_unpoisoned(&shared.state).pending.pop_front() else {
+            break;
         };
 
-        match persist_request_with_retry(
-            &producer,
-            &writer,
-            &sink,
-            request,
-            &config,
-            &mut backend_health,
-        )
-        .await
+        match persist_request_with_retry(&writer, &sink, request, &config, &mut backend_health)
+            .await
         {
             PersistOutcome::Persisted(request_key) => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
@@ -115,16 +106,6 @@ where
     stats
 }
 
-fn pop_request<M>(producer: &PersistenceProducer<M>) -> Option<PersistRequest<M>> {
-    let mut guard = lock_unpoisoned(&producer.shared.state);
-    guard.pending.pop_front()
-}
-
-fn is_closed<M>(producer: &PersistenceProducer<M>) -> bool {
-    let guard = lock_unpoisoned(&producer.shared.state);
-    guard.closed && guard.pending.is_empty()
-}
-
 /// Record ownership immediately so a later write failure cannot lose it.
 async fn write_blobs<W>(
     writer: &W,
@@ -171,7 +152,6 @@ where
 
 /// Retry the two stages independently and clean up only on retry exhaustion.
 async fn persist_request_with_retry<M, W, S>(
-    producer: &PersistenceProducer<M>,
     writer: &W,
     sink: &S,
     request: PersistRequest<M>,
@@ -197,7 +177,7 @@ where
     let stored_blobs = loop {
         match write_blobs(writer, &request.blobs, &mut cleanup_candidates).await {
             Ok(stored_blobs) => break stored_blobs,
-            Err(error) if error.is_retryable() && !should_abort_retry(producer) => {
+            Err(error) if error.is_retryable() => {
                 if retry_budget_exhausted(config, attempt) {
                     cleanup_stored_blobs(writer, &request_key, &cleanup_candidates).await;
                     return PersistOutcome::StaleDropped {
@@ -243,7 +223,7 @@ where
                 backend_health.note_recovered(&request_key);
                 return PersistOutcome::Persisted(request_key);
             }
-            Err(err) if err.is_retryable() && !should_abort_retry(producer) => {
+            Err(err) if err.is_retryable() => {
                 if retry_budget_exhausted(config, attempt) {
                     cleanup_stored_blobs(writer, &request_key, &cleanup_candidates).await;
                     return PersistOutcome::StaleDropped {
@@ -287,9 +267,4 @@ where
 
 fn retry_budget_exhausted(config: &PersistenceConfig, attempt: u32) -> bool {
     attempt.saturating_add(1) >= config.retry_max_attempts.max(1)
-}
-
-fn should_abort_retry<M>(producer: &PersistenceProducer<M>) -> bool {
-    let guard = lock_unpoisoned(&producer.shared.state);
-    guard.closed
 }

@@ -27,5 +27,7 @@ url.workspace = true
 workspace = true
 
 [dev-dependencies]
+# Drive retry and shutdown deadlines with a paused test clock.
+tokio = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 tracing-subscriber.workspace = true

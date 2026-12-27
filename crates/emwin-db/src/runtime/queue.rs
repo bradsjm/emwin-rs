@@ -83,15 +83,16 @@ impl<M> PersistenceProducer<M> {
         }
     }
 
+    /// Seals producer admission, retains queued work, and wakes the worker to drain it.
     pub(super) fn close(&self) -> usize {
         let mut guard = lock_unpoisoned(&self.shared.state);
         if guard.closed {
-            return 0;
+            return guard.pending.len();
         }
         guard.closed = true;
-        let dropped = guard.pending.len();
-        guard.pending.clear();
+        // Retain admitted requests and wake the worker to drain them before exiting.
+        let pending = guard.pending.len();
         self.shared.available.add_permits(1);
-        dropped
+        pending
     }
 }

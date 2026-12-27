@@ -36,6 +36,16 @@ pub enum PersistError {
     /// The persistence runtime has already been closed.
     #[error("persistence runtime is closed")]
     Closed,
+    /// Shutdown cancelled the worker while accepted requests remained pending or in flight.
+    #[error(
+        "persistence shutdown timed out with {pending} pending and {in_flight} uncertain in-flight requests"
+    )]
+    ShutdownTimeout {
+        /// Requests still queued when the worker stopped.
+        pending: usize,
+        /// Accepted requests whose persistence outcome is unknown.
+        in_flight: u64,
+    },
     /// The caller supplied an invalid configuration.
     #[error("invalid persistence config: {0}")]
     InvalidConfig(String),
@@ -104,6 +114,7 @@ impl PersistError {
             | Self::Json(_)
             | Self::Migration(_)
             | Self::Closed
+            | Self::ShutdownTimeout { .. }
             | Self::InvalidConfig(_)
             | Self::InvalidRequest(_) => false,
         }
@@ -134,6 +145,7 @@ impl PersistError {
             Self::Json(_) => "json_failure",
             Self::Migration(_) => "database_migration_failure",
             Self::Closed => "runtime_closed",
+            Self::ShutdownTimeout { .. } => "shutdown_timeout",
             Self::InvalidConfig(_) => "invalid_config",
             Self::InvalidRequest(_) => "invalid_request",
         }

@@ -226,6 +226,7 @@ impl MetadataSink<String> for FlakySink {
 #[derive(Debug)]
 struct BlockingWriter {
     writes: Arc<Mutex<Vec<String>>>,
+    deletes: Arc<Mutex<Vec<String>>>,
     started: Arc<Mutex<Option<oneshot::Sender<()>>>>,
     release: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
 }
@@ -234,6 +235,7 @@ impl BlockingWriter {
     fn new(started: oneshot::Sender<()>, release: oneshot::Receiver<()>) -> Self {
         Self {
             writes: Arc::new(Mutex::new(Vec::new())),
+            deletes: Arc::new(Mutex::new(Vec::new())),
             started: Arc::new(Mutex::new(Some(started))),
             release: Arc::new(Mutex::new(Some(release))),
         }
@@ -281,9 +283,16 @@ impl BlobWriter for BlockingWriter {
 
     fn delete<'a>(
         &'a self,
-        _blob: &'a crate::writer::StoredBlob,
+        blob: &'a crate::writer::StoredBlob,
     ) -> BoxFuture<'a, PersistResult<()>> {
-        Box::pin(async { Ok(()) })
+        let deletes = Arc::clone(&self.deletes);
+        Box::pin(async move {
+            deletes
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(blob.location.clone());
+            Ok(())
+        })
     }
 }
 
@@ -350,6 +359,57 @@ impl MetadataSink<String> for RetryableFailingSink {
     }
 }
 
+struct DrainDeadlineSink {
+    blocked_started: Arc<Mutex<Option<oneshot::Sender<()>>>>,
+    blocked_release: Arc<Mutex<Option<oneshot::Receiver<()>>>>,
+    persisted: Arc<Mutex<Vec<String>>>,
+}
+
+impl DrainDeadlineSink {
+    fn new(blocked_started: oneshot::Sender<()>, blocked_release: oneshot::Receiver<()>) -> Self {
+        Self {
+            blocked_started: Arc::new(Mutex::new(Some(blocked_started))),
+            blocked_release: Arc::new(Mutex::new(Some(blocked_release))),
+            persisted: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl MetadataSink<String> for DrainDeadlineSink {
+    fn persist<'a>(
+        &'a self,
+        request: PersistedRequest<String>,
+    ) -> BoxFuture<'a, PersistResult<()>> {
+        let blocked_started = Arc::clone(&self.blocked_started);
+        let blocked_release = Arc::clone(&self.blocked_release);
+        let persisted = Arc::clone(&self.persisted);
+        Box::pin(async move {
+            if request.request_key == "stale" {
+                return Err(PersistError::Sqlx(sqlx::Error::PoolTimedOut));
+            }
+            if let Some(sender) = blocked_started
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take()
+            {
+                let _ = sender.send(());
+            }
+            let receiver = blocked_release
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            if let Some(receiver) = receiver {
+                let _ = receiver.await;
+            }
+            persisted
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(request.request_key);
+            Ok(())
+        })
+    }
+}
+
 fn request(name: &str) -> PersistRequest<String> {
     PersistRequest {
         request_key: name.to_string(),
@@ -379,6 +439,25 @@ where
     })
     .await
     .expect("runtime should reach expected stats");
+}
+
+async fn wait_until_closed<M>(producer: &PersistenceProducer<M>) {
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let closed = producer
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .closed;
+            if closed {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("shutdown should seal producer admission");
 }
 
 #[test]
@@ -845,7 +924,7 @@ async fn retryable_blob_exhaustion_cleans_partial_writes() {
 }
 
 #[tokio::test]
-async fn shutdown_drops_queued_requests() {
+async fn shutdown_drains_queued_requests_in_fifo_order_and_seals_admission() {
     let (started_tx, started_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
     let writer = BlockingWriter::new(started_tx, release_rx);
@@ -861,6 +940,15 @@ async fn shutdown_drops_queued_requests() {
     assert!(producer.enqueue(request("three")).accepted);
 
     let shutdown_task = tokio::spawn(async move { runtime.shutdown().await });
+    wait_until_closed(&producer).await;
+    assert_eq!(
+        producer.enqueue(request("late")),
+        EnqueueResult {
+            accepted: false,
+            evicted_oldest_key: None,
+            queue_len: 2,
+        }
+    );
     let _ = release_tx.send(());
 
     let stats = shutdown_task
@@ -868,20 +956,170 @@ async fn shutdown_drops_queued_requests() {
         .expect("shutdown task should join")
         .expect("shutdown should succeed");
     assert_eq!(stats.queue_len, 0);
-    assert_eq!(stats.persisted_total, 1);
+    assert_eq!(stats.persisted_total, 3);
     assert_eq!(stats.failed_total, 0);
+    assert_eq!(stats.evicted_total, 0);
     assert_eq!(
         writes
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_slice(),
-        &["one"]
+        &["one", "two", "three"]
     );
     assert_eq!(
         persisted
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_slice(),
-        &["one"]
+        &["one", "two", "three"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_retries_during_drain_before_exiting() {
+    let (success_tx, _) = oneshot::channel();
+    let writer = TransientWriter::new(success_tx);
+    let attempts = Arc::clone(&writer.attempts);
+    let sink = RecordingSink::default();
+    let persisted = Arc::clone(&sink.persisted);
+    let config = PersistenceConfig::new(4)
+        .with_retry_delays(Duration::from_secs(1), Duration::from_secs(1))
+        .with_retry_max_attempts(3)
+        .with_failure_log_cooldown(Duration::from_millis(1));
+    let runtime = PersistenceRuntime::spawn(config, writer, sink);
+    let producer = runtime.producer();
+    assert!(producer.enqueue(request("retry-during-drain")).accepted);
+
+    let stats = runtime
+        .shutdown()
+        .await
+        .expect("drain should retry and persist accepted work");
+    assert_eq!(stats.persisted_total, 1);
+    assert_eq!(stats.failed_total, 0);
+    assert_eq!(stats.stale_dropped_total, 0);
+    assert_eq!(
+        *attempts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        2
+    );
+    assert_eq!(
+        persisted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_slice(),
+        &["retry-during-drain"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_timeout_counts_pending_and_uncertain_requests_separately() {
+    let (started_tx, started_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let writer = BlockingWriter::new(started_tx, release_rx);
+    let deletes = Arc::clone(&writer.deletes);
+    let sink = RecordingSink::default();
+    let persisted = Arc::clone(&sink.persisted);
+    let runtime = PersistenceRuntime::spawn(PersistenceConfig::new(4), writer, sink);
+    let producer = runtime.producer();
+
+    assert!(producer.enqueue(request("one")).accepted);
+    started_rx.await.expect("first write should start");
+    assert!(producer.enqueue(request("two")).accepted);
+    assert!(producer.enqueue(request("three")).accepted);
+
+    let result = runtime
+        .shutdown_with_timeout(Duration::from_secs(1))
+        .await
+        .expect_err("blocked write must hit the shutdown deadline");
+    match &result {
+        PersistError::ShutdownTimeout { pending, in_flight } => {
+            assert_eq!(*pending, 2);
+            assert_eq!(*in_flight, 1);
+        }
+        other => panic!("unexpected shutdown error: {other}"),
+    }
+    assert!(!result.is_retryable());
+    assert_eq!(result.failure_class(), "shutdown_timeout");
+    // The aborted worker drops the blocked write future instead of leaving a detached task.
+    assert!(release_tx.is_closed());
+    assert!(
+        deletes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    );
+    assert!(
+        persisted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
+    );
+    assert_eq!(producer.stats_snapshot().queue_len, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_timeout_excludes_evicted_and_stale_requests_from_uncertain_count() {
+    let (blocked_tx, blocked_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    let writer = RecordingWriter::default();
+    let writes = Arc::clone(&writer.writes);
+    let deletes = Arc::clone(&writer.deletes);
+    let sink = DrainDeadlineSink::new(blocked_tx, release_rx);
+    let persisted = Arc::clone(&sink.persisted);
+    let config = PersistenceConfig::new(1)
+        .with_retry_delays(Duration::ZERO, Duration::ZERO)
+        .with_retry_max_attempts(1)
+        .with_failure_log_cooldown(Duration::from_millis(1));
+    let runtime = PersistenceRuntime::spawn(config, writer, sink);
+    let producer = runtime.producer();
+
+    assert!(producer.enqueue(request("stale")).accepted);
+    wait_for_stats(&runtime, |stats| stats.stale_dropped_total == 1).await;
+    assert!(producer.enqueue(request("blocked")).accepted);
+    blocked_rx
+        .await
+        .expect("blocked metadata write should start");
+    assert!(producer.enqueue(request("pending")).accepted);
+    let evicted = producer.enqueue(request("evict-me"));
+    assert_eq!(evicted.evicted_oldest_key.as_deref(), Some("pending"));
+    assert!(evicted.accepted);
+
+    let result = runtime
+        .shutdown_with_timeout(Duration::from_secs(1))
+        .await
+        .expect_err("blocked metadata write must hit the shutdown deadline");
+    match &result {
+        PersistError::ShutdownTimeout { pending, in_flight } => {
+            assert_eq!(*pending, 1);
+            assert_eq!(*in_flight, 1);
+        }
+        other => panic!("unexpected shutdown error: {other}"),
+    }
+    let stats = producer.stats_snapshot();
+    assert_eq!(stats.evicted_total, 1);
+    assert_eq!(stats.retry_exhausted_total, 1);
+    assert_eq!(stats.stale_dropped_total, 1);
+    // Only retry-exhausted cleanup deletes blobs; uncertain writes keep their objects.
+    assert_eq!(
+        deletes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_slice(),
+        &["stale"]
+    );
+    assert_eq!(
+        writes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_slice(),
+        &["stale", "blocked"]
+    );
+    assert!(release_tx.is_closed());
+    assert!(
+        persisted
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_empty()
     );
 }

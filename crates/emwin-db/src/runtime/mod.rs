@@ -1,4 +1,5 @@
-use crate::error::PersistResult;
+use crate::error::{PersistError, PersistResult};
+use crate::sync::lock_unpoisoned;
 use crate::writer::{BlobEntry, BlobWriter, StoredBlob};
 use std::sync::Arc;
 use std::time::Duration;
@@ -204,37 +205,83 @@ impl<M: Clone + Send + 'static> PersistenceRuntime<M> {
         self.producer.stats_snapshot()
     }
 
-    /// Closes the queue, drops queued requests, and returns final runtime stats.
+    /// Seals admission and drains accepted requests within a ten-second grace period.
     pub async fn shutdown(self) -> PersistResult<PersistenceStats> {
-        self.close_queue();
-        Ok(self.task.await?)
+        self.shutdown_with_timeout(Duration::from_secs(10)).await
     }
 
-    /// Like [`Self::shutdown`], but aborts and joins the worker if in-flight I/O exceeds the grace period.
-    /// Cancellation returns a join error and leaves blobs intact because metadata may have committed.
+    /// Seals admission, drains queued work, and aborts and joins the worker after the grace period.
+    /// Cancellation leaves blobs intact because metadata may already have committed.
     pub async fn shutdown_with_timeout(
         mut self,
         grace: Duration,
     ) -> PersistResult<PersistenceStats> {
         self.close_queue();
         // Borrow the handle so a timeout cannot detach the worker.
-        if let Ok(result) = tokio::time::timeout(grace, &mut self.task).await {
-            return Ok(result?);
+        match tokio::time::timeout(grace, &mut self.task).await {
+            Ok(Ok(stats)) => Ok(stats),
+            Ok(Err(error)) => Err(self.report_abnormal_exit(error)),
+            Err(_) => {
+                // Abort a still-running worker, but accept a normal completion racing the deadline.
+                self.task.abort();
+                match (&mut self.task).await {
+                    Ok(stats) => Ok(stats),
+                    Err(error) if error.is_cancelled() => {
+                        // Count queued and uncertain work before returning the timeout error.
+                        let (pending, in_flight) = self.release_pending_accounting();
+                        tracing::warn!(
+                            pending,
+                            in_flight,
+                            ?grace,
+                            "aborting persistence worker after shutdown timeout"
+                        );
+                        Err(PersistError::ShutdownTimeout { pending, in_flight })
+                    }
+                    Err(error) => Err(self.report_abnormal_exit(error)),
+                }
+            }
         }
-        tracing::warn!(?grace, "aborting persistence worker after shutdown timeout");
-        self.task.abort();
-        Ok(self.task.await?)
     }
 
-    /// Reject further writes and discard requests that have not started.
+    /// Seals producer admission while retaining accepted requests for the worker drain.
     fn close_queue(&self) {
-        // Report the number of requests that will not reach storage.
-        let dropped = self.producer.close();
-        if dropped > 0 {
-            info!(
-                dropped_requests = dropped,
-                "dropped queued persistence requests during shutdown"
-            );
-        }
+        // Report the retained drain depth after sealing admission.
+        let pending = self.producer.close();
+        info!(
+            pending_requests = pending,
+            "sealed persistence queue for shutdown"
+        );
+    }
+
+    /// Reports queued and uncertain counts for an abnormal worker exit and preserves its error.
+    fn report_abnormal_exit(&self, error: tokio::task::JoinError) -> PersistError {
+        // The interrupted request might already have committed.
+        let (pending, in_flight) = self.release_pending_accounting();
+        tracing::warn!(
+            pending,
+            in_flight,
+            error = %error,
+            "persistence worker exited abnormally"
+        );
+        error.into()
+    }
+
+    /// Counts and releases queued work after the worker stopped, deriving uncertain in-flight work.
+    fn release_pending_accounting(&self) -> (usize, u64) {
+        // Inspect the sealed queue only after joining the worker.
+        let mut guard = lock_unpoisoned(&self.producer.shared.state);
+        // Release queued requests and count them before deriving uncertain in-flight work.
+        let pending = guard.pending.len();
+        guard.pending.clear();
+        // Stale drops already include exhausted retries, so subtract each outcome once.
+        let in_flight = guard
+            .stats
+            .enqueued_total
+            .saturating_sub(guard.stats.evicted_total)
+            .saturating_sub(guard.stats.persisted_total)
+            .saturating_sub(guard.stats.failed_total)
+            .saturating_sub(guard.stats.stale_dropped_total)
+            .saturating_sub(u64::try_from(pending).unwrap_or(u64::MAX));
+        (pending, in_flight)
     }
 }

@@ -43,6 +43,8 @@ services:
       - /var/lib/postgresql/data:rw,size=512m
 
   emwin-server:
+    # Allow the server to drain accepted writes before container termination.
+    stop_grace_period: 20s
     <<: *emwin-service
     command: ["server"]
     ports:
