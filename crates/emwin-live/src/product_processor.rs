@@ -243,6 +243,12 @@ async fn run_product_processor(
         match process_product(item, post_process_archives, persistence.is_some()).await {
             Ok(processed) => {
                 let completed_at = SystemTime::now();
+                // Record derived quality before metadata moves into the retained cache.
+                let quality = processed.metadata.product.extraction_quality();
+                {
+                    let mut metrics = lock_unpoisoned(&state.extraction_metrics);
+                    metrics.record(&quality);
+                }
                 let retained_meta = {
                     let mut guard = lock_unpoisoned(&state.retained_files);
                     guard.insert_processed(
@@ -389,6 +395,60 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .list();
         assert_eq!(retained.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn shutdown_records_extraction_metrics_for_processed_products() {
+        let producer = ProductProcessorProducer::new(4);
+        let state = AppState::new(None, producer.clone(), None, true, 16, 60);
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let runtime = ProductProcessorRuntime::spawn(
+            producer.clone(),
+            Arc::clone(&state),
+            false,
+            None,
+            shutdown_rx,
+        );
+
+        assert!(
+            producer
+                .enqueue(ProductWorkItem::new(
+                    "SAGL31.TXT".to_string(),
+                    Bytes::from_static(
+                        b"000 \nSAGL31 BGGH 070200\nMETAR BGKK 070220Z AUTO VRB02KT 9999NDV OVC043/// M03/M08 Q0967=\n"
+                    ),
+                    SystemTime::UNIX_EPOCH,
+                    ProductOrigin::Qbt,
+                ))
+                .accepted
+        );
+        assert!(
+            producer
+                .enqueue(ProductWorkItem::new(
+                    "FLWCAE-1.txt".to_string(),
+                    Bytes::from_static(include_bytes!(
+                        "../../emwin-parser/tests/fixtures/products/generic/flood_warning/FLWCAE-1.txt"
+                    )),
+                    SystemTime::UNIX_EPOCH,
+                    ProductOrigin::Qbt,
+                ))
+                .accepted
+        );
+
+        runtime.shutdown().await.expect("shutdown should succeed");
+
+        let metrics = state
+            .extraction_metrics
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(metrics.totals.parsed, 1);
+        assert_eq!(metrics.totals.partial, 1);
+        assert_eq!(metrics.totals.expected_extraction_total, 2);
+        assert_eq!(metrics.totals.required_geometry_total, 1);
+        assert_eq!(metrics.totals.missing_required_geometry_total, 1);
+        assert_eq!(metrics.families["metar_collective"].parsed, 1);
+        assert_eq!(metrics.families["nws_text_product"].partial, 1);
     }
 
     fn item(filename: &str) -> ProductWorkItem {

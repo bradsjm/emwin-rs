@@ -283,6 +283,7 @@ impl LiveRuntime {
                     stale_dropped_total: stats.stale_dropped_total,
                 }),
             processing: state.product_processor.stats_snapshot(),
+            extraction: lock_unpoisoned(&state.extraction_metrics).clone(),
         }
     }
 

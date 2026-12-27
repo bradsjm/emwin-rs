@@ -5,6 +5,7 @@ use super::urls::{
     incident_products_url,
 };
 use crate::server_support::file_download_url;
+use emwin_service::live::ExtractionMetrics;
 use emwin_service::{
     ArchivedFeature, ArchivedIssue, ArchivedProductDetail, ArchivedProductSummary,
     CellAggregateBucket, CompletedFileMetadata, FacetAggregateBucket, IncidentChange,
@@ -103,6 +104,7 @@ pub(crate) struct MetricsPayload {
     pub(crate) telemetry: TelemetryPayload,
     pub(crate) processing: ProcessingStats,
     pub(crate) persistence: Option<PersistenceStats>,
+    pub(crate) extraction: ExtractionMetrics,
     pub(crate) archive: ArchiveStatus,
 }
 
@@ -120,11 +122,14 @@ impl Serialize for MetricsPayload {
 
         let processing_field_count = 6;
         let persistence_field_count = usize::from(self.persistence.is_some()) * 8;
+        // Extraction totals and the bounded per-family map occupy two output fields.
+        let extraction_field_count = 2;
         let archive_field_count = 4 + usize::from(self.archive.last_error.is_some());
         let mut map = serializer.serialize_map(Some(
             telemetry_fields.len()
                 + processing_field_count
                 + persistence_field_count
+                + extraction_field_count
                 + archive_field_count,
         ))?;
         for (key, value) in telemetry_fields {
@@ -155,6 +160,8 @@ impl Serialize for MetricsPayload {
                 &persistence.stale_dropped_total,
             )?;
         }
+        map.serialize_entry("extraction_totals", &self.extraction.totals)?;
+        map.serialize_entry("extraction_families", &self.extraction.families)?;
         map.serialize_entry("archive_configured", &self.archive.configured)?;
         map.serialize_entry("archive_healthy", &self.archive.healthy)?;
         map.serialize_entry("archive_errors_total", &self.archive.errors_total)?;

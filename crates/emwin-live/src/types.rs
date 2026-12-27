@@ -4,6 +4,7 @@ use crate::persistence::FilePersistenceProducer;
 use crate::product_processor::ProductProcessorProducer;
 use crate::retained::RetainedFiles;
 use emwin_db::PostgresMetadataSink;
+use emwin_service::live::ExtractionMetrics;
 pub(crate) use emwin_service::{
     IncidentBroadcastEvent, LiveBroadcastEvent, LiveEventKind, LiveStatsSnapshot, LiveTelemetry,
 };
@@ -53,6 +54,8 @@ pub(crate) struct AppState {
     pub(crate) data_blocks_total: AtomicU64,
     pub(crate) archive_errors_total: AtomicU64,
     pub(crate) archive_pool_timeouts_total: AtomicU64,
+    // Bounded extraction counters shared with the live metrics snapshot.
+    pub(crate) extraction_metrics: Mutex<ExtractionMetrics>,
     pub(crate) active_servers: AtomicUsize,
     pub(crate) started_at: Instant,
     pub(crate) upstream_endpoint: Mutex<Option<String>>,
@@ -85,6 +88,7 @@ impl AppState {
             data_blocks_total: AtomicU64::new(0),
             archive_errors_total: AtomicU64::new(0),
             archive_pool_timeouts_total: AtomicU64::new(0),
+            extraction_metrics: Mutex::new(ExtractionMetrics::default()),
             active_servers: AtomicUsize::new(0),
             started_at: Instant::now(),
             upstream_endpoint: Mutex::new(None),
