@@ -120,20 +120,24 @@ impl TimeState {
         parts.join(" ")
     }
 
-    /// Converts the state to UTC when the zone is default, `Z`, `UTC`, or `GMT`.
+    /// Apply the source offset only after local date and clock controls.
     fn observed_at(&self) -> Option<String> {
-        if !self.zone_is_utc() {
-            return None;
-        }
-        let date = self.date?;
-        Some(NaiveDateTime::new(date, self.time).and_utc().to_rfc3339())
+        // Converting last also preserves local midnight rollover.
+        let local = NaiveDateTime::new(self.date?, self.time);
+        Some(
+            local
+                .checked_add_signed(self.utc_adjustment()?)?
+                .and_utc()
+                .to_rfc3339(),
+        )
     }
 
-    /// Checks whether the explicit zone designator denotes UTC.
-    fn zone_is_utc(&self) -> bool {
-        match &self.zone {
-            None => true,
-            Some(zone) => matches!(zone.to_ascii_uppercase().as_str(), "Z" | "UTC" | "GMT"),
+    /// Hawaii observes UTC minus ten hours year-round.
+    fn utc_adjustment(&self) -> Option<Duration> {
+        match self.zone.as_deref().unwrap_or("Z") {
+            "Z" | "UTC" | "GMT" => Some(Duration::zero()),
+            "H" | "HS" => Some(Duration::hours(10)),
+            _ => None,
         }
     }
 }
@@ -263,9 +267,14 @@ pub(crate) fn parse_shef_bulletin(
                             }
                         }
                     }
-                    let code_part = body_trimmed.split(':').next().unwrap_or("").trim();
+                    // Paired comments can contain station names and commas between fields.
+                    let code_part = body_trimmed
+                        .split(':')
+                        .step_by(2)
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     parse_b_body_line(
-                        code_part,
+                        &code_part,
                         body_trimmed,
                         &parameters,
                         reference_time,
@@ -363,7 +372,7 @@ fn parse_a_statement(
     }
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    if !state.zone_is_utc() {
+    if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
             format!(
@@ -487,7 +496,7 @@ fn parse_e_statement(
     }
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    if !state.zone_is_utc() {
+    if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
             format!(
@@ -635,7 +644,7 @@ fn parse_b_header(
     }
     let (zone, control_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    if !state.zone_is_utc() {
+    if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
             format!(
@@ -654,13 +663,30 @@ fn parse_b_header(
         ));
         return (parameters, state);
     }
+    // Offsets are relative to the last explicit time, never to another offset (SHEF 5.2.1).
+    let mut anchor = (state.date, state.time, state.time_text.clone());
     for element in control_string.split('/') {
         let element = element.trim();
         if element.is_empty() {
             continue;
         }
         if is_control_element(element) {
-            match apply_control(&element.to_ascii_uppercase(), &mut state, reference_time) {
+            // Restore only clock fields; unit and qualifier changes stay in effect.
+            let control = element.to_ascii_uppercase();
+            // Date and clock controls start from the last explicit date and time.
+            let time_control = matches!(
+                control.as_bytes().get(1),
+                Some(b'R' | b'S' | b'N' | b'H' | b'D' | b'M' | b'Y' | b'T')
+            );
+            if time_control {
+                (state.date, state.time, state.time_text) = anchor.clone();
+            }
+            match apply_control(&control, &mut state, reference_time) {
+                Ok(_) if control.starts_with("DR") => {
+                    state.time_text.push(' ');
+                    state.time_text.push_str(&control);
+                }
+                Ok(_) if time_control => anchor = (state.date, state.time, state.time_text.clone()),
                 Ok(_) => {}
                 Err(message) => {
                     issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
@@ -1021,7 +1047,7 @@ fn apply_relative(rest: &str, state: &mut TimeState) -> Result<(), String> {
         .date
         .ok_or_else(|| "SHEF relative date element has no base date".to_string())?;
     let shifted = NaiveDateTime::new(date, state.time)
-        .checked_add_signed(Duration::seconds(seconds))
+        .checked_add_signed(Duration::try_seconds(seconds).ok_or("SHEF relative date overflow")?)
         .ok_or_else(|| "SHEF relative date overflow".to_string())?;
     state.date = Some(shifted.date());
     state.time = shifted.time();
@@ -1467,6 +1493,39 @@ mod tests {
             bulletin.observations[0].observed_at.as_deref(),
             Some("2026-12-03T00:00:00+00:00")
         );
+    }
+
+    #[test]
+    fn hfo_rainfall_resolves_commented_rows_and_independent_offsets() {
+        let row = "MKAH1 : Makaha Ridge (RAWS)         :    0.00  /  0.00  /  0.10  /  0.25";
+        let input = format!(
+            ".B HFO  1227 H  DH08 /DRH-03/PPT/DRH-06/PPQ/DRH-12/PPK/DRH-24/PPD\n:\n{row}\nPLRH1 : Puu Lua, RAWS : M/T/0.01/0.03 : comment\n.END"
+        );
+        let (bulletin, issues) = parse_shef_bulletin(
+            &input,
+            Utc.with_ymd_and_hms(2026, 12, 27, 18, 0, 0).unwrap(),
+        );
+        assert!(issues.is_empty(), "{issues:?}");
+        let obs = bulletin.expect("HFO rainfall observations").observations;
+        assert_eq!(obs.len(), 8);
+        for (i, (parameter, utc, value)) in [
+            ("PPT", "2026-12-27T15:00:00+00:00", 0.0),
+            ("PPQ", "2026-12-27T12:00:00+00:00", 0.0),
+            ("PPK", "2026-12-27T06:00:00+00:00", 0.10),
+            ("PPD", "2026-12-26T18:00:00+00:00", 0.25),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(obs[i].station, "MKAH1");
+            assert_eq!(obs[i].raw, row);
+            assert_eq!(obs[i].time_zone.as_deref(), Some("H"));
+            assert_eq!(obs[i].parameter, parameter);
+            assert_eq!(obs[i].observed_at.as_deref(), Some(utc));
+            assert_eq!(obs[i].value, ShefValue::Measured { value });
+        }
+        assert_eq!(obs[4].value, ShefValue::Missing);
+        assert_eq!(obs[5].value, ShefValue::Trace);
     }
 
     #[test]
