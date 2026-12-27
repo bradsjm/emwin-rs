@@ -32,7 +32,7 @@ const server = Bun.serve({
         status: upstream.status,
         headers: {
           'Content-Type': upstream.headers.get('Content-Type') || 'application/octet-stream',
-          ...(url.pathname.endsWith('/raw')?{'Content-Disposition':'attachment'}:{}),
+          ...(url.pathname.endsWith('/raw') ? { 'Content-Disposition': 'attachment' } : {}),
           'X-Content-Type-Options': 'nosniff',
           'Cache-Control': 'no-store',
         },
