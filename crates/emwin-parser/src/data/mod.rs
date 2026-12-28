@@ -203,6 +203,8 @@ pub(crate) fn local_dispatch_name(state: &str, number: u16) -> Option<&'static s
         ("EC", 23) => "Visalia",
         ("EC", 25) => "Bakersfield",
         ("EC", 26) => "Porterville",
+        // Las Vegas land management forecasts use ECC dispatch discussion areas.
+        ("EC", 27) => "San Bernardino",
         _ => return None,
     })
 }
@@ -638,6 +640,65 @@ mod tests {
         assert_eq!(entry.place_name, "Congaree National Park");
         assert_eq!(entry.latitude, 33.8105555555556);
         assert_eq!(entry.longitude, -80.8672222222222);
+    }
+
+    #[test]
+    fn northeast_forecast_points_match_nwps() {
+        assert_eq!(super::nwslid::catalog().len(), 4170);
+        for (id, state, stream, proximity, place, lat, lon) in [
+            (
+                "MHDC3",
+                "CT",
+                "Connecticut River",
+                "at",
+                "Middle Haddam",
+                41.5417656,
+                -72.5531454,
+            ),
+            (
+                "HOPR1",
+                "RI",
+                "Wood River",
+                "at",
+                "Hope Valley",
+                41.49815516,
+                -71.7164561,
+            ),
+            (
+                "BDGM3",
+                "MA",
+                "Taunton River",
+                "near",
+                "Bridgewater",
+                41.9339903,
+                -70.9564307,
+            ),
+            (
+                "WODR1",
+                "RI",
+                "Pawcatuck",
+                "above",
+                "Wood River Junction",
+                41.44510024,
+                -71.68089828,
+            ),
+            (
+                "WSTR1",
+                "RI",
+                "Pawcatuck",
+                "at",
+                "Westerly",
+                41.385267,
+                -71.832897,
+            ),
+        ] {
+            let entry = nwslid_entry(id).expect("expected generated nwslid entry");
+            assert_eq!(entry.state_code, state);
+            assert_eq!(entry.stream_name, stream);
+            assert_eq!(entry.proximity, proximity);
+            assert_eq!(entry.place_name, place);
+            assert_eq!((entry.latitude, entry.longitude), (lat, lon));
+        }
     }
 
     #[test]
