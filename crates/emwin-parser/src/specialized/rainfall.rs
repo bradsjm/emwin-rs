@@ -99,7 +99,7 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
         issues.push(ProductParseIssue::new(
             "rainfall_parse",
             "invalid_rainfall_row",
-            "Expected seven precipitation columns with precipitation totals, traces or MSG markers.",
+            "Expected seven columns with precipitation totals, T, or MSG.",
             Some(line.to_owned()),
         ));
     }

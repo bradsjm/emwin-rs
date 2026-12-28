@@ -44,6 +44,11 @@ The crate currently supports:
   - Alaska aviation guidance (`AAG`) and paired hourly temperature and moisture reports (`HRR`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` and `HRR` reports, and marine observations (`MAROBS`) with fixed-width tables
   - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B`, `.E` or `.ER` tables
+  - FTP forecasts with SHEF `.E` or `.ER` statements
+  - Regional precipitation summaries (`RRM`) with seven duration columns
+  - Tabular state forecasts (`SFT`)
+  - TAF verification bulletins (`VFT`)
+  - Buoy observations (`BOY`) and coastal water temperatures (`OSO`) in supported marine tables
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins
   - MCD/MPD bulletins
@@ -461,13 +466,13 @@ The crate ships generated lookup tables for:
 - text-product catalog entries
 - WMO office metadata
 - UGC county, public zone, marine zone, and fire-zone metadata
-- NWSLID metadata from sources including the National Water Prediction Service.
+- NWSLID metadata from sources including the National Water Prediction Service
 
-Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1` and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1)
+Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1).
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. Hanford land management forecasts list local `ECC` identifiers under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. The decoder places local `ECC` identifiers, including Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 
@@ -489,7 +494,7 @@ Alaska aviation guidance keeps dates, overlapping periods, weather and units as 
 
 Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts.
 
-Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. Aviation verification reports (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
+Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. TAF verification bulletins (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
 
 Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
 
@@ -501,14 +506,16 @@ Roundup sections keep city rows in `observations` and marine rows in `marine_obs
 
 A six-hour summary belongs to the preceding city observation. The fields `six_hour_min_temp_f` and `six_hour_max_temp_f` use degrees Fahrenheit. In `six_hour_precipitation`, `kind: "trace"` differs from `kind: "measured"` with zero `inches`. Missing fields are omitted. Marine reports can specify a calm wind with a separate gust.
 
-Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. In `RWRCHS` and `RWRILM`, the three-part swell group gives height, direction and period despite the printed column order.
+Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. In `RWRCHS`, `RWRILM`, `OSOCHS`, and `BOYEKA`, three-part swell groups give height, direction, and period despite the printed column order. Buoy tables with a separate wind-wave column use height and period for two-part swell groups.
+
+A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row can trigger `truncated_rwr_row`. The decoder keeps usable fields, including complete wind tokens such as `W2`. Check the original row before relying on its last value. The decoder cannot determine where the text ended prematurely.
 
 The `hurricane_recon` artifact distinguishes two KNHC formats:
 
 - `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
 - `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
 
-The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day series. The decoder reports a gap of more than 366 days from the bulletin or explicit series date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
+The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day SHEF reports. The decoder reports a gap of more than 366 days from the bulletin or explicit report date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
 
 Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. A trace differs from a missing value and a measured zero.
 

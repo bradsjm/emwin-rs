@@ -308,7 +308,7 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
         issues.push(ProductParseIssue::new(
             "sft_parse",
             "invalid_sft_station",
-            "Incomplete or unrecognized tabular state forecast station row.",
+            "Incomplete or unrecognized tabular state forecast station block.",
             Some(lines[index].to_string()),
         ));
         // Resynchronize on the next heading or valid station block.

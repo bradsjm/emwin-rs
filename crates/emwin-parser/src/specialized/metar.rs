@@ -305,7 +305,7 @@ pub(crate) fn parse_metar_with_header(
                 None => issues.push(ProductParseIssue::new(
                     "taf_parse",
                     "invalid_taf_report",
-                    "could not parse embedded TAF report from mixed bulletin",
+                    "Cannot parse embedded TAF report.",
                     Some(normalize_metar_segment(segment.text)),
                 )),
             }

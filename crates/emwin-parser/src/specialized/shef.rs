@@ -1506,12 +1506,12 @@ fn resolve_creation(
             }
             (
                 "shef_creation_date_mismatch",
-                "The creation date differs from the series or bulletin date by more than 366 days.",
+                "Creation date differs from the report or bulletin date by more than 366 days.",
             )
         } else {
             (
                 "invalid_shef_creation_time",
-                "Cannot resolve the creation date and time. Check the series date before using the forecast.",
+                "Cannot resolve the creation date and time. Verify the report date before using the values.",
             )
         };
         if !issues.iter().any(|i| i.code == code) {

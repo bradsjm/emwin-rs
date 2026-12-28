@@ -137,7 +137,7 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<A
                 issues.push(ProductParseIssue::new(
                     "aag_parse",
                     "aag_temporal_conflict",
-                    "Forecast period is inconsistent with the printed issue time.",
+                    "Forecast period starts before the printed issue time or more than 24 hours after it.",
                     Some(format!("Forecast period: {}", period.period)),
                 ));
             }

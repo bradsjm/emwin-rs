@@ -665,12 +665,12 @@ fn table_candidate(
             "sft_bulletin" => (
                 "sft_parse",
                 "invalid_sft_bulletin",
-                "Recognized tabular state forecast, but no valid stations were decoded.",
+                "No valid tabular state forecast stations.",
             ),
             "vft_bulletin" => (
                 "vft_parse",
                 "invalid_vft_bulletin",
-                "Recognized TAF verification bulletin, but no valid records were decoded.",
+                "No valid TAF verification records.",
             ),
             _ => (
                 RWR_TEXT_SPEC.issue_kind,

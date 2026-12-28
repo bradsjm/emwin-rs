@@ -137,7 +137,7 @@ All layer features include `properties.weather`. Read `geometry_sources` before 
 - `report` means an observation point. The report window uses `observed_at`, not the bulletin timestamp. Reports with unresolved times remain in product detail.
 - `station_boundary` identifies a rainfall outlook derived from station offsets. `forecast_boundary` identifies an SPC contour closed along the forecast domain. Treat both as approximations.
 
-For warnings and watches, motion and measurement entries identify their product and segment. An active CAP segment can use a missing measurement from an equivalent text segment. The incident, source timestamp, action, validity times and original geographic codes must match. CAP measurements take precedence by kind. The measurement identifies the source segment even when it differs from the selected product. The server does not extrapolate a storm position.
+For warnings and watches, motion and measurement entries identify their product and segment. An active CAP segment can use a missing measurement from an equivalent text segment. The incident, source timestamp, action, validity times and original geographic codes must match. CAP measurements take precedence by kind. The measurement identifies its source product and segment even when they differ from the selected product. The server does not extrapolate a storm position.
 
 For discussions and outlooks, `end` limits which issuances the server knows about. The default interval selects overlapping validity periods. To select one forecast instant instead, replace `start` with `valid_at`. The validity interval includes `valid_from` and excludes `valid_to`. For example:
 
