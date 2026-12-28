@@ -48,6 +48,32 @@ WITH params AS (
                        'product_id',a.product_id,'segment',a.segment_index,'boundary_edition',a.edition,
                        'start_utc',a.start_utc,'end_utc',a.end_utc) ORDER BY a.ugc_code) AS details
             FROM areas a GROUP BY a.product_id,a.segment_index
+        ), measurement_sources AS (
+            SELECT product_id,segment_index,false AS supplement,product_id AS winner,segment_index AS winning_segment
+            FROM segments
+            UNION ALL
+            -- Only a simultaneous text rendition of the entire original active CAP segment qualifies.
+            SELECT peer.product_id,peer.segment_index,true,s.product_id,s.segment_index
+            FROM segments s JOIN products p ON p.id=s.product_id AND p.pil='CAP'
+            CROSS JOIN LATERAL (
+                SELECT a.product_id,a.segment_index
+                FROM incident_area_history a JOIN products t ON t.id=a.product_id AND t.pil<>'CAP'
+                WHERE (a.office,a.phenomena,a.significance,a.etn,a.event_year)
+                     =(h.office,h.phenomena,h.significance,h.etn,h.event_year)
+                  AND a.source_timestamp_utc=p.source_timestamp_utc
+                  AND EXISTS (SELECT FROM product_wind_hail w
+                              WHERE w.product_id=a.product_id AND w.segment_index=a.segment_index)
+                GROUP BY a.product_id,a.segment_index
+                HAVING bool_and(a.source_status='active' AND a.ugc_code IS NOT NULL)
+                   AND array_agg((a.ugc_code,a.action,a.start_utc,a.end_utc) ORDER BY a.ugc_code)
+                     = (SELECT array_agg((b.ugc_code,b.action,b.start_utc,b.end_utc) ORDER BY b.ugc_code)
+                        FROM incident_area_history b
+                        WHERE b.product_id=s.product_id AND b.segment_index=s.segment_index
+                          AND (b.office,b.phenomena,b.significance,b.etn,b.event_year)
+                             =(h.office,h.phenomena,h.significance,h.etn,h.event_year)
+                        HAVING bool_and(b.source_status='active'))
+                ORDER BY a.product_id DESC,a.segment_index LIMIT 1
+            ) peer WHERE h.active
         ), outlines AS (
             SELECT s.*, product.outline,
                    CASE WHEN product.outline IS NULL THEN 'administrative'
@@ -81,8 +107,12 @@ WITH params AS (
                    AND s.segment_index IS NOT DISTINCT FROM m.segment_index) AS motion,
                (SELECT jsonb_agg(jsonb_build_object('kind',w.kind,'value',w.numeric_value,'units',w.units,
                        'comparison',w.comparison,'threat',w.threat,'product_id',s.product_id,'segment',s.segment_index)
-                       ORDER BY w.id) FROM segments s JOIN product_wind_hail w ON s.product_id=w.product_id
-                       AND s.segment_index IS NOT DISTINCT FROM w.segment_index) AS measurements,
+                       ORDER BY w.id) FROM measurement_sources s JOIN product_wind_hail w ON s.product_id=w.product_id
+                       AND s.segment_index IS NOT DISTINCT FROM w.segment_index
+                WHERE NOT s.supplement OR NOT EXISTS (
+                    SELECT FROM product_wind_hail native WHERE native.product_id=s.winner
+                      AND native.segment_index=s.winning_segment AND native.kind=w.kind
+                )) AS measurements,
                array_agg(DISTINCT provenance ORDER BY provenance) FILTER (WHERE geom IS NOT NULL) AS sources,
                ST_Union(geom) AS geom FROM outlines
     ) shape
