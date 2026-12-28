@@ -31,8 +31,14 @@ pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
             || (body_text.contains("SKY/WX") && body_text.contains("TMP")))
 }
 
-/// Detects whether an RR-series generic product carries a SHEF statement.
+/// Detects SHEF data in river reports and headwater guidance.
 pub(crate) fn looks_like_shef_text_product(afos: &str, body_text: &str) -> bool {
+    if afos.starts_with("FFH") {
+        return body_text
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .any(|word| word.eq_ignore_ascii_case(".B") || word.eq_ignore_ascii_case(".E"));
+    }
     matches!(
         afos.as_bytes(),
         [b'R', b'R', b'1'..=b'9' | b'A' | b'M' | b'S', ..]

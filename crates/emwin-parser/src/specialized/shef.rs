@@ -24,6 +24,8 @@ pub enum ShefFormat {
     B,
     /// Single-station evenly spaced `.E` series.
     E,
+    /// Revision of an evenly spaced series, encoded as `.ER`.
+    Er,
 }
 
 /// SHEF data value preserving measured, trace, and missing states.
@@ -236,10 +238,11 @@ pub(crate) fn parse_shef_bulletin(
                 );
                 index += 1;
             }
-            FormatParse::Supported(ShefFormat::E) => {
+            FormatParse::Supported(format @ (ShefFormat::E | ShefFormat::Er)) => {
                 index += 1;
                 parse_e_statement(
                     trimmed,
+                    format,
                     &lines,
                     &mut index,
                     reference_time,
@@ -336,6 +339,9 @@ fn parse_format(line: &str) -> FormatParse {
     };
     if upper.split_whitespace().next() == Some("AR") {
         return FormatParse::Supported(ShefFormat::Ar);
+    }
+    if upper.split_whitespace().next() == Some("ER") {
+        return FormatParse::Supported(ShefFormat::Er);
     }
     let second = rest.chars().nth(1);
     if second.is_some_and(|ch| !ch.is_ascii_whitespace()) {
@@ -478,6 +484,7 @@ fn parse_a_statement(
 /// Parses an `.E` statement into evenly spaced observations.
 fn parse_e_statement(
     line: &str,
+    format: ShefFormat,
     lines: &[&str],
     index: &mut usize,
     reference_time: DateTime<Utc>,
@@ -486,9 +493,8 @@ fn parse_e_statement(
 ) {
     let raw_line = line.trim();
     let code_part = raw_line.split(':').next().unwrap_or("").trim();
-    let Some(rest) = strip_statement_prefix(code_part, b'E') else {
-        return;
-    };
+    // Consume the complete validated designator, including the revision suffix.
+    let (_, rest) = split_token(code_part);
     let (station_token, rest) = split_token(rest.trim_start());
     let station = station_token.to_ascii_uppercase();
     if !is_valid_locid(&station) {
@@ -611,7 +617,7 @@ fn parse_e_statement(
                     Ok((value, raw_value, qualifier)) => {
                         observations.push(build_observation(
                             &station,
-                            ShefFormat::E,
+                            format,
                             &value_state,
                             parameter_code,
                             value,

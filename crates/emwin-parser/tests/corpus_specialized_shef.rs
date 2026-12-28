@@ -4,6 +4,47 @@ use common::{assert_family, assert_specialized, enrich, fixture_cases};
 use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
+fn revised_series_preserves_station_clock_and_revision() {
+    let p=enrich_product("RRMDVN.TXT",b"SRUS43 KDVN 280222\nRRMDVN\n.ER BLVI4 20261227 Z DC202612280222/DUE/DQG/DH18/HTIFE/DIH6/\n.E1 4.9/4.8\n.E2 4.7\n.er DLDI4 20261227 Z DH18/HTIFE/DIH6/5.1");
+    assert!(p.issues.is_empty(), "{:?}", p.issues);
+    let rows = &p.parsed.as_ref().unwrap().as_shef().unwrap().observations;
+    assert_eq!(rows.len(), 4);
+    assert!(rows.iter().all(|r| r.format == ShefFormat::Er));
+    assert_eq!(rows[0].station, "BLVI4");
+    assert_eq!(
+        rows[1].observed_at.as_deref(),
+        Some("2026-12-28T00:00:00+00:00")
+    );
+    assert_eq!(rows[2].raw, ".E2 4.7");
+    assert_eq!(rows[2].qualifier.as_deref(), Some("G"));
+    assert_eq!(rows[3].station, "DLDI4");
+    assert_eq!(rows[3].observed_at, rows[0].observed_at);
+}
+
+#[test]
+fn headwater_thresholds_and_stage_guidance_are_not_narrative() {
+    let p=enrich_product("FFHPA2.TXT",b"FOUS71 KRHA 280150\nFFHPA2\n.B RHA 261228 Z DH00/DC2612280130/DUE/PPHCF/PPTCF/PPQCF/PPKCF\nARHP1 2.0/2.0/2.2/2.8 :Archbald\n.END\n.E ARHP1 20261228 DC2612280150/DH03/HGIFX/DIH3/\n.E1 4.1/3.9");
+    assert!(p.issues.is_empty(), "{:?}", p.issues);
+    let rows = &p.parsed.as_ref().unwrap().as_shef().unwrap().observations;
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[3].parameter, "PPKCF");
+    assert_eq!(rows[3].value, ShefValue::Measured { value: 2.8 });
+    assert_eq!(rows[5].parameter, "HGIFX");
+    assert_eq!(
+        rows[5].observed_at.as_deref(),
+        Some("2026-12-28T06:00:00+00:00")
+    );
+    assert!(
+        enrich_product(
+            "FFHPA2.TXT",
+            b"FOUS71 KRHA 280150\nFFHPA2\n.EXTENDED OUTLOOK..."
+        )
+        .parsed
+        .is_none()
+    );
+}
+
+#[test]
 fn river_report_preserves_revisions_wind_and_missing_values() {
     let p = enrich_product("RR3ACR.TXT", b"SRAK58 PACR 271915\nRR3ACR\n.AR AYSA2 20261227 Z DH1700/DC202612271700/TAIRZ 17/\n.A CCSA2 20261227 DH1900/DC2612271915/QRIRZZ -9999 :ICE\n.A JREA2 20261227 Z DH1900/US 4/UD 267/UP 5/\n");
     assert!(p.issues.is_empty(), "{:?}", p.issues);
