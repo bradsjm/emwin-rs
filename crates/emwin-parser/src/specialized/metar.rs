@@ -379,7 +379,7 @@ pub(crate) fn parse_metar_with_header(
         }
     }
 
-    (!reports.is_empty()).then_some((
+    (!reports.is_empty() || !embedded_forecasts.is_empty()).then_some((
         MetarBulletin {
             reports,
             embedded_forecasts,
@@ -993,6 +993,15 @@ mod tests {
         assert!(report.weather.is_empty());
         assert_eq!(report.sky_conditions.len(), 1);
         assert_eq!(report.sky_conditions[0].cover, "SCT");
+    }
+
+    #[test]
+    fn keeps_valid_forecast_when_no_observation_decodes() {
+        let (mixed, issues) =
+            parse_metar_bulletin("METAR BAD=\nKBJC 280407Z 2804/2824 VRB06KT P6SM SKC").unwrap();
+        assert!(mixed.reports.is_empty());
+        assert_eq!(mixed.embedded_forecasts[0].station, "KBJC");
+        assert_eq!(issues[0].code, "invalid_metar_report");
     }
 
     #[test]
