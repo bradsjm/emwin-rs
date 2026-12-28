@@ -182,6 +182,27 @@ pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str
         ("VA", 52) => "Prince William/Manassas/Manassas Park",
         ("VA", 71) => "Henrico Including City of Richmond",
         ("VA", 94) => "Hampton/Newport News",
+        // Newport/Morehead City: zone changes effective April 2, 2019.
+        ("NC", 93) => "Craven",
+        ("NC", 95) => "Carteret",
+        ("NC", 98) => "Onslow",
+        ("NC", 103) => "Outer Banks Dare",
+        _ => return None,
+    })
+}
+
+/// Names for local dispatch identifiers transmitted with county-class UGC codes.
+/// These identifiers do not name counties and have no representative coordinates.
+pub(crate) fn local_dispatch_name(state: &str, number: u16) -> Option<&'static str> {
+    Some(match (state, number) {
+        // Hanford land management forecasts use ECC dispatch discussion areas.
+        ("EC", 19) => "Mariposa",
+        ("EC", 20) => "Yosemite",
+        ("EC", 21) => "Fresno",
+        ("EC", 22) => "Ash Mountain",
+        ("EC", 23) => "Visalia",
+        ("EC", 25) => "Bakersfield",
+        ("EC", 26) => "Porterville",
         _ => return None,
     })
 }
@@ -606,6 +627,17 @@ mod tests {
         assert!(nwslid_entry("TOO-LONG").is_none());
         assert!(nwslid_entry("AB!12").is_none());
         assert!(nwslid_entry("ZZZZZ").is_none());
+    }
+
+    #[test]
+    fn congaree_gauge_matches_nwps() {
+        let entry = nwslid_entry("GADS1").expect("expected Congaree River gauge");
+        assert_eq!(entry.state_code, "SC");
+        assert_eq!(entry.stream_name, "Congaree River");
+        assert_eq!(entry.proximity, "at");
+        assert_eq!(entry.place_name, "Congaree National Park");
+        assert_eq!(entry.latitude, 33.8105555555556);
+        assert_eq!(entry.longitude, -80.8672222222222);
     }
 
     #[test]

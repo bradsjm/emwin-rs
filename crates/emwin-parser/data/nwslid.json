@@ -11031,6 +11031,14 @@
     "latitude": 42.349,
     "longitude": -83.313
   },
+  "GADS1": {
+    "state_code": "SC",
+    "stream_name": "Congaree River",
+    "proximity": "at",
+    "place_name": "Congaree National Park",
+    "latitude": 33.8105555555556,
+    "longitude": -80.8672222222222
+  },
   "GAKA2": {
     "state_code": "AK",
     "stream_name": "Gakona River",

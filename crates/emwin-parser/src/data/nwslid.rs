@@ -6,9 +6,9 @@ use serde::Deserialize;
 use super::NwslidEntry;
 
 /// UTC timestamp of the embedded NWSLID catalog.
-pub const NWSLID_GENERATED_AT_UTC: &str = "2026-12-28T03:08:11Z";
+pub const NWSLID_GENERATED_AT_UTC: &str = "2026-12-28T11:52:26Z";
 /// Number of entries in the embedded NWSLID catalog.
-pub const NWSLID_ENTRY_COUNT: usize = 4164;
+pub const NWSLID_ENTRY_COUNT: usize = 4165;
 
 #[derive(Debug, Deserialize)]
 struct RawNwslidEntry {

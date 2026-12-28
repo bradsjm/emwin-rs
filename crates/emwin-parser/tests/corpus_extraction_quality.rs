@@ -1,6 +1,8 @@
 //! Extraction quality must classify each parser family outcome from typed enrichment data.
 //! The class change adds new quality metrics; existing parser tests only asserted parser
 //! output and issue presence, so they did not cover the derived outcome or bounded counters.
+//! Catalog-resolved UGC areas and NWSLID stations must not produce false unknown-area or
+//! unresolved-station gaps.
 
 use emwin_parser::enrich_product;
 use emwin_parser::{ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics};
@@ -133,7 +135,21 @@ fn river_cancellation_needs_no_storm_polygon() {
     assert_eq!(quality.missing_required_geometry, 0);
     assert_eq!(quality.ugc_identifiers, 2);
     assert_eq!(quality.unknown_ugc_identifiers, 0);
-    assert_eq!(quality.unresolved_stations, 1);
+    assert_eq!(quality.unresolved_stations, 0);
+}
+
+#[test]
+fn hanford_local_dispatch_groups_resolve_names_without_geometry() {
+    let raw = b"777\nFNUS86 KHNX 280611\nFWLHNX\n\nECCDA DISCUSSIONS\nNATIONAL WEATHER SERVICE SAN JOAQUIN VALLEY - HANFORD CA\n1011 PM PST SUN DEC 27 2026\n\nECC019-290015-\nMARIPOSA-\nDISCUSSION FOR MARIPOSA ECC DISPATCH\nECC021-290015-\nFRESNO-\nDISCUSSION FOR FRESNO ECC DISPATCH\nECC023-290015-\nVISALIA-\nDISCUSSION FOR VISALIA ECC DISPATCH\nECC025-290015-\nBAKERSFIELD-\nDISCUSSION FOR BAKERSFIELD ECC DISPATCH\nECC020-290015-\nYOSEMITE-\nDISCUSSION FOR YOSEMITE ECC DISPATCH\nECC022-290015-\nASH MOUNTAIN-\nDISCUSSION FOR ASH MOUNTAIN ECC DISPATCH\nECC026-290015-\nPORTERVILLE-\nDISCUSSION FOR PORTERVILLE ECC DISPATCH\n";
+    let enrichment = enrich_product("FWLHNX.TXT", raw);
+    assert_eq!(enrichment.family, Some("nws_text_product"));
+    assert!(enrichment.issues.is_empty(), "{:?}", enrichment.issues);
+    let quality = enrichment.extraction_quality();
+    assert_eq!(quality.outcome, ExtractionOutcome::Parsed);
+    assert_eq!(
+        (quality.ugc_identifiers, quality.unknown_ugc_identifiers),
+        (7, 0)
+    );
 }
 
 #[test]
@@ -273,7 +289,7 @@ fn metrics_group_outcomes_by_bounded_family_and_totals() {
 
             ugc_identifiers_total: 4,
             unknown_ugc_identifiers_total: 2,
-            unresolved_stations_total: 1,
+            unresolved_stations_total: 0,
             ..FamilyExtractionMetrics::default()
         }
     );
@@ -297,7 +313,7 @@ fn metrics_group_outcomes_by_bounded_family_and_totals() {
     assert_eq!(metrics.totals.expected_extraction_total, 5);
     assert_eq!(metrics.totals.required_geometry_total, 1);
     assert_eq!(metrics.totals.missing_required_geometry_total, 1);
-    assert_eq!(metrics.totals.unresolved_stations_total, 2);
+    assert_eq!(metrics.totals.unresolved_stations_total, 1);
     assert_eq!(metrics.families.len(), 6);
     assert!(
         metrics
