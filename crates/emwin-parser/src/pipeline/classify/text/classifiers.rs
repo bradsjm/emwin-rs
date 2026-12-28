@@ -411,9 +411,26 @@ pub(crate) fn classify_text_dsm(
         looks_like_dsm_text_product,
         &DSM_TEXT_SPEC,
         |context| {
+            // Some retransmissions wrap the original DSM in a new envelope.
+            let body = context.body_text.trim_start();
+            // Only condition plausible nested headers, not ordinary station rows.
+            let nested = body
+                .starts_with(&context.header.ttaaii)
+                .then(|| crate::header::condition_text_bytes(body.as_bytes()).ok())
+                .flatten();
+            // The outer issue time and identity still describe the received product.
+            let summary = nested
+                .as_deref()
+                .and_then(|text| crate::header::parse_text_product_conditioned_ref(text).ok())
+                .filter(|inner| {
+                    inner.header.ttaaii == context.header.ttaaii
+                        && inner.header.cccc == context.header.cccc
+                        && inner.header.afos == context.header.afos
+                })
+                .map_or(body, |inner| inner.body_text);
             parsed_with_issues(
                 parse_dsm_bulletin(
-                    context.body_text,
+                    summary,
                     context
                         .reference_time
                         .unwrap_or(context.source_reference_time),

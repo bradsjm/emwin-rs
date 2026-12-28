@@ -533,9 +533,14 @@ pub(super) fn classify_wmo_unknown_valid(
         .filter(|line| !line.is_empty());
     // Only accept known WMO envelopes with their matching body format.
     let is_test = match (context.header.ttaaii.as_str(), lines.next()) {
-        ("NTXX98", Some("PTWC COOP-SIDE TEST FROM PALMER")) if context.header.cccc == "PHEB" => {
-            true
-        }
+        (
+            "NTXX98",
+            Some(
+                "PTWC COOP-SIDE TEST FROM PALMER"
+                | "PTWC PRIMARY-SIDE TEST FROM IRC"
+                | "PTWC REDUNDANT-SIDE TEST FROM IRC",
+            ),
+        ) if context.header.cccc == "PHEB" => true,
         ("NTXX98", Some(line)) => line
             .strip_prefix("THIS IS A TEST MESSAGE FROM ")
             .is_some_and(|origin| !origin.trim().is_empty()),

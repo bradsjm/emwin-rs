@@ -38,6 +38,41 @@ fn cf6_corpus_routes_to_structured_bulletins() {
 }
 
 #[test]
+fn nested_daily_summary_keeps_outer_identity() {
+    let decode = |header: &str, hours: usize| {
+        let text = format!(
+            "219\nCXUS44 KFWD 280020\nDSMCNW\n{header}\nKCNW DS 19/01 M/M//M/M//M/00{}",
+            "/M".repeat(hours)
+        );
+        emwin_parser::enrich_product_at(
+            "DSMCNW.TXT",
+            text.as_bytes(),
+            "2026-12-28T00:20:00Z".parse().unwrap(),
+        )
+    };
+    let header = "CXUS44 KFWD 200620\nDSMCNW";
+    let product = decode(header, 27);
+    assert!(product.issues.is_empty(), "{:?}", product.issues);
+    let envelope = product.header.unwrap();
+    assert_eq!(envelope.ddhhmm, "280020");
+    assert_eq!(envelope.afos, "DSMCNW");
+    let report = &product.parsed.as_ref().unwrap().as_dsm().unwrap().summaries[0];
+    assert_eq!(report.station, "KCNW");
+    assert_eq!(report.date, "2026-01-19");
+    assert_eq!(report.max_temp_f, None);
+    assert_eq!(report.precip_day_inches, Some(0.));
+    assert_eq!(report.hourly_precip_inches, vec![None; 24]);
+    assert!(decode(header, 23).parsed.is_none());
+    for bad in [
+        "CXUS44 KFWD 200620\nDSMXXX",
+        "CXUS44 KBOX 200620\nDSMCNW",
+        "CXUS45 KFWD 200620\nDSMCNW",
+    ] {
+        assert!(decode(bad, 27).parsed.is_none());
+    }
+}
+
+#[test]
 fn dsm_corpus_routes_to_structured_bulletins() {
     for case in fixture_cases("specialized", "dsm") {
         let enrichment = enrich(&case);

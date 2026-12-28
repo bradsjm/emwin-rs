@@ -172,6 +172,9 @@ fn find_vtec_candidates(text: &str) -> Vec<&str> {
             .map(|byte| (byte as char).is_ascii_uppercase())
             .unwrap_or(false)
             && candidate.as_bytes().get(2) == Some(&b'.')
+            // A compass abbreviation followed by a space is prose, not an action.
+            // Continue reporting damaged codes with malformed action lengths or times.
+            && !candidate.as_bytes().get(3).is_some_and(u8::is_ascii_whitespace)
     })
 }
 
@@ -346,6 +349,18 @@ mod tests {
 
         assert_eq!(codes.len(), 1);
         assert_eq!(codes[0].status_description, Some("Experimental VTEC"));
+    }
+
+    #[test]
+    fn prose_does_not_open_a_vtec_segment() {
+        let prose = "/W. El Dorado/";
+        assert!(!super::has_vtec_candidate(prose));
+        assert_eq!(parse_vtec_codes_with_issues(prose), (vec![], vec![]));
+        let text = format!("{prose} /O.NEW.KSTO.HW.W.0001.261228T0000Z-261228T0900Z/");
+        let (codes, issues) = parse_vtec_codes_with_issues(&text);
+        assert!(issues.is_empty());
+        assert_eq!(codes.len(), 1);
+        assert_eq!(codes[0].office, "KSTO");
     }
 
     #[test]
