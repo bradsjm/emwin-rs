@@ -66,7 +66,10 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// Identify both mixed-case and all-capital state forecasts.
-const TITLE: &str = "Tabular State Forecast for ";
+fn forecast_area(line: &str) -> Option<&str> {
+    after_label(line, "Tabular State Forecast for ")
+        .or_else(|| after_label(line, "Tabular Forecast for "))
+}
 
 /// Match ASCII labels without altering the published values.
 fn after_label<'a>(line: &'a str, label: &str) -> Option<&'a str> {
@@ -80,7 +83,7 @@ pub(crate) fn looks_like(text: &str) -> bool {
     // Blank separators do not participate in the fixed header layout.
     let lines = lines(text);
     // A title alone is insufficient; the column header must also verify.
-    let has_title = lines.iter().any(|line| after_label(line, TITLE).is_some());
+    let has_title = lines.iter().any(|line| forecast_area(line).is_some());
     has_title && parse_header(&lines).is_some()
 }
 
@@ -258,9 +261,9 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // Keep only metadata lines above the column header.
     let title_index = lines
         .iter()
-        .position(|line| after_label(line, TITLE).is_some())?;
+        .position(|line| forecast_area(line).is_some())?;
     // The printed title carries the forecast area when non-empty.
-    let area = after_label(lines[title_index], TITLE)
+    let area = forecast_area(lines[title_index])
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(String::from);
@@ -297,6 +300,11 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // A bulletin needs at least one decoded station.
     let mut station_count = 0usize;
     while index < lines.len() {
+        // Sacramento lists references to other products after the final station.
+        if lines[index] == "ADDITIONAL CITIES MAY BE FOUND IN THE FOLLOWING LOCAL TABULAR PRODUCTS"
+        {
+            break;
+        }
         // Repeated exact heading blocks separate printed regional tables.
         if lines[index..].starts_with(header_lines) {
             index += 3;
@@ -370,6 +378,28 @@ mod tests {
         include_str!("../../tests/fixtures/products/generic/tabular_state_forecast/SFTLWXDC.TXT");
     const SFTPIH: &str =
         include_str!("../../tests/fixtures/products/generic/tabular_state_forecast/SFTPIHID.TXT");
+
+    #[test]
+    fn sacramento_tabular_title_and_local_references() {
+        let input = "TABULAR FORECAST FOR NORTHERN AND CENTRAL CALIFORNIA
+FCST FCST
+Today Tue
+Dec 28 Dec 29
+Inyokern
+Ptcldy Ptcldy
+/55 33/55
+/10 40/10
+ADDITIONAL CITIES MAY BE FOUND IN THE FOLLOWING LOCAL TABULAR PRODUCTS
+FPUS66 KEKA - FPUS66 KHNX";
+        assert!(super::looks_like(input));
+        let mut issues = Vec::new();
+        let report = super::parse(input, &mut issues);
+        assert!(issues.is_empty());
+        assert_eq!(
+            report.unwrap().sections[0].stations[0].forecasts[0].high,
+            Some(55)
+        );
+    }
 
     #[test]
     fn parses_uppercase_pacific_headers() {
