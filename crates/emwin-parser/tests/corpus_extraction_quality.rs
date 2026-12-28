@@ -7,15 +7,18 @@ use emwin_parser::{ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics
 
 #[test]
 fn attached_corrections_match_their_source_headers() {
-    let raw = b"399\nNZUS99 KBOU 280108\nSYNBOU\nMETAR KFNL 280056Z RMK AO2\nMETARCOR KDEN 280100Z NIL\nSPECICOR KAAA 280102Z 00000KT";
+    let raw = b"399\nNZUS99 KBOU 280108\nSYNBOU\nMETAR KFNL 280056Z RMK AO2\nMETARCOR KDEN 280100Z NIL\nSPECICOR KAAA 280102Z 00000KT\nMETARKBBB 280103Z NIL\nMETAR KCCC COR 280104Z NIL";
     let p = enrich_product("SYNBOU.TXT", raw);
     let q = p.extraction_quality_with_source(raw);
-    assert_eq!((q.metar_source_reports, q.metar_matched_reports), (3, 3));
+    assert_eq!((q.metar_source_reports, q.metar_matched_reports), (5, 5));
     assert!(p.issues.is_empty());
     let Some(emwin_parser::ProductArtifact::Metar(b)) = p.parsed else {
         panic!("expected reports")
     };
     assert!(b.reports[1].correction && b.reports[2].correction);
+    assert_eq!(b.reports[3].station, "KBBB");
+    assert_eq!(b.reports[4].station, "KCCC");
+    assert!(b.reports[4].correction);
 }
 
 #[test]
@@ -46,10 +49,16 @@ fn source_comparison_detects_absorbed_and_repeated_reports_even_with_equal_count
     );
     assert_eq!(q.outcome, ExtractionOutcome::Partial);
     p.parsed = None;
-    assert_eq!(
-        p.extraction_quality_with_source(raw).metar_missing_reports,
-        3
-    );
+    let lost = p.extraction_quality_with_source(raw);
+    assert_eq!(lost.metar_missing_reports, 3);
+    let mut metrics = ExtractionMetrics::default();
+    metrics.record(&q);
+    metrics.record(&lost);
+    for counters in [&metrics.totals, &metrics.families["metar_collective"]] {
+        assert_eq!(counters.metar_source_reports_total, 6);
+        assert_eq!(counters.metar_matched_reports_total, 2);
+        assert_eq!(counters.metar_missing_reports_total, 4);
+    }
 }
 
 #[test]

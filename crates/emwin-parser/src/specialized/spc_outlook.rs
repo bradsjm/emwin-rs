@@ -50,7 +50,7 @@ pub struct SpcOutlookArea {
     pub polygons: Vec<LatLonPolygon>,
     /// Polygon indices reconstructed along the forecast-domain edge.
     pub boundary_closures: Vec<usize>,
-    /// True if a conflicting two-point cut was excluded from this threshold.
+    /// True if conflicting contours limited this threshold to their shared region.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub partial_boundary: bool,
 }
