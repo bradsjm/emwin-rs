@@ -39,6 +39,8 @@ pub enum ProductArtifact {
     Aag(crate::AagBulletin),
     /// Paired temperature and moisture reports.
     Hrr(crate::HrrBulletin),
+    /// Regional precipitation totals.
+    Rainfall(crate::RainfallBulletin),
     Rwr(RwrBulletin),
     Shef(ShefBulletin),
 }
@@ -93,6 +95,7 @@ impl ProductArtifact {
             Self::SpcOutlook(_) => "spc_outlook",
             Self::Aag(_) => "aag",
             Self::Hrr(_) => "hrr",
+            Self::Rainfall(_) => "rainfall",
             Self::Rwr(_) => "rwr",
             Self::Shef(_) => "shef",
         }
@@ -122,6 +125,7 @@ impl ProductArtifact {
             Self::SpcOutlook(value) => serde_json::to_value(value),
             Self::Aag(value) => serde_json::to_value(value),
             Self::Hrr(value) => serde_json::to_value(value),
+            Self::Rainfall(value) => serde_json::to_value(value),
             Self::Rwr(value) => serde_json::to_value(value),
             Self::Shef(value) => serde_json::to_value(value),
         }

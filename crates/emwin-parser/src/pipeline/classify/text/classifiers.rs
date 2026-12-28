@@ -757,11 +757,22 @@ pub(crate) fn classify_text_rwr(
 pub(crate) fn classify_text_shef(
     context: &TextClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
-    if !matches_routed_text_family(
-        context,
-        TextProductRouting::Generic,
-        looks_like_shef_text_product,
-    ) {
+    if context.pil.as_deref() == Some("RRM")
+        && let Some((data, issues)) = crate::specialized::rainfall::parse(context.body_text)
+    {
+        return Some(table_candidate(
+            context,
+            "rainfall_bulletin",
+            "Regional Precipitation Summary",
+            data.map(crate::ProductArtifact::Rainfall),
+            issues,
+        ));
+    }
+    // FTP also carries MOS tables. Only explicit forecast series use the SHEF path.
+    let afos = &context.header.afos;
+    if !(context.has_routing(TextProductRouting::Generic) || afos.starts_with("FTP"))
+        || !looks_like_shef_text_product(afos, context.body_text)
+    {
         return None;
     }
     let title = context.title.unwrap_or(SHEF_TEXT_SPEC.title);

@@ -6,6 +6,9 @@ pub mod aag;
 pub mod hrr;
 pub use aag::{AagBulletin, AagPeriod};
 pub use hrr::{HrrBulletin, HrrStation, HrrTemperatures};
+/// Decode regional rainfall totals.
+pub mod rainfall;
+pub use rainfall::{RainfallAmount, RainfallBulletin, RainfallStation};
 pub mod cf6;
 pub mod cli;
 pub mod cwa;

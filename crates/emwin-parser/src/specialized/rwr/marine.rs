@@ -89,7 +89,9 @@ impl<'a> MarineLayout<'a> {
                 // Select the row decoder only after checking the published units.
                 let decoder = match unit {
                     // CHS and ILM publish bearing before period despite the printed heading.
-                    "(FT/S/D)" if matches!(afos, "RWRCHS" | "RWRILM") => "HT/DIR/PER",
+                    "(FT/S/D)" if matches!(afos, "RWRCHS" | "RWRILM" | "OSOCHS" | "BOYEKA") => {
+                        "HT/DIR/PER"
+                    }
                     "(FT/S/D)" => "HT/PER/DIR",
                     "(FT/D)" => "HT/DIR",
                     "(FT)" => "HEIGHT",

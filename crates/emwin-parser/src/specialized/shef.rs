@@ -53,6 +53,9 @@ pub struct ShefObservation {
     /// Observation timestamp in UTC RFC 3339 when the time and zone resolve.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observed_at: Option<String>,
+    /// Creation control as transmitted, separate from the observation clock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creation_control: Option<String>,
     /// Source date, optional zone, and time control text.
     pub raw_time: String,
     /// Explicit time zone designator when present; absence means UTC.
@@ -98,6 +101,8 @@ struct TimeState {
     time_text: String,
     /// A relative control shifts observations, not the explicit clock for the next control.
     relative: Option<(Duration, String)>,
+    // Creation time does not shift a station's observation series.
+    creation_control: Option<String>,
 }
 
 impl TimeState {
@@ -112,6 +117,7 @@ impl TimeState {
             raw_date: date_token.to_string(),
             time_text: String::new(),
             relative: None,
+            creation_control: None,
         }
     }
 
@@ -542,6 +548,48 @@ fn parse_e_statement(
         ));
         return;
     }
+    // A full DC date anchors MMDD near creation even if the bulletin was retransmitted years later.
+    if let Some(control) = data_string
+        .split('/')
+        .map(str::trim)
+        .find(|field| field.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("DC")))
+    {
+        // Only use unambiguous date and time controls.
+        let digits = &control[2..];
+        // Resolve a two-digit creation year against a fully dated series before the source fallback.
+        let reference_time = if date_token.len() == 8 {
+            date.map(|day| day.and_time(reference_time.time()).and_utc())
+                .unwrap_or(reference_time)
+        } else {
+            reference_time
+        };
+        if matches!(digits.len(), 10 | 12)
+            && digits.bytes().all(|b| b.is_ascii_digit())
+            && let Ok(clock) = NaiveTime::parse_from_str(&digits[digits.len() - 4..], "%H%M")
+            && let Some(created) = parse_date_token(&digits[..digits.len() - 4], reference_time)
+        {
+            if date_token.len() == 4 {
+                state.date = parse_date_token(date_token, created.and_time(clock).and_utc());
+            }
+            // A full series date provides its own year, even when no source clock was supplied.
+            let anchor = if date_token.len() == 4 {
+                reference_time.date_naive()
+            } else {
+                date.unwrap_or(reference_time.date_naive())
+            };
+            if (created - anchor).num_days().abs() > 366
+                && !issues
+                    .iter()
+                    .any(|issue| issue.code == "shef_creation_date_mismatch")
+            {
+                issues.push(shef_issue(
+                    "shef_creation_date_mismatch",
+                    "The creation date differs from the series or bulletin date by more than 366 days.",
+                    raw_line,
+                ));
+            }
+        }
+    }
     let mut parameter: Option<String> = None;
     let mut interval: Option<ShefInterval> = None;
     // Count slots, not successful decodes, so a corrupt value never shifts its neighbors.
@@ -651,7 +699,11 @@ fn parse_e_statement(
         else {
             break;
         };
-        if number != next_line.to_string() && number != (next_line % 10).to_string() {
+        // Some revised river forecasts repeat .E1 on every physical continuation.
+        if !(format == ShefFormat::Er && number == "1")
+            && number != next_line.to_string()
+            && number != (next_line % 10).to_string()
+        {
             break;
         }
         *index += 1;
@@ -926,6 +978,7 @@ fn build_observation(
         station: station.to_string(),
         format,
         observed_at: state.observed_at(),
+        creation_control: state.creation_control.clone(),
         raw_time: state.raw_time(),
         time_zone: state.zone.clone(),
         parameter: parameter.to_string(),
@@ -1022,7 +1075,10 @@ fn apply_control(
             Ok(None)
         }
         'J' => Err(format!("unsupported SHEF Julian date element `{token}`")),
-        'C' => Ok(None),
+        'C' => {
+            state.creation_control = Some(token.to_string());
+            Ok(None)
+        }
         'U' => {
             if rest.len() == 1 && matches!(rest.as_bytes()[0], b'E' | b'S') {
                 state.units_code = Some(rest.to_string());

@@ -4,6 +4,55 @@ use common::{assert_family, assert_specialized, enrich, fixture_cases};
 use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
+fn rainfall_tables_keep_durations_trace_and_missing_values() {
+    let product=enrich_product("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nArlington 0 0 0 T T 0.19 0.21");
+    let Some(ProductArtifact::Rainfall(r)) = product.parsed else {
+        panic!("expected precipitation totals")
+    };
+    assert_eq!(r.hours, [1, 3, 6, 12, 24, 48, 72]);
+    assert_eq!(r.stations.len(), 2);
+    assert_eq!(r.stations[0].station, "Nooksack River");
+    assert_eq!(r.stations[0].totals[0], None);
+    assert_eq!(
+        r.stations[0].totals[1],
+        Some(emwin_parser::RainfallAmount::Measured(0.))
+    );
+    assert_eq!(
+        r.stations[1].totals[3],
+        Some(emwin_parser::RainfallAmount::Trace)
+    );
+    assert_eq!(product.issues[0].code, "invalid_rainfall_row");
+}
+
+#[test]
+fn stale_ftp_series_is_not_dated_as_current() {
+    let product=emwin_parser::enrich_product_at("FTPCAR.TXT",b"FOUS81 KCAR 280644\nFTPCAR\n.E MEZ001 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/\n.E1 71/63\n.E MEZ002 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/52","2026-12-28T06:44:00Z".parse().unwrap());
+    assert_eq!(product.issues.len(), 1);
+    assert_eq!(product.issues[0].code, "shef_creation_date_mismatch");
+    let rows = &product
+        .parsed
+        .as_ref()
+        .unwrap()
+        .as_shef()
+        .unwrap()
+        .observations;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[1].creation_control.as_deref(), Some("DC2207060229"));
+    assert_eq!(
+        rows[1].observed_at.as_deref(),
+        Some("2022-07-06T00:00:00+00:00")
+    );
+    let revised=enrich_product("RRMTUA.TXT",b"SRUS44 KTUA 280553\nRRMTUA\n.ER THCO2 20261228 Z DH06/DC12280552/HGIFZ/DIH1\n.E1 4.52 / 4.52 /\n.E1 4.51");
+    assert!(revised.issues.is_empty());
+    assert_eq!(
+        revised.parsed.unwrap().as_shef().unwrap().observations[2]
+            .observed_at
+            .as_deref(),
+        Some("2026-12-28T08:00:00+00:00")
+    );
+}
+
+#[test]
 fn revised_series_preserves_station_clock_and_revision() {
     let p=enrich_product("RRMDVN.TXT",b"SRUS43 KDVN 280222\nRRMDVN\n.ER BLVI4 20261227 Z DC202612280222/DUE/DQG/DH18/HTIFE/DIH6/\n.E1 4.9/4.8\n.E2 4.7\n.er DLDI4 20261227 Z DH18/HTIFE/DIH6/5.1");
     assert!(p.issues.is_empty(), "{:?}", p.issues);

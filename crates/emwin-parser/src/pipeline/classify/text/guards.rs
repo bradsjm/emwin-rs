@@ -24,7 +24,19 @@ pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
                 .eq(["CITY", "SKY/WX", "TMP", "DP", "RH", "WIND", "PRES"])
         });
     }
+    if afos.starts_with("BOY") {
+        return body_text.contains("STATION/POSITION")
+            && body_text.contains("DIR/SP/G")
+            && body_text.contains("(DEG/KT/KT)");
+    }
     if afos.starts_with("OSO") {
+        if matches!(afos, "OSOCHS" | "OSOJAX") {
+            return body_text.lines().any(|line| {
+                line.split_ascii_whitespace()
+                    .take(7)
+                    .eq(["CITY", "SKY/WX", "TMP", "DP", "RH", "WIND", "PRES"])
+            });
+        }
         return body_text.to_ascii_uppercase().contains("WEATHER ROUNDUP")
             && body_text.lines().any(|line| {
                 line.trim_start().starts_with("CITY ")
@@ -40,6 +52,12 @@ pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
 
 /// Detects SHEF data in river reports and headwater guidance.
 pub(crate) fn looks_like_shef_text_product(afos: &str, body_text: &str) -> bool {
+    if afos.starts_with("FTP") {
+        return body_text
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .any(|word| word.eq_ignore_ascii_case(".E") || word.eq_ignore_ascii_case(".ER"));
+    }
     if afos.starts_with("FFH") {
         return body_text
             .lines()
