@@ -148,11 +148,7 @@ impl UgcSection {
                     };
                     // Never use the replacement zone's location for a retired identifier.
                     let mut area = build_area(&code, Some(lookup));
-                    if area.name.is_none()
-                        && !fire_weather
-                        && !marine
-                        && code.geoclass == UgcClass::Zone
-                    {
+                    if area.name.is_none() && !fire_weather && code.geoclass == UgcClass::Zone {
                         area.name = crate::data::retired_zone_name(&code.state, code.number);
                     }
                     bucket.entry(code.state).or_insert_with(Vec::new).push(area);
@@ -661,6 +657,36 @@ mod tests {
         assert!(sections[0].zones["FL"][1].name.is_none());
         let fire = super::parse_sections("FLZ020-051200-", test_valid_time(), true);
         assert_eq!(fire.0[0].zones["FL"][0].name, None);
+    }
+
+    #[test]
+    fn retired_marine_and_dispatch_names_have_no_synthetic_coordinates() {
+        let marine = parse_ugc_sections("GMZ230-235-051200-", test_valid_time());
+        let bays = &marine[0].marine_zones["GM"];
+        assert_eq!(
+            names(bays),
+            vec![
+                Some("Bays and Waterways from Baffin Bay to Port Aransas"),
+                Some("Bays and Waterways from Port Aransas to Port O'Connor")
+            ]
+        );
+        let dispatch = parse_ugc_sections("ECC005-007-008-011-015-051200-", test_valid_time());
+        let areas = &dispatch[0].dispatch_areas["EC"];
+        assert_eq!(
+            names(areas),
+            vec![
+                Some("Redding"),
+                Some("Willows"),
+                Some("Red Bluff and Oroville"),
+                Some("Grass Valley"),
+                Some("San Andreas")
+            ]
+        );
+        assert!(
+            bays.iter()
+                .chain(areas)
+                .all(|a| a.lat.is_none() && a.lon.is_none())
+        );
     }
 
     #[test]

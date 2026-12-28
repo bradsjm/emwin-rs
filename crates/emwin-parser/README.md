@@ -470,11 +470,11 @@ The crate ships generated lookup tables for:
 - UGC county, public zone, marine zone, and fire-zone metadata
 - NWSLID metadata from sources including the National Water Prediction Service
 
-Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1), `MHDC3`, `HOPR1`, `BDGM3`, `WODR1`, `WSTR1` and [`SIGN4`](https://api.water.noaa.gov/nwps/v1/gauges/SIGN4).
+Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1), `MHDC3`, `HOPR1`, `BDGM3`, `WODR1`, `WSTR1`, `AHLV2`, `ALKV2` and [`SIGN4`](https://api.water.noaa.gov/nwps/v1/gauges/SIGN4).
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. The decoder places local `ECC` identifiers, including San Bernardino (`ECC027`) and Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. The same rule applies to the retired marine zones `GMZ230` and `GMZ235` in [NWS notice 22-04](https://www.weather.gov/media/notification/pdf2/scn22-04_marine_zones_crp.pdf). Fire zones do not use this fallback. The decoder places local `ECC` identifiers, including San Bernardino (`ECC027`) and the Sacramento and Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 

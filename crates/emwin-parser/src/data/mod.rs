@@ -166,6 +166,9 @@ pub fn ugc_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
 /// The NWS service change notices identify names, not representative points.
 pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str> {
     Some(match (state, number) {
+        // Corpus Christi marine zones split under NWS SCN 22-04.
+        ("GM", 230) => "Bays and Waterways from Baffin Bay to Port Aransas",
+        ("GM", 235) => "Bays and Waterways from Port Aransas to Port O'Connor",
         // Jacksonville: SCNs 23-115, 18-117, 14-58, 21-05, 17-122 and 24-114.
         ("FL", 20) => "Hamilton",
         ("FL", 22) => "Columbia",
@@ -195,6 +198,12 @@ pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str
 /// These identifiers do not name counties and have no representative coordinates.
 pub(crate) fn local_dispatch_name(state: &str, number: u16) -> Option<&'static str> {
     Some(match (state, number) {
+        // Sacramento FWLSTO dispatch headings identify these discussion areas.
+        ("EC", 5) => "Redding",
+        ("EC", 7) => "Willows",
+        ("EC", 8) => "Red Bluff and Oroville",
+        ("EC", 11) => "Grass Valley",
+        ("EC", 15) => "San Andreas",
         // Hanford land management forecasts use ECC dispatch discussion areas.
         ("EC", 19) => "Mariposa",
         ("EC", 20) => "Yosemite",
@@ -644,7 +653,7 @@ mod tests {
 
     #[test]
     fn northeast_forecast_points_match_nwps() {
-        assert_eq!(super::nwslid::catalog().len(), 4171);
+        assert_eq!(super::nwslid::catalog().len(), 4173);
         for (id, state, stream, proximity, place, lat, lon) in [
             (
                 "MHDC3",
@@ -681,6 +690,24 @@ mod tests {
                 "Wood River Junction",
                 41.44510024,
                 -71.68089828,
+            ),
+            (
+                "AHLV2",
+                "VA",
+                "South Anna River",
+                "near",
+                "Ashland",
+                37.7966666666667,
+                -77.5491666666667,
+            ),
+            (
+                "ALKV2",
+                "VA",
+                "Allen Creek",
+                "at",
+                "BOYDTON-ALLEN CREEK",
+                36.6794444444444,
+                -78.3269444444445,
             ),
             (
                 "SIGN4",

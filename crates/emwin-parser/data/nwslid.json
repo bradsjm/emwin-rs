@@ -407,6 +407,14 @@
     "latitude": 39.689,
     "longitude": -94.704
   },
+  "AHLV2": {
+    "state_code": "VA",
+    "stream_name": "South Anna River",
+    "proximity": "near",
+    "place_name": "Ashland",
+    "latitude": 37.7966666666667,
+    "longitude": -77.5491666666667
+  },
   "AHUW1": {
     "state_code": "WA",
     "stream_name": "Ahtanum Creek",
@@ -606,6 +614,14 @@
     "place_name": "Lake Austin",
     "latitude": 30.2942,
     "longitude": -97.785
+  },
+  "ALKV2": {
+    "state_code": "VA",
+    "stream_name": "Allen Creek",
+    "proximity": "at",
+    "place_name": "BOYDTON-ALLEN CREEK",
+    "latitude": 36.6794444444444,
+    "longitude": -78.3269444444445
   },
   "ALLA2": {
     "state_code": "AK",
