@@ -1,5 +1,11 @@
 #![allow(missing_docs)]
 
+/// Parse aviation guidance for Alaska.
+pub mod aag;
+/// Parse paired temperature and humidity observations.
+pub mod hrr;
+pub use aag::{AagBulletin, AagPeriod};
+pub use hrr::{HrrBulletin, HrrStation, HrrTemperatures};
 pub mod cf6;
 pub mod cli;
 pub mod cwa;

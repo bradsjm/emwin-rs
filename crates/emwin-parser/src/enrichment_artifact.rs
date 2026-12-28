@@ -35,11 +35,31 @@ pub enum ProductArtifact {
     Mcd(McdBulletin),
     Ero(EroBulletin),
     SpcOutlook(SpcOutlookBulletin),
+    /// Alaska aviation guidance by forecast period.
+    Aag(crate::AagBulletin),
+    /// Paired temperature and moisture reports.
+    Hrr(crate::HrrBulletin),
     Rwr(RwrBulletin),
     Shef(ShefBulletin),
 }
 
 impl ProductArtifact {
+    /// Return the printed aviation guidance periods.
+    pub fn as_aag(&self) -> Option<&crate::AagBulletin> {
+        if let Self::Aag(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    /// Return temperature and moisture stations for the paired HRR layout.
+    pub fn as_hrr(&self) -> Option<&crate::HrrBulletin> {
+        if let Self::Hrr(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
     /// Return the typed HDOB or RECCO data for a reconnaissance product.
     pub fn as_hurricane_recon(&self) -> Option<&crate::HurricaneRecon> {
         if let Self::HurricaneRecon(data) = self {
@@ -71,6 +91,8 @@ impl ProductArtifact {
             Self::Mcd(_) => "mcd",
             Self::Ero(_) => "ero",
             Self::SpcOutlook(_) => "spc_outlook",
+            Self::Aag(_) => "aag",
+            Self::Hrr(_) => "hrr",
             Self::Rwr(_) => "rwr",
             Self::Shef(_) => "shef",
         }
@@ -98,6 +120,8 @@ impl ProductArtifact {
             Self::Mcd(value) => serde_json::to_value(value),
             Self::Ero(value) => serde_json::to_value(value),
             Self::SpcOutlook(value) => serde_json::to_value(value),
+            Self::Aag(value) => serde_json::to_value(value),
+            Self::Hrr(value) => serde_json::to_value(value),
             Self::Rwr(value) => serde_json::to_value(value),
             Self::Shef(value) => serde_json::to_value(value),
         }

@@ -1,8 +1,8 @@
 use super::super::candidate::{
     Cf6Candidate, CliCandidate, CwaCandidate, DsmCandidate, EroCandidate, FdCandidate,
     HmlCandidate, LsrCandidate, McdCandidate, MetarCandidate, MosCandidate, PirepCandidate,
-    RwrCandidate, SawCandidate, SelCandidate, ShefCandidate, SigmetCandidate, SpcOutlookCandidate,
-    TafCandidate, TextGenericCandidate, WwpCandidate,
+    SawCandidate, SelCandidate, ShefCandidate, SigmetCandidate, SpcOutlookCandidate, TafCandidate,
+    TextGenericCandidate, WeatherTableCandidate, WwpCandidate,
 };
 use super::base::{
     EnrichmentBase, SpecializedAssemblyInput, assemble_optional_body,
@@ -402,20 +402,24 @@ pub(super) fn assemble_from_taf(candidate: TafCandidate, filename: &str) -> Prod
     })
 }
 
-/// Assembles a parsed regional weather roundup candidate without reparsing it.
-pub(super) fn assemble_from_rwr(candidate: RwrCandidate, filename: &str) -> ProductEnrichment {
-    let RwrCandidate {
+/// Attach the source header to the parsed table or aviation guidance.
+pub(super) fn assemble_weather_table(
+    candidate: WeatherTableCandidate,
+    filename: &str,
+) -> ProductEnrichment {
+    let WeatherTableCandidate {
+        family,
         header,
         pil,
         title,
         bbb_kind,
         body_request,
-        bulletin,
+        parsed,
         issues,
     } = candidate;
     assemble_specialized_enrichment(SpecializedAssemblyInput {
         source: ProductEnrichmentSource::TextHeader,
-        family: "rwr_bulletin",
+        family,
         title,
         filename: filename.to_string(),
         pil,
@@ -424,7 +428,7 @@ pub(super) fn assemble_from_rwr(candidate: RwrCandidate, filename: &str) -> Prod
         bbb_kind,
         body_request,
         issues,
-        parsed: ProductArtifact::Rwr(bulletin),
+        parsed,
     })
 }
 

@@ -35,6 +35,64 @@ fn airport_weather_warning_corpus_uses_generic_body() {
 }
 
 #[test]
+fn labeled_guidance_preserves_years_and_recovers_after_a_damaged_period() {
+    let header = "FXUS99 PAFC 280145\nAAGAAK\nGuidance for: PAAK (Atka, AK) issued at 0145 UTC 28 Dec 2027\n";
+    let periods = "Forecast period: bad\nWinds: calm\nForecast period: 0400 to 0500 UTC 28 December 2026\nForecast type: TEMPORARY: less than half\nWinds: missing\nVisibility: 6 or more sm\nCeiling: 5000 feet AGL\nClouds: overcast\nWeather: -SHSN (light snow showers)";
+    let p = emwin_parser::enrich_product("AAGAAK.TXT", format!("{header}{periods}").as_bytes());
+    assert_eq!(p.family, Some("aag_bulletin"));
+    assert_eq!(p.issues[0].code, "invalid_aag_period");
+    let a = p.parsed.as_ref().unwrap().as_aag().unwrap();
+    assert_eq!(a.station, "PAAK");
+    assert_eq!(a.location, "Atka, AK");
+    assert_eq!(a.issued, "0145 UTC 28 Dec 2027");
+    assert_eq!(a.periods.len(), 1);
+    assert_eq!(a.periods[0].forecast_type, "TEMPORARY: less than half");
+    assert_eq!(a.periods[0].winds, "missing");
+    assert!(a.periods[0].period.ends_with("2026"));
+    assert_eq!(
+        a.periods[0].weather.as_deref(),
+        Some("-SHSN (light snow showers)")
+    );
+    let empty = emwin_parser::enrich_product("AAGAAK.TXT", header.as_bytes());
+    assert!(empty.parsed.is_none());
+    assert_eq!(empty.issues[0].code, "invalid_aag_bulletin");
+}
+
+#[test]
+fn hourly_temperature_tables_recover_at_next_station_without_stealing_its_elevation() {
+    let body = "NZUS99 KBOU 280100\nHRRBOU\nTemperature/Moisture Readings around the Region\nAir Wet Dew Wind Heat WetBlb RHH2O Wind\nTemp Bulb Point Chill Index Globe Ice mph\nDAMAGED\nDenver Int'l Airport   39.9F  29.1F   8.1F  30.8F    M      M    26.3%   WNW\n1655.37 m /  5431 ft    4.4C  -1.6C -13.3C  -0.7C    M      M           18.4\nSteamboat Springs      25.9F  22.6F  16.7F  25.9F    M      M    67.8%  CALM\n2096.41 m /  6878 ft   -3.4C  -5.2C  -8.5C  -3.4C    M      M    64.5%";
+    let p = emwin_parser::enrich_product("HRRBOU.TXT", body.as_bytes());
+    assert_eq!(p.family, Some("hrr_bulletin"));
+    assert_eq!(p.issues.len(), 1);
+    assert_eq!(p.issues[0].code, "invalid_hrr_station");
+    let s = &p.parsed.as_ref().unwrap().as_hrr().unwrap().stations;
+    assert_eq!(s.len(), 2);
+    assert_eq!(s[0].elevation_ft, 5431);
+    assert_eq!(s[0].fahrenheit.air, Some(39.9));
+    assert_eq!(s[0].celsius.wet_bulb, Some(-1.6));
+    assert_eq!(s[0].humidity_ice_percent, None);
+    assert_eq!(s[0].wind_mph, Some(18.4));
+    assert_eq!(s[1].humidity_ice_percent, Some(64.5));
+    assert_eq!(s[1].wind_mph, Some(0.0));
+    let p =
+        emwin_parser::enrich_product("HRRBOU.TXT", body.replace("Ice mph", "Ice kts").as_bytes());
+    assert_eq!(p.family, Some("nws_text_product"));
+}
+
+#[test]
+fn hourly_city_layout_uses_roundup_without_requiring_title() {
+    let p=emwin_parser::enrich_product("HRRKS.TXT",b"NZUS53 KTOP 280100\nHRRKS\nCITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS\nBILLINGS       MOSUNNY   41  22  46 W13       30.12F");
+    assert_eq!(p.pil.as_deref(), Some("HRR"));
+    assert_eq!(p.family, Some("rwr_bulletin"));
+    assert_eq!(
+        p.parsed.unwrap().as_rwr().unwrap().sections[0]
+            .observations
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn other_surface_observations_require_a_roundup_table() {
     let table=b"SXUS52 KTAE 271915\nOSOTAE\nNorth Florida Weather Roundup\nCITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS\nBILLINGS       MOSUNNY   41  22  46 W13       30.12F";
     let p = emwin_parser::enrich_product("OSOTAE.TXT", table);

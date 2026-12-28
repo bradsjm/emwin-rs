@@ -151,6 +151,8 @@ Use the forecast day, category and threshold from each outlook feature. A thresh
 
 `GET /v1/metrics` includes `extraction_totals` and `extraction_families`. These counters describe products processed since startup, not archived rows. Compare `parsed` and `partial` with `expected_extraction_total`. Check `unstructured`, `unsupported`, `malformed` and `unknown` separately. Compare missing geometry and unknown area counts with `required_geometry_total` and `ugc_identifiers_total` only when the denominators are positive. These counters measure extraction, not the accuracy of individual coordinates.
 
+For `metar_collective`, compare `metar_source_reports_total` with `metar_matched_reports_total`. Their difference is `metar_missing_reports_total`. The source count covers explicit, timed METAR and SPECI headers, including repeated reports. Each match requires the report type, station and observation time. These counts do not check individual measurements, station-only lines or bulletins classified outside this family.
+
 The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
 
 ## Resource and Query Notes

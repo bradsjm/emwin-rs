@@ -12,9 +12,9 @@ use crate::data::NonTextProductMeta;
 use crate::{
     BbbKind, Cf6Bulletin, CliBulletin, CwaBulletin, DcpBulletin, DsmBulletin, EroBulletin,
     FdBulletin, HmlBulletin, LsrBulletin, McdBulletin, MetarBulletin, MosBulletin, ParserError,
-    PirepBulletin, ProductEnrichmentSource, ProductParseIssue, RwrBulletin, SawBulletin,
-    SelBulletin, ShefBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin, TextProductHeader,
-    WmoHeader, WwpBulletin,
+    PirepBulletin, ProductEnrichmentSource, ProductParseIssue, SawBulletin, SelBulletin,
+    ShefBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin, TextProductHeader, WmoHeader,
+    WwpBulletin,
 };
 
 /// Internal classification result passed from strategy dispatch into assembly.
@@ -69,8 +69,8 @@ pub(crate) enum ClassificationCandidate {
         /// Rejected observation rows.
         issues: Vec<ProductParseIssue>,
     },
-    /// Parsed regional weather roundup candidate.
-    Rwr(RwrCandidate),
+    /// A decoded table or labeled guidance bulletin.
+    WeatherTable(WeatherTableCandidate),
     /// Parsed SHEF observation candidate.
     Shef(ShefCandidate),
     /// Recognized supported family whose structured parser failed without losing family identity.
@@ -358,9 +358,11 @@ pub(crate) struct TafCandidate {
     pub(crate) issues: Vec<ProductParseIssue>,
 }
 
-/// Parsed regional weather roundup candidate.
+/// Shared header and issue handling for table and guidance artifacts.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct RwrCandidate {
+pub(crate) struct WeatherTableCandidate {
+    /// Classifier family, separate from the source PIL.
+    pub(crate) family: &'static str,
     /// Parsed text product header.
     pub(crate) header: TextProductHeader,
     /// Three-character PIL prefix when present.
@@ -371,8 +373,8 @@ pub(crate) struct RwrCandidate {
     pub(crate) bbb_kind: Option<BbbKind>,
     /// Optional generic body extraction request retained from catalog policy.
     pub(crate) body_request: Option<BodyContributionRequest>,
-    /// Parsed RWR bulletin payload.
-    pub(crate) bulletin: RwrBulletin,
+    /// Parsed regional table or guidance.
+    pub(crate) parsed: crate::ProductArtifact,
     /// Non-fatal parse issues.
     pub(crate) issues: Vec<ProductParseIssue>,
 }

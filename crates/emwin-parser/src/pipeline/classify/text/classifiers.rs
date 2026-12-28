@@ -3,8 +3,8 @@ use crate::data::TextProductRouting;
 use crate::pipeline::candidate::{
     Cf6Candidate, ClassificationCandidate, CliCandidate, CwaCandidate, DsmCandidate, EroCandidate,
     FdCandidate, HmlCandidate, LsrCandidate, MalformedFamilyCandidate, McdCandidate,
-    MetarCandidate, MosCandidate, PirepCandidate, RwrCandidate, SawCandidate, SelCandidate,
-    ShefCandidate, SigmetCandidate, SpcOutlookCandidate, TafCandidate, WwpCandidate,
+    MetarCandidate, MosCandidate, PirepCandidate, SawCandidate, SelCandidate, ShefCandidate,
+    SigmetCandidate, SpcOutlookCandidate, TafCandidate, WeatherTableCandidate, WwpCandidate,
 };
 use crate::specialized::cf6::parse_cf6_bulletin;
 use crate::specialized::cli::parse_cli_bulletin;
@@ -629,6 +629,109 @@ pub(crate) fn classify_text_spc_outlook(
     )
 }
 
+/// Preserve the selected table family even when no usable rows remain.
+fn table_candidate(
+    context: &TextClassificationContext<'_>,
+    family: &'static str,
+    title: &'static str,
+    parsed: Option<crate::ProductArtifact>,
+    mut issues: Vec<crate::ProductParseIssue>,
+) -> ClassificationCandidate {
+    if let Some(parsed) = parsed {
+        return ClassificationCandidate::WeatherTable(WeatherTableCandidate {
+            family,
+            title,
+            header: context.header.clone(),
+            pil: context.pil.clone(),
+            bbb_kind: context.bbb_kind,
+            body_request: context.body_request(),
+            parsed,
+            issues,
+        });
+    }
+    if issues.is_empty() {
+        // A recognized header with no rows still needs a diagnostic.
+        let (kind, code, message) = match family {
+            "aag_bulletin" => (
+                "aag_parse",
+                "invalid_aag_bulletin",
+                "Invalid guidance heading or missing forecast periods.",
+            ),
+            "hrr_bulletin" => (
+                "hrr_parse",
+                "invalid_hrr_bulletin",
+                "Missing temperature and moisture readings.",
+            ),
+            _ => (
+                RWR_TEXT_SPEC.issue_kind,
+                RWR_TEXT_SPEC.invalid_code,
+                RWR_TEXT_SPEC.invalid_message,
+            ),
+        };
+        issues.push(crate::ProductParseIssue::new(
+            kind,
+            code,
+            message,
+            first_nonempty_line(context.body_text).map(str::to_string),
+        ));
+    }
+    ClassificationCandidate::MalformedFamily(MalformedFamilyCandidate {
+        source: ProductEnrichmentSource::TextHeader,
+        family,
+        title,
+        header: Some(context.header.clone()),
+        wmo_header: None,
+        pil: context.pil.clone(),
+        bbb_kind: context.bbb_kind,
+        body_request: context.body_request(),
+        issues,
+    })
+}
+
+/// Require the guidance marker before treating an AAG as a forecast.
+pub(crate) fn classify_aag(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    if context.pil.as_deref() != Some("AAG")
+        || !context.body_text.trim_start().starts_with("Guidance for:")
+    {
+        return None;
+    }
+    // A damaged period does not invalidate adjacent forecasts.
+    let mut issues = Vec::new();
+    // Retain forecast dates exactly as issued.
+    let data = crate::specialized::aag::parse(context.body_text, &mut issues);
+    Some(table_candidate(
+        context,
+        "aag_bulletin",
+        "Alaska aviation guidance",
+        data.map(crate::ProductArtifact::Aag),
+        issues,
+    ))
+}
+
+/// Route only the temperature layout here; city roundups use RWR.
+pub(crate) fn classify_hrr(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    if context.pil.as_deref() != Some("HRR") {
+        return None;
+    }
+    // Both header rows are mandatory.
+    let rows = crate::specialized::hrr::table(context.body_text)?;
+    // Preserve station-level failures alongside valid data.
+    let mut issues = Vec::new();
+    // Read station and elevation pairs together.
+    let data = crate::specialized::hrr::parse(rows, &mut issues);
+    Some(table_candidate(
+        context,
+        "hrr_bulletin",
+        "Regional temperature and moisture",
+        data.map(crate::ProductArtifact::Hrr),
+        issues,
+    ))
+}
+
 /// Routes generic-routed weather roundup products into typed RWR parsing.
 pub(crate) fn classify_text_rwr(
     context: &TextClassificationContext<'_>,
@@ -641,18 +744,13 @@ pub(crate) fn classify_text_rwr(
     }
     let title = context.title.unwrap_or(RWR_TEXT_SPEC.title);
     let (bulletin, issues) = parse_rwr_bulletin(&context.header.afos, context.body_text);
-    match bulletin {
-        Some(bulletin) => Some(ClassificationCandidate::Rwr(RwrCandidate {
-            header: context.header.clone(),
-            pil: context.pil.clone(),
-            title,
-            bbb_kind: context.bbb_kind,
-            body_request: context.body_request(),
-            bulletin,
-            issues,
-        })),
-        None => Some(malformed_rwr(context, title, issues)),
-    }
+    Some(table_candidate(
+        context,
+        RWR_TEXT_SPEC.family,
+        title,
+        bulletin.map(crate::ProductArtifact::Rwr),
+        issues,
+    ))
 }
 
 /// Routes generic-routed RR-series products with SHEF statements into typed parsing.
@@ -683,33 +781,6 @@ pub(crate) fn classify_text_shef(
         })),
         None => Some(malformed_shef(context, title, issues)),
     }
-}
-
-/// Builds a degraded RWR candidate while retaining collected row issues.
-fn malformed_rwr(
-    context: &TextClassificationContext<'_>,
-    title: &'static str,
-    mut issues: Vec<crate::ProductParseIssue>,
-) -> ClassificationCandidate {
-    if issues.is_empty() {
-        issues.push(crate::ProductParseIssue::new(
-            RWR_TEXT_SPEC.issue_kind,
-            RWR_TEXT_SPEC.invalid_code,
-            RWR_TEXT_SPEC.invalid_message,
-            first_nonempty_line(context.body_text).map(str::to_string),
-        ));
-    }
-    ClassificationCandidate::MalformedFamily(MalformedFamilyCandidate {
-        source: ProductEnrichmentSource::TextHeader,
-        family: RWR_TEXT_SPEC.family,
-        title,
-        header: Some(context.header.clone()),
-        wmo_header: None,
-        pil: context.pil.clone(),
-        bbb_kind: context.bbb_kind,
-        body_request: context.body_request(),
-        issues,
-    })
 }
 
 /// Builds a degraded SHEF candidate while retaining collected statement issues.

@@ -128,6 +128,16 @@ const TEXT_SPECS: &[TextFamilySpec] = &[
         classify: text::classify_text_spc_outlook,
     },
     TextFamilySpec {
+        family: "aag_bulletin",
+        title: "Alaska aviation guidance",
+        classify: text::classify_aag,
+    },
+    TextFamilySpec {
+        family: "hrr_bulletin",
+        title: "Regional temperature and moisture",
+        classify: text::classify_hrr,
+    },
+    TextFamilySpec {
         family: "rwr_bulletin",
         title: "Weather Roundup",
         classify: text::classify_text_rwr,

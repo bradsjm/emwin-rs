@@ -41,8 +41,9 @@ The crate currently supports:
   - DSM collectives, including a repeated header with the same WMO product code, office and AFOS identifier (if present)
   - HML bulletins with document and row diagnostics
   - Atlantic reconnaissance reports from KNHC (`URNT10` and `URNT15`)
-  - Regional weather roundups (`RWR`), city roundups in `OSO` reports, and marine observations (`MAROBS`) with fixed-width tables
-  - SHEF observations in supported `.A`, `.AR`, `.B` and `.E` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`
+  - Alaska aviation guidance (`AAG`) and paired hourly temperature and moisture reports (`HRR`)
+  - Regional weather roundups (`RWR`), city roundups in `OSO` and `HRR` reports, and marine observations (`MAROBS`) with fixed-width tables
+  - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B` or `.E` tables
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins
   - MCD/MPD bulletins
@@ -325,6 +326,8 @@ The core entrypoints are:
 - `mcd`
 - `ero`
 - `spc_outlook`
+- `aag`
+- `hrr`
 - `rwr`
 - `shef`
 
@@ -454,7 +457,7 @@ The crate ships generated lookup tables for:
 - text-product catalog entries
 - WMO office metadata
 - UGC county, public zone, marine zone, and fire-zone metadata
-- NWSLID metadata
+- NWSLID metadata, including six [National Water Prediction Service](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1) stations added on December 28, 2026: `HRAG1`, `QUTG1`, `WORF1`, `OLPF1`, `ASTF1` and `COCF1`
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
@@ -474,6 +477,14 @@ The generated PIL table also drives generic body extraction plans and header tit
 
 ## Observation Fields
 
+An explicit, timed METAR or SPECI header at the start of a line can start a new report without an `=` separator. Use `extraction_quality_with_source` with the original bytes to check for missing reports.
+
+Alaska aviation guidance keeps dates, overlapping periods, weather and units as printed. Issue and forecast years can differ. Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
+
+Marine observations can have a wave height without a period. A `WVE H/P(F/S)=` line supplies height and period only for the preceding station. In CAP messages, `Up to .75` sets an inclusive upper bound (`≤`) on hail size in inches. It cannot satisfy a minimum hail threshold.
+
+The decoder retains local Florida tide identifiers without assigning county names or coordinates. The unknown-area count excludes `FLC996`, `FLC997` and `FLC999` in `TIDMLB`, and `FLC998` and `FLC999` in `TIDKEY`.
+
 Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. Standard and wide city tables use miles per hour (`speed_mph` and `gust_mph`). Alaska tables include `station_id` and use knots (`speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
 
 A six-hour summary belongs to the preceding city observation. The fields `six_hour_min_temp_f` and `six_hour_max_temp_f` use degrees Fahrenheit. In `six_hour_precipitation`, `kind: "trace"` differs from `kind: "measured"` with zero `inches`. Missing fields are omitted. Marine reports can specify a calm wind with a separate gust.
@@ -487,7 +498,7 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 
 SHEF `.E` series accept spaces or slashes between values. Adjacent continuation lines start with `.E1` and increase in order. After `.E9`, the number can continue with `.E10` or restart at `.E0`. Missing or malformed values still occupy their time slots. English tidal heights (`HC`) use feet.
 
-In SHEF reports, `format: "ar"` identifies a revised single-station observation. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
+In SHEF reports, `format: "ar"` identifies a revised single-station observation. `format: "er"` identifies a revised series with the same time steps and continuation rules as `.E`. Headwater tables retain the published parameter codes for thresholds and forecast stages. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
 
 SHEF units follow [Table 1 of the NWS SHEF manual](https://www.weather.gov/media/mdl/SHEF_CodeManual_5July2012.pdf). For example, an English river discharge (`QR`) of `0.926` is in thousands of cubic feet per second (`kcfs`). It equals 926 cubic feet per second. Older records incorrectly label this value as `cfs`.
 
@@ -532,6 +543,8 @@ Use `uv run --script scripts/generate_outlook_data.py` from the workspace root t
 The parser groups forecast paths by day, hazard and threshold. It connects open paths clockwise along the forecast domain. Rainfall outlooks retain the location tokens for each path in `location_tokens`. Each entry is a list of tokens for one paragraph.
 
 Domestic convective SIGMETs use FAA navigation aids, not airport coordinates. `scripts/generate_sigmet_data.py` pins the [FAA navigation data](https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/ArcGIS/rest/services/NAVAIDSystem/FeatureServer/0). [GEMPAK VOR references](https://raw.githubusercontent.com/Unidata/gempak/3407da92f35accf276393cf4f15a90dfe6979fca/gempak/tables/stns/vors.tbl) supplement missing identifiers, including the former Vero Beach code `VRB`. See [the GEMPAK license](data/GEMPAK-LICENSE). The parser estimates closed areas and line corridors from the published compass bearings, distances in nautical miles, and total line width. A negative report has no geometry. An unknown fix, an open area, or a line without a width leaves the section without a polygon. These estimates support inspection and spatial search, not navigation.
+
+When a two-point thunderstorm boundary conflicts with a longer open path, the decoder keeps the longer path's region only if the two-point region contains it. The decoder marks this overlap with `partial_boundary` and reports `partial_spc_geometry`.
 
 The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii Standard Time (UTC-10). Other SHEF local times without a supported UTC reference remain unresolved. Each SHEF relative time uses the last explicit date and time. The decoder accepts spaced `DH` controls in `.B` headers. In `.B` rows, it skips paired `:` comments. A station with no values and a "See note at bottom" notice has missing observations. Other empty station rows produce issues. Unsupported revisions and continuations produce diagnostics.
 

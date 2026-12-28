@@ -89,8 +89,8 @@ pub(crate) fn assemble_product_enrichment(
             crate::ProductArtifact::Dcp(candidate.bulletin),
             Vec::new(),
         ),
-        ClassificationCandidate::Rwr(candidate) => {
-            specialized::assemble_from_rwr(candidate, filename)
+        ClassificationCandidate::WeatherTable(candidate) => {
+            specialized::assemble_weather_table(candidate, filename)
         }
         ClassificationCandidate::Shef(candidate) => {
             specialized::assemble_from_shef(candidate, filename)
