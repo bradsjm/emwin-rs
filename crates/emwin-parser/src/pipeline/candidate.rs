@@ -106,6 +106,8 @@ pub(crate) struct BodyContributionRequest {
 /// Generic AFOS text product candidate used for body enrichment.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TextGenericCandidate {
+    /// Identifies recognized empty reports separately from other unstructured text.
+    pub(crate) family: &'static str,
     /// Parsed text product header.
     pub(crate) header: TextProductHeader,
     /// Three-character PIL prefix when present.

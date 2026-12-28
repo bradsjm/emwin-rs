@@ -4,6 +4,32 @@ use common::{assert_family, assert_specialized, enrich, fixture_cases};
 use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
+fn empty_water_reports_require_a_complete_comment_envelope() {
+    for (id, heading) in [("RRMJAX", "6 MINUTE DEP"), ("RRMTAE", "ONE HOUR USGS")] {
+        let prefix = format!(
+            "SRUS42 K{} 281232\n{id}\n:SHEF ENCODED {heading} WATER LEVEL DATA (NAVD88 DATUM)\n:SOURCE - USGS\n",
+            &id[3..]
+        );
+        let decode = |tail: &str| enrich_product("RRM.TXT", format!("{prefix}{tail}").as_bytes());
+        let empty = decode("\n$$\n");
+        assert_eq!(empty.family, Some("empty_hydrologic_report"));
+        assert!(empty.issues.is_empty() && empty.parsed.is_none());
+        assert!(!empty.extraction_quality().expected_extraction);
+        assert_eq!(
+            empty.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Unstructured
+        );
+        for tail in ["", "damaged\n$$", "$$\nextra", ".A BAD\n$$"] {
+            assert_ne!(decode(tail).family, Some("empty_hydrologic_report"));
+        }
+        assert!(matches!(
+            decode(".A GADS1 1228 Z DH12/HG 2.3\n$$").parsed,
+            Some(ProductArtifact::Shef(_))
+        ));
+    }
+}
+
+#[test]
 fn rainfall_tables_keep_durations_trace_and_missing_values() {
     let product=enrich_product("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nHighlands\nSouth 1H 3H 6H 12H 24H 48H 72H\nAbernathy RAWS ' 0 0 0 T T 0.19 0.21\nNotice...\nIgnored 1 1 1 1 1 1 1");
     let Some(ProductArtifact::Rainfall(r)) = product.parsed else {

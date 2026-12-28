@@ -17,6 +17,7 @@ pub(super) fn assemble_from_text_generic(
     filename: &str,
 ) -> ProductEnrichment {
     let TextGenericCandidate {
+        family,
         header,
         pil,
         title,
@@ -28,7 +29,7 @@ pub(super) fn assemble_from_text_generic(
 
     build_enrichment(EnrichmentBase {
         source: ProductEnrichmentSource::TextHeader,
-        family: Some("nws_text_product"),
+        family: Some(family),
         title,
         container: container_from_filename(filename),
         pil,

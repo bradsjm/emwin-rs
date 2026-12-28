@@ -50,6 +50,7 @@ fn wmo_header(ttaaii: &str, cccc: &str) -> crate::WmoHeader {
 #[test]
 fn assembles_text_generic_product_shape() {
     let candidate = ClassificationCandidate::TextGeneric(TextGenericCandidate {
+        family: "nws_text_product",
         header: text_header("TAFPDK"),
         pil: Some("TAF".to_string()),
         title: Some("Terminal Aerodrome Forecast"),
@@ -835,6 +836,7 @@ fn assembles_unknown_non_text_shape() {
 #[test]
 fn text_generic_candidate_assembles_body_from_plan() {
     let candidate = ClassificationCandidate::TextGeneric(TextGenericCandidate {
+        family: "nws_text_product",
         header: text_header("TAFPDK"),
         pil: Some("TAF".to_string()),
         title: Some("Terminal Aerodrome Forecast"),
@@ -885,6 +887,7 @@ fn specialized_candidates_without_body_request_remain_bodyless() {
 #[test]
 fn body_request_issues_are_appended_to_text_generic_output() {
     let candidate = ClassificationCandidate::TextGeneric(TextGenericCandidate {
+        family: "nws_text_product",
         header: text_header("ZZZBOX"),
         pil: None,
         title: None,

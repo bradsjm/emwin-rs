@@ -267,6 +267,11 @@ fn classify_text_envelope(envelope: &ParsedEnvelope) -> ClassificationCandidate 
     let body_request = context.body_request();
 
     ClassificationCandidate::TextGeneric(crate::pipeline::candidate::TextGenericCandidate {
+        family: if empty_water_report(&context.header.afos, context.body_text) {
+            "empty_hydrologic_report"
+        } else {
+            "nws_text_product"
+        },
         header: context.header.clone(),
         pil: context.pil,
         title: context.title,
@@ -274,6 +279,23 @@ fn classify_text_envelope(envelope: &ParsedEnvelope) -> ClassificationCandidate 
         bbb_kind: context.bbb_kind,
         reference_time: context.reference_time,
     })
+}
+
+/// Recognizes complete water-level envelopes without measurements or damaged statements.
+fn empty_water_report(afos: &str, body: &str) -> bool {
+    if !matches!(afos, "RRMJAX" | "RRMTAE") {
+        return false;
+    }
+    // Blank lines separate the source notes from the required terminator.
+    let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    matches!(
+        lines.next(),
+        Some(
+            ":SHEF ENCODED ONE HOUR USGS WATER LEVEL DATA (NAVD88 DATUM)"
+                | ":SHEF ENCODED 6 MINUTE DEP WATER LEVEL DATA (NAVD88 DATUM)"
+        )
+    ) && lines.next_back() == Some("$$")
+        && lines.all(|line| line.starts_with(':'))
 }
 
 fn classify_wmo_envelope(envelope: &ParsedEnvelope) -> ClassificationCandidate {

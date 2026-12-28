@@ -329,7 +329,11 @@ fn expected_extraction(
     if family == "nws_text_product" {
         return generic_text_expects_extraction(enrichment);
     }
-    if matches!(family, "unknown" | "wmo_test_message") || is_unsupported(enrichment) {
+    if matches!(
+        family,
+        "unknown" | "wmo_test_message" | "empty_hydrologic_report"
+    ) || is_unsupported(enrichment)
+    {
         return false;
     }
     true
