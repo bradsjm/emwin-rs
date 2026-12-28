@@ -65,14 +65,22 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
+/// Identify both mixed-case and all-capital state forecasts.
+const TITLE: &str = "Tabular State Forecast for ";
+
+/// Match ASCII labels without altering the published values.
+fn after_label<'a>(line: &'a str, label: &str) -> Option<&'a str> {
+    line.get(..label.len())?
+        .eq_ignore_ascii_case(label)
+        .then(|| &line[label.len()..])
+}
+
 /// Checks for the title and printed column header before typed routing.
 pub(crate) fn looks_like(text: &str) -> bool {
     // Blank separators do not participate in the fixed header layout.
     let lines = lines(text);
     // A title alone is insufficient; the column header must also verify.
-    let has_title = lines
-        .iter()
-        .any(|line| line.starts_with("Tabular State Forecast for "));
+    let has_title = lines.iter().any(|line| after_label(line, TITLE).is_some());
     has_title && parse_header(&lines).is_some()
 }
 
@@ -113,7 +121,9 @@ fn parse_header(lines: &[&str]) -> Option<(Vec<SftPeriod>, usize)> {
                     let day_token = dates[column * 2 + 1];
                     // Day numbers must be decimal calendar days.
                     let number = day_token.parse::<u8>().ok()?;
-                    if !MONTHS.contains(&month) || !(1..=31).contains(&number) {
+                    if !MONTHS.iter().any(|name| name.eq_ignore_ascii_case(month))
+                        || !(1..=31).contains(&number)
+                    {
                         return None;
                     }
                     periods.push(SftPeriod {
@@ -228,21 +238,20 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // Keep only metadata lines above the column header.
     let title_index = lines
         .iter()
-        .position(|line| line.starts_with("Tabular State Forecast for "))?;
+        .position(|line| after_label(line, TITLE).is_some())?;
     // The printed title carries the forecast area when non-empty.
-    let area = lines[title_index]
-        .strip_prefix("Tabular State Forecast for ")
+    let area = after_label(lines[title_index], TITLE)
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(String::from);
     // Metadata lines sit between the title and the column header.
-    let mut metadata = lines[title_index + 1..data_start].iter().copied();
+    let mut metadata = lines.get(title_index + 1..data_start - 3)?.iter().copied();
     // The office line follows the title when present.
     let mut office = None;
     // The issue line immediately follows the office line.
     let mut issued = None;
     if let Some(line) = metadata.next()
-        && let Some(value) = line.strip_prefix("National Weather Service ")
+        && let Some(value) = after_label(line, "National Weather Service ")
     {
         // Keep the office description as printed.
         let value = value.trim();
@@ -335,6 +344,21 @@ mod tests {
     const SFTPIH: &str =
         include_str!("../../tests/fixtures/products/generic/tabular_state_forecast/SFTPIHID.TXT");
 
+    #[test]
+    fn parses_uppercase_pacific_headers() {
+        let mut issues = Vec::new();
+        let bulletin=super::parse("TABULAR STATE FORECAST FOR EASTERN MICRONESIA\nNATIONAL WEATHER SERVICE TIYAN GU\n300 PM CHST MON DEC 28 2026\nFCST FCST\nTHU FRI\nDEC 31 JAN 01\nPOHNPEI AIRPORT\nPTCLDY PTCLDY\n77/88 77/88\n30/20 20/20",&mut issues).unwrap();
+        assert_eq!(bulletin.office.as_deref(), Some("TIYAN GU"));
+        assert_eq!(bulletin.periods[1].date, "JAN 01");
+        assert!(issues.is_empty());
+        assert!(
+            super::parse(
+                "FCST FCST\nTHU FRI\nDEC 31 JAN 01\nTabular State Forecast for X",
+                &mut issues
+            )
+            .is_none()
+        );
+    }
     #[test]
     fn parses_archived_micronesia_tabular_state_forecast() {
         let text = SFTPQ2.lines().skip(3).collect::<Vec<_>>().join("\n");
