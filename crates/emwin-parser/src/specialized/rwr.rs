@@ -174,7 +174,7 @@ pub(crate) fn parse_rwr_bulletin(
             issues.push(ProductParseIssue::new(
                 "rwr_parse",
                 "truncated_rwr_product",
-                "RWR ends at an incomplete CITY table heading",
+                "Roundup ends at an incomplete CITY table heading.",
                 Some(trimmed.to_string()),
             ));
             table = None;
@@ -334,7 +334,7 @@ pub(crate) fn parse_rwr_bulletin(
                         issues.push(ProductParseIssue::new(
                             "rwr_parse",
                             "truncated_rwr_row",
-                            "The last station row appears incomplete.",
+                            "Final station row is incomplete. Verify the source row.",
                             Some(trimmed.to_string()),
                         ));
                         if row.sky_weather.is_none()

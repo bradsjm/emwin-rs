@@ -508,7 +508,7 @@ A six-hour summary belongs to the preceding city observation. The fields `six_ho
 
 Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. In `RWRCHS`, `RWRILM`, `OSOCHS`, and `BOYEKA`, three-part swell groups give height, direction, and period despite the printed column order. Buoy tables with a separate wind-wave column use height and period for two-part swell groups.
 
-A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row can trigger `truncated_rwr_row`. The decoder keeps usable fields, including complete wind tokens such as `W2`. Check the original row before relying on its last value. The decoder cannot determine where the text ended prematurely.
+A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row can trigger `truncated_rwr_row`. The decoder keeps usable fields, including complete wind tokens such as `W2`, and omits a truncated row with no usable observations. Check the original row before you use its last value. The decoder cannot determine where the text ended.
 
 The `hurricane_recon` artifact distinguishes two KNHC formats:
 

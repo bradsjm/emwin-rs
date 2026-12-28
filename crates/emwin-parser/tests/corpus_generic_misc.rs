@@ -35,6 +35,61 @@ fn airport_weather_warning_corpus_uses_generic_body() {
 }
 
 #[test]
+fn coastal_and_buoy_headers_route_to_their_published_columns() {
+    for (name, text) in [
+        (
+            "OSOJAX",
+            "SXUS52 KJAX 280510
+OSOJAX
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+CECIL FIELD    CLOUDY    50  50 100 NW5       30.05F",
+        ),
+        (
+            "OSOCHS",
+            "SXUS52 KCHS 280510
+OSOCHS
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+Waterfront Prk   N/A     45  42  89 NW15      29.81S
+STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   SWELL
+                       AIR SEA DIR/SP/G            HT/PER HT/PER/DIR
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S/D)
+Buoy 41004       0450   52 69  300/ 23/ 29 1013.1R   6/ 8   3/ 90/ 8",
+        ),
+        (
+            "BOYEKA",
+            "NZUS66 KEKA 280550
+BOYEKA
+STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   WND WV SWELL
+                       AIR SEA DIR/SP/G            HT/PER HT/PER HT/PER/DIR
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S) (FT/S/D)
+46246 OS Papa    0456      45                N/A    13/20   8/10  11/280/20",
+        ),
+    ] {
+        let product = emwin_parser::enrich_product(&format!("{name}.TXT"), text.as_bytes());
+        assert_eq!(product.family, Some("rwr_bulletin"), "{name}");
+        assert!(product.issues.is_empty(), "{name}: {:?}", product.issues);
+        let sections = &product.parsed.as_ref().unwrap().as_rwr().unwrap().sections;
+        if name.starts_with("OSO") {
+            assert_eq!(
+                sections[0].observations[0].temperature_f,
+                Some(if name == "OSOJAX" { 50 } else { 45 })
+            );
+        }
+        if name != "OSOJAX" {
+            let row = &sections.last().unwrap().marine_observations[0];
+            assert_eq!(
+                (row.swell_direction_degrees, row.swell_period_s),
+                if name == "OSOCHS" {
+                    (Some(90), Some(8))
+                } else {
+                    (Some(280), Some(20))
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn labeled_guidance_preserves_years_and_recovers_after_a_damaged_period() {
     let header = "FXUS99 PAFC 280145\nAAGAAK\nGuidance for: PAAK (Atka, AK) issued at 0145 UTC 28 Dec 2027\n";
     let periods = "Forecast period: bad\nWinds: calm\nForecast period: 0400 to 0500 UTC 28 December 2026\nForecast type: TEMPORARY: less than half\nWinds: missing\nVisibility: 6 or more sm\nCeiling: 5000 feet AGL\nClouds: overcast\nWeather: -SHSN (light snow showers)";
