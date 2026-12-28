@@ -1,5 +1,5 @@
-//! Check the HTTP snapshot, including issue and affected-product counts.
-//! Parser aggregation tests cannot catch missing fields or incorrect family keys in the JSON response.
+//! Check HTTP metrics snapshots, including issue and affected-product counts plus mixed partitions.
+//! Parser tests cannot catch missing fields or incorrect family keys in the JSON response.
 
 use super::build_state;
 use crate::server::build_router;
@@ -158,6 +158,8 @@ async fn metrics_endpoint_includes_persistence_fields_when_enabled() {
             "expected_extraction_total": 0,
             "products_with_issues_total":0,
             "issues_total":0,
+            "source_contradictions_total":0,
+            "parse_issues_total":0,
             "metar_source_reports_total":0,
             "metar_matched_reports_total":0,
             "metar_missing_reports_total":0,
@@ -221,6 +223,8 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
     let text_metrics = FamilyExtractionMetrics {
         products_with_issues_total: 1,
         issues_total: 3,
+        source_contradictions_total: 2,
+        parse_issues_total: 1,
         partial: 1,
         expected_extraction_total: 1,
         required_geometry_total: 1,
@@ -238,6 +242,8 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
     let totals = FamilyExtractionMetrics {
         products_with_issues_total: 1,
         issues_total: 3,
+        source_contradictions_total: 2,
+        parse_issues_total: 1,
         parsed: 1,
         partial: 1,
         expected_extraction_total: 2,
@@ -297,8 +303,28 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
     assert_eq!(value["extraction_totals"]["parsed"], serde_json::json!(1));
     assert_eq!(value["extraction_totals"]["issues_total"], 3);
     assert_eq!(
+        value["extraction_totals"]["source_contradictions_total"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        value["extraction_totals"]["parse_issues_total"],
+        serde_json::json!(1)
+    );
+    assert_eq!(
         value["extraction_families"]["nws_text_product"]["products_with_issues_total"],
         1
+    );
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["source_contradictions_total"],
+        serde_json::json!(2)
+    );
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["parse_issues_total"],
+        serde_json::json!(1)
+    );
+    assert_eq!(
+        value["extraction_families"]["lsr_bulletin"]["source_contradictions_total"],
+        serde_json::json!(0)
     );
     assert_eq!(
         value["extraction_totals"]["expected_extraction_total"],
