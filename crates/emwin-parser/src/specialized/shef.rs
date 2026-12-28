@@ -908,8 +908,14 @@ fn parse_b_group(
             continue;
         }
         let mut state = parameter.state.clone();
-        for control in &override_controls {
+        // Resolve the base year before a DD or DM override changes the date token.
+        for control in override_controls
+            .iter()
+            .filter(|control| control.starts_with("DC"))
+        {
             resolve_creation(&mut state, control, reference_time, raw_line, issues);
+        }
+        for control in &override_controls {
             apply_control(control, &mut state, reference_time)?;
         }
         let (value, raw_value, qualifier) =
@@ -1486,7 +1492,10 @@ fn resolve_creation(
         let (code, message) = if let Some(created) =
             creation_day(digits, anchor.and_time(reference.time()).and_utc())
         {
-            if digits.len() > 8 && state.raw_date.len() == 4 {
+            if digits.len() > 8
+                && state.raw_date.len() == 4
+                && state.raw_date.bytes().all(|b| b.is_ascii_digit())
+            {
                 state.date = parse_date_token(
                     &state.raw_date,
                     created.and_time(reference.time()).and_utc(),

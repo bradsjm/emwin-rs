@@ -82,6 +82,19 @@ fn creation_control_forms_are_checked_across_statements() {
 }
 
 #[test]
+fn station_creation_anchor_precedes_date_overrides() {
+    let p=emwin_parser::enrich_product_at("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\n.B TOP 0705 Z DH06/HG\nSTA DD28/DC2207060229 5.0\nSTB DM0705/DC2207060229 6.0\n.END","2026-12-28T05:13:00Z".parse().unwrap());
+    let rows = &p.parsed.as_ref().unwrap().as_shef().unwrap().observations;
+    assert_eq!(
+        rows[0].observed_at.as_deref(),
+        Some("2022-07-28T06:00:00+00:00")
+    );
+    assert_eq!(
+        rows[1].observed_at.as_deref(),
+        Some("2022-07-05T06:00:00+00:00")
+    );
+}
+#[test]
 fn stale_ftp_series_is_not_dated_as_current() {
     let product=emwin_parser::enrich_product_at("FTPCAR.TXT",b"FOUS81 KCAR 280644\nFTPCAR\n.E MEZ001 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/\n.E1 71/63\n.E MEZ002 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/52","2026-12-28T06:44:00Z".parse().unwrap());
     assert_eq!(product.issues.len(), 1);

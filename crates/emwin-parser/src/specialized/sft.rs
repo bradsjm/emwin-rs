@@ -347,7 +347,17 @@ mod tests {
     #[test]
     fn parses_uppercase_pacific_headers() {
         let mut issues = Vec::new();
-        let bulletin=super::parse("TABULAR STATE FORECAST FOR EASTERN MICRONESIA\nNATIONAL WEATHER SERVICE TIYAN GU\n300 PM CHST MON DEC 28 2026\nFCST FCST\nTHU FRI\nDEC 31 JAN 01\nPOHNPEI AIRPORT\nPTCLDY PTCLDY\n77/88 77/88\n30/20 20/20",&mut issues).unwrap();
+        let input = "TABULAR STATE FORECAST FOR EASTERN MICRONESIA
+NATIONAL WEATHER SERVICE TIYAN GU
+300 PM CHST MON DEC 28 2026
+FCST FCST
+THU FRI
+DEC 31 JAN 01
+POHNPEI AIRPORT
+PTCLDY PTCLDY
+77/88 77/88
+30/20 20/20";
+        let bulletin = super::parse(input, &mut issues).unwrap();
         assert_eq!(bulletin.office.as_deref(), Some("TIYAN GU"));
         assert_eq!(bulletin.periods[1].date, "JAN 01");
         assert!(issues.is_empty());
