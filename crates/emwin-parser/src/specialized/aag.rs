@@ -1,7 +1,7 @@
 //! Alaska aviation guidance preserves printed periods and flags contradictory issue dates.
 
 use crate::ProductParseIssue;
-use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
+use chrono::{NaiveDateTime, TimeDelta};
 use serde::Serialize;
 
 /// Parsed Alaska aviation guidance bulletin with forecast periods in transmission order.
@@ -36,91 +36,19 @@ pub struct AagPeriod {
     pub weather: Option<String>,
 }
 
-/// Parse a four-digit UTC clock token into hour and minute.
-fn parse_clock(token: &str) -> Option<(u32, u32)> {
-    // Require fixed four-digit hours and minutes before range validation.
-    if token.len() != 4 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    // Split the validated digits into clock components.
-    let hour = token[..2].parse::<u32>().ok()?;
-    let minute = token[2..].parse::<u32>().ok()?;
-    (hour < 24 && minute < 60).then_some((hour, minute))
-}
-
-/// Parse abbreviated or full English month names printed by guidance bulletins.
-fn parse_month(token: &str) -> Option<u32> {
-    // Normalize case before matching each month's short and long forms.
-    let name = token.to_ascii_lowercase();
-    match name.as_str() {
-        "jan" | "january" => Some(1),
-        "feb" | "february" => Some(2),
-        "mar" | "march" => Some(3),
-        "apr" | "april" => Some(4),
-        "may" => Some(5),
-        "jun" | "june" => Some(6),
-        "jul" | "july" => Some(7),
-        "aug" | "august" => Some(8),
-        "sep" | "sept" | "september" => Some(9),
-        "oct" | "october" => Some(10),
-        "nov" | "november" => Some(11),
-        "dec" | "december" => Some(12),
-        _ => None,
-    }
-}
-
-/// Parse the heading's issued-at text into a UTC timestamp.
+/// Parse a printed UTC clock and calendar date without inferring a year.
 fn parse_issue_time(text: &str) -> Option<NaiveDateTime> {
-    // Read the fixed fields in printed order.
-    let mut tokens = text.split_whitespace();
-    // Clock and zone labels must match the issue heading layout.
-    let (hour, minute) = parse_clock(tokens.next()?)?;
-    if tokens.next()? != "UTC" {
-        return None;
-    }
-    // Remaining fields give day, month name and four-digit year.
-    let day = tokens.next()?.parse::<u32>().ok()?;
-    let month = parse_month(tokens.next()?)?;
-    let year = tokens.next()?.parse::<i32>().ok()?;
-    if tokens.next().is_some() {
-        return None;
-    }
-    // Reject impossible calendar dates while preserving the printed text.
-    let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    date.and_hms_opt(hour, minute, 0)
+    NaiveDateTime::parse_from_str(text, "%H%M UTC %d %B %Y").ok()
 }
 
-/// Parse the start timestamp from a printed forecast-period range.
+/// Check only periods that carry a single explicit calendar date.
 fn parse_period_start(text: &str) -> Option<NaiveDateTime> {
-    // Only the standard single-date range is timed; other printings stay unchecked.
-    let mut tokens = text.split_whitespace();
-    // Read the start clock followed by the range separator and end clock.
-    let (hour, minute) = parse_clock(tokens.next()?)?;
-    if tokens.next()? != "to" {
-        return None;
-    }
-    parse_clock(tokens.next()?)?;
-    if tokens.next()? != "UTC" {
-        return None;
-    }
-    // The date suffix gives the calendar date shared by the period range.
-    let day = tokens.next()?.parse::<u32>().ok()?;
-    let month = parse_month(tokens.next()?)?;
-    let year = tokens.next()?.parse::<i32>().ok()?;
-    if tokens.next().is_some() {
-        return None;
-    }
-    // Reject impossible calendar dates while preserving the printed text.
-    let date = NaiveDate::from_ymd_opt(year, month, day)?;
-    date.and_hms_opt(hour, minute, 0)
-}
-
-/// Detect a printed forecast period that cannot follow its issued timestamp.
-fn temporal_conflict(issue: NaiveDateTime, period_start: NaiveDateTime) -> bool {
-    // Allow normal forward rollover across midnight, month or year boundaries.
-    let latest_start = issue + TimeDelta::hours(24);
-    // The period must not start before issuance or more than a day later.
-    period_start < issue || period_start > latest_start
+    // The end clock is not the date anchor.
+    let (start, range) = text.split_once(" to ")?;
+    // Accept the clock range only with a valid end time.
+    let (end, date) = range.split_once(' ')?;
+    chrono::NaiveTime::parse_from_str(end, "%H%M").ok()?;
+    parse_issue_time(&format!("{start} {date}"))
 }
 
 /// Split only the label colon, since the values include colons of their own.
@@ -203,7 +131,8 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<A
     if let Some(issue_time) = parse_issue_time(issued) {
         for period in &periods {
             if let Some(period_start) = parse_period_start(&period.period)
-                && temporal_conflict(issue_time, period_start)
+                && !(TimeDelta::zero()..=TimeDelta::hours(24))
+                    .contains(&(period_start - issue_time))
             {
                 issues.push(ProductParseIssue::new(
                     "aag_parse",

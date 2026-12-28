@@ -781,18 +781,21 @@ fn next_token<'a>(input: &mut &'a str) -> Option<&'a str> {
     }
 }
 
-fn is_station_token(token: &str) -> bool {
+/// Recognize station tokens in standalone and mixed bulletins.
+pub(super) fn is_station_token(token: &str) -> bool {
     (3..=4).contains(&token.len()) && token.chars().all(|ch| ch.is_ascii_alphanumeric())
 }
 
-fn is_issue_time_token(token: &str) -> bool {
+/// Recognize an issue time before a forecast validity range.
+pub(super) fn is_issue_time_token(token: &str) -> bool {
     let digits = token.strip_suffix('Z').unwrap_or(token);
     (token.len() == 6 || token.len() == 7)
         && digits.len() == 6
         && digits.chars().all(|ch| ch.is_ascii_digit())
 }
 
-fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
+/// Split the day and hour bounds of a modern forecast.
+pub(super) fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
     let (valid_from, valid_to) = token.split_once('/')?;
     (valid_from.len() == 4
         && valid_to.len() == 4

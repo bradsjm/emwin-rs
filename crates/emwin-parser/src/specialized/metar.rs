@@ -197,7 +197,7 @@ fn starts_embedded_taf(line: &str) -> bool {
         };
     }
     // Match the station shape accepted by the TAF report parser.
-    if !is_taf_station(station) {
+    if !super::taf::is_station_token(station) {
         return false;
     }
     // Station-level amendments or corrections can precede the issue time.
@@ -208,33 +208,11 @@ fn starts_embedded_taf(line: &str) -> bool {
     let Some(issue_time) = tokens.next() else {
         return false;
     };
-    is_taf_issue_time(issue_time) && tokens.next().is_some_and(is_taf_validity)
-}
-
-/// Match the station token shape accepted by the TAF parser.
-fn is_taf_station(token: &str) -> bool {
-    (3..=4).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
-}
-
-/// Match the issue clock shape accepted by the TAF parser.
-fn is_taf_issue_time(token: &str) -> bool {
-    // Ignore an optional UTC suffix before checking fixed-width digits.
-    let digits = token.strip_suffix('Z').unwrap_or(token);
-    (token.len() == 6 || token.len() == 7)
-        && digits.len() == 6
-        && digits.bytes().all(|byte| byte.is_ascii_digit())
-}
-
-/// Match the modern or legacy validity token accepted by the TAF parser.
-fn is_taf_validity(token: &str) -> bool {
-    if let Some((from, to)) = token.split_once('/') {
-        from.len() == 4
-            && to.len() == 4
-            && from.bytes().all(|byte| byte.is_ascii_digit())
-            && to.bytes().all(|byte| byte.is_ascii_digit())
-    } else {
-        token.len() == 6 && token.bytes().all(|byte| byte.is_ascii_digit())
-    }
+    super::taf::is_issue_time_token(issue_time)
+        && tokens.next().is_some_and(|token| {
+            super::taf::parse_validity_range(token).is_some()
+                || token.len() == 6 && token.bytes().all(|byte| byte.is_ascii_digit())
+        })
 }
 
 /// Keep collective and station-led tokens but isolate embedded reports before folding whitespace.
