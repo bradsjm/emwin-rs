@@ -38,7 +38,7 @@ The crate currently supports:
   - SAW bulletins
   - SEL bulletins
   - CF6 climate bulletins
-  - DSM collectives
+  - DSM collectives, including a repeated header with the same product code, office and AFOS identifier
   - HML bulletins with document and row diagnostics
   - Atlantic reconnaissance reports from KNHC (`URNT10` and `URNT15`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` reports, and marine observations (`MAROBS`) with fixed-width tables
@@ -458,6 +458,8 @@ The crate ships generated lookup tables for:
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
+When a public zone is absent from the current catalog, the decoder can supply its last published name for 14 retired zones in Florida, Georgia, Indiana and Virginia. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+
 Relevant helpers include:
 
 - `pil_description`
@@ -474,6 +476,8 @@ The generated PIL table also drives generic body extraction plans and header tit
 
 Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. Standard and wide city tables use miles per hour (`speed_mph` and `gust_mph`). Alaska tables include `station_id` and use knots (`speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
 
+A six-hour summary belongs to the preceding city observation. The fields `six_hour_min_temp_f` and `six_hour_max_temp_f` use degrees Fahrenheit. In `six_hour_precipitation`, `kind: "trace"` differs from `kind: "measured"` with zero `inches`. Missing fields are omitted. Marine reports can specify a calm wind with a separate gust.
+
 Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. In `RWRCHS` and `RWRILM`, the three-part swell group gives height, direction and period despite the printed column order.
 
 The `hurricane_recon` artifact distinguishes two KNHC formats:
@@ -481,9 +485,13 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 - `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
 - `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
 
+SHEF `.E` series accept spaces or slashes between values. Adjacent continuation lines start with `.E1` and increase in order. After `.E9`, the number can continue with `.E10` or restart at `.E0`. Missing or malformed values still occupy their time slots. English tidal heights (`HC`) use feet.
+
 In SHEF reports, `format: "ar"` identifies a revised single-station observation. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
 
 SHEF units follow [Table 1 of the NWS SHEF manual](https://www.weather.gov/media/mdl/SHEF_CodeManual_5July2012.pdf). For example, an English river discharge (`QR`) of `0.926` is in thousands of cubic feet per second (`kcfs`). It equals 926 cubic feet per second. Older records incorrectly label this value as `cfs`.
+
+The decoder identifies Pacific Tsunami Warning Center communications tests from the first nonblank line of `NTXX98 PHEB` bulletins. It recognizes the Palmer cooperative test and both the primary and redundant IRC test messages. These tests have no structured weather observations.
 
 ## Error Handling
 
