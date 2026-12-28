@@ -414,6 +414,7 @@ fn count_ugc_sections(
 ) {
     for section in sections {
         count_ugc_groups(&section.counties, afos, quality);
+        count_ugc_groups(&section.dispatch_areas, None, quality);
         count_ugc_groups(&section.zones, None, quality);
         count_ugc_groups(&section.fire_zones, None, quality);
         count_ugc_groups(&section.marine_zones, None, quality);

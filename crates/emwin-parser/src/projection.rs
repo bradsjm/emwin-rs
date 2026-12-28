@@ -299,6 +299,10 @@ fn summary_keys(body: Option<&ProductBody>) -> ProductSummaryKeysV2 {
     let mut states = BTreeSet::new();
     let mut ugc_codes = BTreeSet::new();
     for section in body_ugc_sections(body) {
+        // Keep dispatch codes searchable without creating a fictitious EC state.
+        for (prefix, areas) in &section.dispatch_areas {
+            ugc_codes.extend(areas.iter().map(|area| format!("{prefix}C{:03}", area.id)));
+        }
         collect_ugc_codes(&mut states, &mut ugc_codes, section, |s| &s.counties, 'C');
         collect_ugc_codes(&mut states, &mut ugc_codes, section, |s| &s.zones, 'Z');
         collect_ugc_codes(&mut states, &mut ugc_codes, section, |s| &s.fire_zones, 'F');

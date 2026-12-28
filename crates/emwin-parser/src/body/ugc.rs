@@ -16,6 +16,9 @@ pub struct UgcSection {
     /// County UGC areas grouped by state/prefix.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub counties: BTreeMap<String, Vec<UgcArea>>,
+    /// Local dispatch areas grouped by transmitted prefix, not a state.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
+    pub dispatch_areas: BTreeMap<String, Vec<UgcArea>>,
     /// Zone UGC areas grouped by state/prefix.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub zones: BTreeMap<String, Vec<UgcArea>>,
@@ -101,6 +104,8 @@ impl UgcSection {
         fire_weather: bool,
     ) -> Self {
         let mut counties = BTreeMap::new();
+        // ECC codes designate dispatch offices rather than counties.
+        let mut dispatch_areas = BTreeMap::new();
         let mut zones = BTreeMap::new();
         let mut fire_zones = BTreeMap::new();
         let mut marine_zones = BTreeMap::new();
@@ -108,10 +113,15 @@ impl UgcSection {
         for code in codes {
             match code.geoclass {
                 UgcClass::County => {
-                    // Keep the transmitted county code while naming known local dispatch areas without a point.
+                    // Never place local dispatch identifiers at county coordinates.
                     let mut area = build_area(&code, Some(ugc_county_entry));
-                    if area.name.is_none() {
+                    if code.state == "EC" {
                         area.name = crate::data::local_dispatch_name(&code.state, code.number);
+                        dispatch_areas
+                            .entry(code.state)
+                            .or_insert_with(Vec::new)
+                            .push(area);
+                        continue;
                     }
                     counties
                         .entry(code.state.clone())
@@ -164,6 +174,7 @@ impl UgcSection {
 
         Self {
             counties,
+            dispatch_areas,
             zones,
             fire_zones,
             marine_zones,
@@ -681,7 +692,8 @@ ECC030-290015-
         ];
         assert_eq!(sections.len(), expected.len());
         for (section, (id, name)) in sections.iter().zip(expected) {
-            let area = &section.counties["EC"][0];
+            assert!(section.counties.is_empty());
+            let area = &section.dispatch_areas["EC"][0];
             assert_eq!(
                 (area.id, area.name, area.lat, area.lon),
                 (id, name, None, None)
