@@ -25,6 +25,26 @@ fn rainfall_tables_keep_durations_trace_and_missing_values() {
 }
 
 #[test]
+fn invalid_creation_clock_does_not_silently_date_a_series() {
+    let product = emwin_parser::enrich_product_at(
+        "FTPCAR.TXT",
+        b"FOUS81 KCAR 280644\nFTPCAR\n.E MEZ001 0705 Z DH21/DC2207062560/TAIFZZZ/DIH3/71/63",
+        "2026-12-28T06:44:00Z".parse().unwrap(),
+    );
+    assert_eq!(product.issues.len(), 1);
+    assert_eq!(product.issues[0].code, "invalid_shef_creation_time");
+    let rows = &product
+        .parsed
+        .as_ref()
+        .unwrap()
+        .as_shef()
+        .unwrap()
+        .observations;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].creation_control.as_deref(), Some("DC2207062560"));
+}
+
+#[test]
 fn stale_ftp_series_is_not_dated_as_current() {
     let product=emwin_parser::enrich_product_at("FTPCAR.TXT",b"FOUS81 KCAR 280644\nFTPCAR\n.E MEZ001 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/\n.E1 71/63\n.E MEZ002 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/52","2026-12-28T06:44:00Z".parse().unwrap());
     assert_eq!(product.issues.len(), 1);

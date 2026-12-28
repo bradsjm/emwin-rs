@@ -563,12 +563,12 @@ fn parse_e_statement(
         } else {
             reference_time
         };
-        if matches!(digits.len(), 10 | 12)
+        if matches!(digits.len(), 8 | 10 | 12)
             && digits.bytes().all(|b| b.is_ascii_digit())
             && let Ok(clock) = NaiveTime::parse_from_str(&digits[digits.len() - 4..], "%H%M")
             && let Some(created) = parse_date_token(&digits[..digits.len() - 4], reference_time)
         {
-            if date_token.len() == 4 {
+            if digits.len() > 8 && date_token.len() == 4 {
                 state.date = parse_date_token(date_token, created.and_time(clock).and_utc());
             }
             // A full series date provides its own year, even when no source clock was supplied.
@@ -588,6 +588,8 @@ fn parse_e_statement(
                     raw_line,
                 ));
             }
+        } else {
+            issues.push(shef_issue("invalid_shef_creation_time","Cannot resolve the creation date and time. Check the series date before using the forecast.",raw_line));
         }
     }
     let mut parameter: Option<String> = None;
