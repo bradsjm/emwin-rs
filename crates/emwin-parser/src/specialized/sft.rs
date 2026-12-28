@@ -68,10 +68,23 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-/// Identify both mixed-case and all-capital state forecasts.
-fn forecast_area(line: &str) -> Option<&str> {
-    after_label(line, "Tabular State Forecast for ")
-        .or_else(|| after_label(line, "Tabular Forecast for "))
+/// Return the printed area and the first metadata line after the title.
+fn forecast_area<'a>(lines: &[&'a str]) -> Option<(&'a str, usize)> {
+    for (index, line) in lines.iter().enumerate() {
+        if let Some(area) = after_label(line, "Tabular State Forecast for ")
+            .or_else(|| after_label(line, "Tabular Forecast for "))
+        {
+            return Some((area.trim(), index + 1));
+        }
+        // Use the office line to distinguish a wrapped area from an incomplete title.
+        if line.eq_ignore_ascii_case("Tabular State Forecast for")
+            && let Some([area, office, ..]) = lines.get(index + 1..)
+            && after_label(office, "National Weather Service ").is_some()
+        {
+            return Some((area, index + 2));
+        }
+    }
+    None
 }
 
 /// Match ASCII labels without altering the published values.
@@ -86,8 +99,7 @@ pub(crate) fn looks_like(text: &str) -> bool {
     // Blank separators do not participate in the fixed header layout.
     let lines = lines(text);
     // A title alone is insufficient; the column header must also verify.
-    let has_title = lines.iter().any(|line| forecast_area(line).is_some());
-    has_title && parse_header(&lines).is_some()
+    parse_header(&lines).is_some_and(|(_, start)| forecast_area(&lines[..start - 3]).is_some())
 }
 
 /// Collects non-empty lines before the end-of-product marker.
@@ -263,16 +275,11 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // The verified header supplies both period columns and the data offset.
     let (periods, data_start) = parse_header(&lines)?;
     // Keep only metadata lines above the column header.
-    let title_index = lines
-        .iter()
-        .position(|line| forecast_area(line).is_some())?;
-    // The printed title carries the forecast area when non-empty.
-    let area = forecast_area(lines[title_index])
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(String::from);
-    // Metadata lines sit between the title and the column header.
-    let mut metadata = lines.get(title_index + 1..data_start - 3)?.iter().copied();
+    let (printed_area, metadata_start) = forecast_area(&lines[..data_start - 3])?;
+    // Preserve the published area independently of line wrapping.
+    let area = Some(printed_area.to_owned());
+    // Metadata starts after the complete area name.
+    let mut metadata = lines[metadata_start..data_start - 3].iter().copied();
     // The office line follows the title when present.
     let mut office = None;
     // The issue line immediately follows the office line.
@@ -418,6 +425,38 @@ mod tests {
         include_str!("../../tests/fixtures/products/generic/tabular_state_forecast/SFTLWXDC.TXT");
     const SFTPIH: &str =
         include_str!("../../tests/fixtures/products/generic/tabular_state_forecast/SFTPIHID.TXT");
+
+    #[test]
+    fn wrapped_area_preserves_office_and_issue_time() {
+        let input = "Tabular State Forecast for
+The Mojave Desert and Southern Great Basin
+National Weather Service Las Vegas NV
+1037 AM PST Mon Dec 28 2026
+FCST FCST
+Today Tue
+Dec 28 Dec 29
+Las Vegas
+Ptcldy Sunny
+/54 39/57
+/00 00/00";
+        assert!(super::looks_like(input));
+        let mut issues = Vec::new();
+        let report = super::parse(input, &mut issues).unwrap();
+        assert!(issues.is_empty());
+        assert_eq!(
+            report.area.as_deref(),
+            Some("The Mojave Desert and Southern Great Basin")
+        );
+        assert_eq!(report.office.as_deref(), Some("Las Vegas NV"));
+        assert_eq!(
+            report.issued.as_deref(),
+            Some("1037 AM PST Mon Dec 28 2026")
+        );
+        assert_eq!(report.sections[0].stations[0].forecasts[1].high, Some(57));
+        assert!(!super::looks_like(
+            &input.replace("The Mojave Desert and Southern Great Basin\n", "")
+        ));
+    }
 
     #[test]
     fn sacramento_tabular_title_and_local_references() {
