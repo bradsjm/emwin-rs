@@ -55,11 +55,10 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
         if line.starts_with("Notice...") || line.starts_with("$$") {
             break;
         }
+        // Regional headings such as `North Highlands...` carry no station totals.
         if line.is_empty()
-            || matches!(
-                line,
-                "Highlands" | "Seasonal Stations..." | "Puget Sound / Cascades and South"
-            )
+            || matches!(line, "Highlands" | "Puget Sound / Cascades and South")
+            || line.ends_with("...")
         {
             continue;
         }
@@ -70,7 +69,8 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
                 .iter()
                 .zip(&mut totals)
                 .all(|(&token, slot)| {
-                    if token == "MSG" {
+                    // MSG and M both mark a missing accumulation.
+                    if token == "MSG" || token == "M" {
                         return true;
                     }
                     if token == "T" {
@@ -99,7 +99,7 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
         issues.push(ProductParseIssue::new(
             "rainfall_parse",
             "invalid_rainfall_row",
-            "Expected seven columns with precipitation totals, T, or MSG.",
+            "Expected seven columns with precipitation totals, T, M, or MSG.",
             Some(line.to_owned()),
         ));
     }
@@ -121,4 +121,57 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
         }),
         issues,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RainfallAmount, parse};
+
+    // Literal Seattle rows cover M missing values, dotted headings and damaged rows.
+    #[test]
+    fn accepts_m_missing_values_and_dotted_regional_headings() {
+        let text = "\
+Precipitation amounts in Western Washington
+  North Highlands...      1H     3H     6H    12H    24H    48H    72H
+  North Highlands...
+Nooksack River          M    MSG   0.00      T   0.12   0.15   0.18
+Broken M MSG 0
+  Highlands
+Bellingham            0.00   M    T     0.00   0.02   0.03   0.04
+Notice...This report contains provisional data from automated gauges.
+Ignored 1 1 1 1 1 1 1
+";
+        let (bulletin, issues) = parse(text).expect("rainfall bulletin");
+        let bulletin = bulletin.expect("parsed stations");
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "invalid_rainfall_row");
+        assert_eq!(bulletin.stations.len(), 2);
+        assert_eq!(bulletin.stations[0].station, "Nooksack River");
+        assert_eq!(bulletin.stations[0].totals[0], None);
+        assert_eq!(bulletin.stations[0].totals[1], None);
+        assert_eq!(
+            bulletin.stations[0].totals[2],
+            Some(RainfallAmount::Measured(0.0))
+        );
+        assert_eq!(bulletin.stations[0].totals[3], Some(RainfallAmount::Trace));
+        assert_eq!(
+            bulletin.stations[0].totals[4],
+            Some(RainfallAmount::Measured(0.12))
+        );
+        assert_eq!(
+            bulletin.stations[0].totals[5],
+            Some(RainfallAmount::Measured(0.15))
+        );
+        assert_eq!(
+            bulletin.stations[0].totals[6],
+            Some(RainfallAmount::Measured(0.18))
+        );
+        assert_eq!(bulletin.stations[1].station, "Bellingham");
+        assert_eq!(bulletin.stations[1].totals[1], None);
+        assert_eq!(bulletin.stations[1].totals[2], Some(RainfallAmount::Trace));
+        assert_eq!(
+            bulletin.stations[1].totals[6],
+            Some(RainfallAmount::Measured(0.04))
+        );
+    }
 }

@@ -84,12 +84,13 @@ pub(crate) fn looks_like(text: &str) -> bool {
     has_title && parse_header(&lines).is_some()
 }
 
-/// Collects non-empty lines without the end-of-product marker.
+/// Collects non-empty lines before the end-of-product marker.
 fn lines(text: &str) -> Vec<&str> {
     // Preserve source order after trimming surrounding whitespace.
     text.lines()
         .map(str::trim)
-        .filter(|line| !line.is_empty() && *line != "$$")
+        .take_while(|line| *line != "$$")
+        .filter(|line| !line.is_empty())
         .collect()
 }
 
@@ -140,11 +141,15 @@ fn parse_header(lines: &[&str]) -> Option<(Vec<SftPeriod>, usize)> {
 }
 
 /// Converts a slash-separated pair into optional typed values.
-fn slash_pair<T, F>(token: &str, parse: F) -> Option<(Option<T>, Option<T>)>
+fn slash_pair<T, F>(
+    token: &str,
+    allow_omitted_left: bool,
+    parse: F,
+) -> Option<(Option<T>, Option<T>)>
 where
     F: Fn(&str) -> Option<T>,
 {
-    // Both halves must exist even when marked missing.
+    // Both halves must be present unless an omitted left operand is permitted.
     let (first, second) = token.split_once('/')?;
     // MM is the printed missing-data marker.
     let read = |part: &str| {
@@ -154,19 +159,25 @@ where
             parse(part).map(Some)
         }
     };
-    Some((read(first)?, read(second)?))
+    // An empty left half is accepted only where the caller permits it.
+    let left = if first.is_empty() && allow_omitted_left {
+        None
+    } else {
+        read(first)?
+    };
+    Some((left, read(second)?))
 }
 
 /// Parses one temperature low/high token.
-fn temperature_pair(token: &str) -> Option<(Option<i16>, Option<i16>)> {
+fn temperature_pair(token: &str, allow_omitted_left: bool) -> Option<(Option<i16>, Option<i16>)> {
     // Printed temperatures are signed integers in the source unit.
-    slash_pair(token, |part| part.parse::<i16>().ok())
+    slash_pair(token, allow_omitted_left, |part| part.parse::<i16>().ok())
 }
 
 /// Parses one precipitation probability token and rejects out-of-range values.
-fn precipitation_pair(token: &str) -> Option<(Option<u8>, Option<u8>)> {
+fn precipitation_pair(token: &str, allow_omitted_left: bool) -> Option<(Option<u8>, Option<u8>)> {
     // Probabilities are whole percentages from zero through one hundred.
-    slash_pair(token, |part| {
+    slash_pair(token, allow_omitted_left, |part| {
         part.parse::<u8>().ok().filter(|value| *value <= 100)
     })
 }
@@ -178,12 +189,14 @@ fn section_heading(line: &str) -> Option<String> {
     (!inner.is_empty()).then(|| inner.to_string())
 }
 
-/// Parses four consecutive non-empty station lines for the expected column count.
-fn parse_station(lines: &[&str], columns: usize) -> Option<SftStation> {
+/// Parses four consecutive non-empty station lines for the printed forecast periods.
+fn parse_station(lines: &[&str], periods: &[SftPeriod]) -> Option<SftStation> {
     // A station block is the name, weather, temperature and precipitation rows.
     let [name, weather, temperatures, precipitation, ..] = lines else {
         return None;
     };
+    // Every printed forecast period needs one value in each station row.
+    let columns = periods.len();
     // Blank names cannot identify a station.
     let name = name.trim();
     if name.is_empty() || section_heading(name).is_some() {
@@ -204,17 +217,24 @@ fn parse_station(lines: &[&str], columns: usize) -> Option<SftStation> {
     }
     // Convert matching column tokens into typed forecast slots.
     let mut forecasts = Vec::with_capacity(columns);
-    for ((weather, temperatures), precipitation) in weather_tokens
+    for (column, ((weather, temperatures), precipitation)) in weather_tokens
         .iter()
         .zip(&temperature_tokens)
         .zip(&precipitation_tokens)
+        .enumerate()
     {
+        // Only the first column can omit its left half when labeled Today.
+        let allow_omitted_left = column == 0
+            && periods
+                .first()
+                .is_some_and(|period| period.day.eq_ignore_ascii_case("Today"));
         // MM marks an unknown weather condition, otherwise the token is printed.
         let weather = (*weather != "MM").then(|| (*weather).to_string());
         // Both temperature halves must parse as integers or MM.
-        let (low, high) = temperature_pair(temperatures)?;
+        let (low, high) = temperature_pair(temperatures, allow_omitted_left)?;
         // Both probability halves must parse as bounded percentages or MM.
-        let (precip_night_percent, precip_day_percent) = precipitation_pair(precipitation)?;
+        let (precip_night_percent, precip_day_percent) =
+            precipitation_pair(precipitation, allow_omitted_left)?;
         forecasts.push(SftForecast {
             weather,
             low,
@@ -266,6 +286,8 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
             }
         }
     }
+    // Keep the top header rows so exact repeats between sections are skipped.
+    let header_lines = &lines[data_start - 3..data_start];
     // Stations are grouped under the most recent dotted heading.
     let mut sections = Vec::<SftSection>::new();
     // Track the current section index when one exists.
@@ -275,6 +297,11 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // A bulletin needs at least one decoded station.
     let mut station_count = 0usize;
     while index < lines.len() {
+        // Repeated exact heading blocks separate printed regional tables.
+        if lines[index..].starts_with(header_lines) {
+            index += 3;
+            continue;
+        }
         // A dotted heading starts a new regional section.
         if let Some(name) = section_heading(lines[index]) {
             sections.push(SftSection {
@@ -286,7 +313,7 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
             continue;
         }
         // Try the current line as the start of a four-line station block.
-        if let Some(station) = parse_station(&lines[index..], periods.len()) {
+        if let Some(station) = parse_station(&lines[index..], &periods) {
             // Stations before any heading share an unnamed section.
             let section_index = match current_section {
                 Some(section_index) => section_index,
@@ -315,7 +342,7 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
         let mut next = index + 1;
         while next < lines.len() {
             if section_heading(lines[next]).is_some()
-                || parse_station(&lines[next..], periods.len()).is_some()
+                || parse_station(&lines[next..], &periods).is_some()
             {
                 break;
             }
@@ -535,6 +562,187 @@ National Weather Service Test Office
         assert_eq!(generic.family, Some("nws_text_product"));
         assert!(generic.parsed.is_none());
         assert!(generic.issues.is_empty());
+    }
+
+    // Literal Great Falls and test rows verify omitted operands and later-column rejection.
+    #[test]
+    fn omitted_left_operand_requires_first_today_column() {
+        // First Today column carries omitted low and night probability operands.
+        let today = "\
+Tabular State Forecast for North Central and Southwest Montana
+National Weather Service Great Falls MT
+711 AM MST Mon Dec 28 2026
+
+
+   FCST     FCST     FCST     FCST     FCST     FCST     FCST
+   Today    Tue      Wed      Thu      Fri      Sat      Sun
+   Dec 28   Dec 29   Dec 30   Dec 31   Jan 01   Jan 02   Jan 03
+
+...CENTRAL MONTANA...
+   Great Falls
+   Ptcldy   Mocldy   Ptcldy   Ptcldy   Ptcldy   Mocldy   Ptcldy
+     /44    30/46    28/45    30/45    29/43    25/37    23/38
+      /00    00/00    00/00    00/00    00/10    10/20    30/10
+";
+        let mut issues = Vec::new();
+        let bulletin = parse(today, &mut issues).expect("sft bulletin");
+        assert!(issues.is_empty());
+        let forecast = &bulletin.sections[0].stations[0].forecasts;
+        assert_eq!(forecast[0].low, None);
+        assert_eq!(forecast[0].high, Some(44));
+        assert_eq!(forecast[0].precip_night_percent, None);
+        assert_eq!(forecast[0].precip_day_percent, Some(0));
+        assert_eq!(forecast[1].low, Some(30));
+        assert_eq!(forecast[1].high, Some(46));
+        assert_eq!(forecast[1].precip_night_percent, Some(0));
+        assert_eq!(forecast[1].precip_day_percent, Some(0));
+
+        // A later column with omitted operands is rejected and diagnosed.
+        let later = "\
+Tabular State Forecast for Test Area
+National Weather Service Test Office
+100 PM EST Fri Jan 02 2026
+
+   FCST     FCST
+   Today    Tue
+   Dec 28   Dec 29
+
+   Example
+   RAIN     RAIN
+     /45     /50
+      /00     /20
+";
+        let mut later_issues = Vec::new();
+        assert!(parse(later, &mut later_issues).is_none());
+        assert_eq!(later_issues[0].code, "invalid_sft_station");
+
+        // An omitted left operand needs a Today label in the first column.
+        let not_today = "\
+Tabular State Forecast for Test Area
+National Weather Service Test Office
+100 PM EST Fri Jan 02 2026
+
+   FCST     FCST
+   Sat      Sun
+   Jan 03   Jan 04
+
+   Example
+   RAIN     RAIN
+     /45    40/50
+      /00    10/20
+";
+        let mut not_today_issues = Vec::new();
+        assert!(parse(not_today, &mut not_today_issues).is_none());
+        assert_eq!(not_today_issues[0].code, "invalid_sft_station");
+    }
+
+    // Literal Bay Area rows verify repeated exact header blocks and mismatched blocks.
+    #[test]
+    fn repeated_exact_heading_blocks_are_skipped_and_changed_ones_diagnosed() {
+        let text = "\
+Tabular State Forecast for San Francisco Bay Area
+National Weather Service San Francisco Bay Area
+501 AM PST Mon Dec 28 2026
+
+
+   FCST     FCST     FCST     FCST     FCST     FCST     FCST
+   Today    Tue      Wed      Thu      Fri      Sat      Sun
+   Dec 28   Dec 29   Dec 30   Dec 31   Jan 01   Jan 02   Jan 03
+
+...North Bay...
+
+   FCST     FCST     FCST     FCST     FCST     FCST     FCST
+   Today    Tue      Wed      Thu      Fri      Sat      Sun
+   Dec 28   Dec 29   Dec 30   Dec 31   Jan 01   Jan 02   Jan 03
+
+   Cloverdale
+   RAIN     RAIN     RAIN     RAIN     RAIN     SUNNY    RAIN
+     /52    43/53    47/53    45/52    43/51    38/54    42/53
+      /100   90/100  100/100  100/100  100/90    30/20    70/100
+
+...East Bay...
+
+   FCST     FCST     FCST     FCST     FCST     FCST     FCST
+   Today    Tue      Wed      Thu      Fri      Sat      Sun
+   Dec 28   Dec 29   Dec 30   Dec 31   Jan 01   Jan 02   Jan 03
+
+   Oakland
+   RAIN     RAIN     RAIN     RAIN     RAIN     SUNNY    RAIN
+     /58    45/58    50/59    48/59    44/55    42/57    43/58
+      /100   80/100  100/100  100/100   90/90    50/20    50/90
+";
+        let mut issues = Vec::new();
+        let bulletin = parse(text, &mut issues).expect("sft bulletin");
+        assert!(issues.is_empty());
+        assert_eq!(bulletin.sections.len(), 2);
+        assert_eq!(bulletin.sections[0].name.as_deref(), Some("North Bay"));
+        assert_eq!(bulletin.sections[0].stations.len(), 1);
+        assert_eq!(bulletin.sections[0].stations[0].name, "Cloverdale");
+        assert_eq!(bulletin.sections[0].stations[0].forecasts[0].high, Some(52));
+        assert_eq!(bulletin.sections[1].name.as_deref(), Some("East Bay"));
+        assert_eq!(bulletin.sections[1].stations.len(), 1);
+        assert_eq!(bulletin.sections[1].stations[0].name, "Oakland");
+
+        // A repeated block with changed days is not exact and keeps its diagnostic.
+        let changed = "\
+Tabular State Forecast for Test Area
+National Weather Service Test Office
+100 PM EST Fri Jan 02 2026
+
+   FCST     FCST
+   Today    Tue
+   Dec 28   Dec 29
+
+   First
+   RAIN     RAIN
+     /45    40/50
+      /00    10/20
+
+   FCST     FCST
+   Today    Wed
+   Dec 28   Dec 30
+
+   Second
+   RAIN     RAIN
+     /45    40/50
+      /00    10/20
+";
+        let mut changed_issues = Vec::new();
+        let changed_bulletin = parse(changed, &mut changed_issues).expect("sft bulletin");
+        assert_eq!(changed_issues.len(), 1);
+        assert_eq!(changed_issues[0].code, "invalid_sft_station");
+        assert_eq!(changed_bulletin.sections[0].stations.len(), 2);
+    }
+
+    // Literal Great Falls footer text follows the terminator and must not be diagnosed.
+    #[test]
+    fn stops_before_verified_great_falls_footer() {
+        let text = "\
+Tabular State Forecast for North Central and Southwest Montana
+National Weather Service Great Falls MT
+711 AM MST Mon Dec 28 2026
+
+   FCST     FCST
+   Today    Tue
+   Dec 28   Dec 29
+
+...CENTRAL MONTANA...
+   Great Falls
+   Ptcldy   Mocldy
+     /44    30/46
+      /00    00/00
+
+$$
+
+http://www.weather.gov/greatfalls
+";
+        let mut issues = Vec::new();
+        let bulletin = parse(text, &mut issues).expect("sft bulletin");
+        assert!(issues.is_empty());
+        assert_eq!(bulletin.sections.len(), 1);
+        assert_eq!(bulletin.sections[0].stations.len(), 1);
+        assert_eq!(bulletin.sections[0].stations[0].name, "Great Falls");
+        assert_eq!(bulletin.sections[0].stations[0].forecasts[0].high, Some(44));
     }
 
     #[test]
