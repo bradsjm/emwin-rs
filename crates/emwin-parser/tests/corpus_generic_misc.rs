@@ -111,6 +111,18 @@ fn other_surface_observations_require_a_roundup_table() {
 }
 
 #[test]
+fn water_temperature_only_tables_keep_missing_readings_distinct_from_zero() {
+    let source=b"SXUS51 KAKQ 280511\nOSOAKQ\nMARINE/BUOY REPORTS\nSTATION/POSITION TEMP\n                 SEA\n                 (F)\nOCEAN CITY INLET 51\nBUOY 44009\nCAPE HENRY BUOY  52\n$$";
+    let p = emwin_parser::enrich_product("OSOAKQ.TXT", source);
+    assert!(p.issues.is_empty(), "{:?}", p.issues);
+    let rows = &p.parsed.as_ref().unwrap().as_rwr().unwrap().sections[0].marine_observations;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].sea_f, Some(51));
+    assert_eq!(rows[1].station, "BUOY 44009");
+    assert_eq!(rows[1].sea_f, None);
+    assert_eq!(rows[2].sea_f, Some(52));
+}
+#[test]
 fn marine_only_roundup_routes_without_a_title() {
     for afos in ["RWRBOY", "MAROBS"] {
         let input = format!(

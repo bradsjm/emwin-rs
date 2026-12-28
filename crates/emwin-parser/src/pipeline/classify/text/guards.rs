@@ -30,6 +30,13 @@ pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
             && body_text.contains("(DEG/KT/KT)");
     }
     if afos.starts_with("OSO") {
+        if body_text
+            .lines()
+            .any(|line| line.split_whitespace().eq(["STATION/POSITION", "TEMP"]))
+        {
+            return body_text.lines().any(|line| line.trim() == "SEA")
+                && body_text.lines().any(|line| line.trim() == "(F)");
+        }
         if matches!(afos, "OSOCHS" | "OSOJAX") {
             return body_text.lines().any(|line| {
                 line.split_ascii_whitespace()

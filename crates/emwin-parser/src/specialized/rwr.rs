@@ -265,8 +265,8 @@ pub(crate) fn parse_rwr_bulletin(
             table = if trimmed.starts_with("STATION/POSITION") {
                 // Validate the labels and units before assigning any measurement.
                 let Some(layout) = lines
-                    .next_if(|l| l.contains("DIR/SP/G"))
-                    .zip(lines.next_if(|l| l.contains("(DEG/")))
+                    .next_if(|l| l.contains("DIR/SP/G") || l.trim() == "SEA")
+                    .zip(lines.next_if(|l| l.contains("(DEG/") || l.trim() == "(F)"))
                     .and_then(|(sub, units)| MarineLayout::new(afos, raw_line, sub, units))
                 else {
                     issues.push(ProductParseIssue::new(

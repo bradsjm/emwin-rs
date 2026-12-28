@@ -52,6 +52,19 @@ pub(super) struct MarineLayout<'a> {
 impl<'a> MarineLayout<'a> {
     /// Match optional columns without shifting adjacent values into a blank column.
     pub(super) fn new(afos: &str, header: &'a str, detail: &str, units: &str) -> Option<Self> {
+        // Some coastal tables publish only water temperatures, including stations without readings.
+        if header.split_whitespace().eq(["STATION/POSITION", "TEMP"])
+            && detail.trim() == "SEA"
+            && units.trim() == "(F)"
+        {
+            // Use the printed column start only when the heading, label and units align.
+            let start = header.find("TEMP")?;
+            return (detail.find("SEA") == Some(start) && units.find("(F)") == Some(start)).then(
+                || Self {
+                    columns: vec![("STATION", 0), ("SEA", start)],
+                },
+            );
+        }
         // Resolve AIR and SEA from the second line rather than splitting TEMP in half.
         let mut columns = vec![("STATION", 0)];
         for key in [
@@ -125,6 +138,10 @@ impl<'a> MarineLayout<'a> {
             // Trim padding only after isolating the column.
             let value = field(line, start, end)?.trim();
             if key == "STATION" {
+                if self.columns.len() == 2 && !value.is_empty() && line.len() <= end {
+                    row.station = value.to_owned();
+                    return Ok(row);
+                }
                 if value.is_empty() || line.len() <= end {
                     return Err("Marine roundup row lacks a station or observation".into());
                 }
