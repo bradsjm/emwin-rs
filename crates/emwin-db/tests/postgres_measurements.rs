@@ -17,7 +17,7 @@ async fn only_equivalent_active_segments_supply_missing_cap_measurements() {
         "PAIR3.TXT",
         "PAIR4.TXT",
         "PAIR5.TXT",
-        "PAIR6.TXT",
+        "CAPOAX.TXT",
     ];
     cleanup_rows(&sink, &names, &[]).await;
     let time = 1741179600;
@@ -29,6 +29,34 @@ async fn only_equivalent_active_segments_supply_missing_cap_measurements() {
         } else {
             "NEC001-051800-"
         };
+        if i == 5 {
+            let cap = include_str!(
+                "../../emwin-parser/tests/fixtures/products/generic/cap_xml/CAPMOB.TXT"
+            )
+            .replace("CAPMOB", "CAPOAX")
+            .replace(
+                "/O.CON.KMOB.RP.S.0008.000000T0000Z-260317T0000Z/",
+                &vtec_line('O', action, 8579, "250305T1200Z", "250305T1800Z"),
+            );
+            let (before, rest) = cap.split_once("<area>").unwrap();
+            let (_, after) = rest.split_once("</area>").unwrap();
+            let cap = format!(
+                "{before}<area><areaDesc>Test</areaDesc><geocode><valueName>UGC</valueName><value>NEC003</value></geocode><geocode><valueName>UGC</valueName><value>NEC001</value></geocode></area>{after}"
+            );
+            ids.push(
+                persist_metadata(
+                    &sink,
+                    emwin_db::build_completed_file_metadata(
+                        name,
+                        time,
+                        emwin_service::SourceKind::Qbt,
+                        cap.as_bytes(),
+                    ),
+                )
+                .await,
+            );
+            continue;
+        }
         let id = persist_metadata(
             &sink,
             build_vtec_metadata(
@@ -40,13 +68,6 @@ async fn only_equivalent_active_segments_supply_missing_cap_measurements() {
         )
         .await;
         ids.push(id);
-        if i == 5 {
-            sqlx::query("UPDATE products SET pil='CAP' WHERE id=$1")
-                .bind(id)
-                .execute(&sink.pool())
-                .await
-                .unwrap();
-        }
     }
     let read = || async {
         let rows = sink
