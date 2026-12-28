@@ -27,11 +27,15 @@ pub mod recon;
 pub mod rwr;
 pub mod saw;
 pub mod sel;
+/// Tabular state forecast parser with printed periods and station groups.
+pub mod sft;
 /// SHEF observation text parser for hydrology and ASOS roundups.
 pub mod shef;
 pub mod sigmet;
 pub mod spc_outlook;
 pub mod taf;
+/// TAF verification record parser for VFT bulletins.
+pub mod vft;
 pub mod wwp;
 
 /// Preserves metric visibility and joins whole miles to an adjacent SM fraction.
@@ -71,6 +75,7 @@ pub use rwr::{
 };
 pub use saw::{SawAction, SawBulletin};
 pub use sel::SelBulletin;
+pub use sft::{SftBulletin, SftForecast, SftPeriod, SftSection, SftStation};
 pub use shef::{ShefBulletin, ShefFormat, ShefObservation, ShefValue};
 pub use sigmet::{SigmetBulletin, SigmetSection};
 pub use spc_outlook::{
@@ -80,4 +85,5 @@ pub use taf::{
     TafBulletin, TafConditions, TafForecastGroup, TafForecastGroupKind, TafReport, TafSkyCondition,
     TafWind, TafWindShear,
 };
+pub use vft::{VftBulletin, VftRecord};
 pub use wwp::{SpcWatchType, WwpBulletin};

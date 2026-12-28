@@ -138,6 +138,16 @@ const TEXT_SPECS: &[TextFamilySpec] = &[
         classify: text::classify_hrr,
     },
     TextFamilySpec {
+        family: "sft_bulletin",
+        title: "Tabular State Forecast",
+        classify: text::classify_text_sft,
+    },
+    TextFamilySpec {
+        family: "vft_bulletin",
+        title: "Terminal Aerodrome Forecast Verification",
+        classify: text::classify_text_vft,
+    },
+    TextFamilySpec {
         family: "rwr_bulletin",
         title: "Weather Roundup",
         classify: text::classify_text_rwr,
