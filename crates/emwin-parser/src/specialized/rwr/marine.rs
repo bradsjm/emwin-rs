@@ -90,6 +90,8 @@ impl<'a> MarineLayout<'a> {
                 columns.push((decoder, start));
             }
         }
+        // TIME can precede SKY/WX. Slice by printed position, not discovery order.
+        columns.sort_unstable_by_key(|column| column.1);
         if !detail.contains("DIR/SP/G")
             || !detail.contains("AIR")
             || !header.contains("WIND")
@@ -130,7 +132,11 @@ impl<'a> MarineLayout<'a> {
                     }
                     "AIR" => row.air_f = parse_optional_i32(value, "air temperature")?,
                     "SEA" => row.sea_f = parse_optional_i32(value, "sea temperature")?,
-                    "WIND" if value == "CALM" => row.speed_kt = Some(0),
+                    "WIND" if value.starts_with("CALM") => {
+                        // Calm wind may still have an independently reported gust in knots.
+                        row.speed_kt = Some(0);
+                        row.gust_kt = super::calm_gust(value)?;
+                    }
                     "WIND" => {
                         [row.direction_degrees, row.speed_kt, row.gust_kt] = group(value)?;
                         if row.direction_degrees.is_some_and(|deg| deg > 360) {

@@ -60,7 +60,9 @@ pub use metar::{MetarBulletin, MetarReport, MetarReportKind, MetarSkyCondition, 
 pub use mos::{MosBulletin, MosForecastRow, MosSection};
 pub use pirep::{PirepBulletin, PirepKind, PirepReport};
 pub use recon::{HdobObservation, HurricaneRecon, ReccoObservation};
-pub use rwr::{RwrBulletin, RwrMarineObservation, RwrObservation, RwrSection, RwrWind};
+pub use rwr::{
+    RwrBulletin, RwrMarineObservation, RwrObservation, RwrPrecipitation, RwrSection, RwrWind,
+};
 pub use saw::{SawAction, SawBulletin};
 pub use sel::SelBulletin;
 pub use shef::{ShefBulletin, ShefFormat, ShefObservation, ShefValue};

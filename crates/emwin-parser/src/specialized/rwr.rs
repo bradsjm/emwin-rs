@@ -49,6 +49,19 @@ pub struct RwrSection {
     pub marine_observations: Vec<RwrMarineObservation>,
 }
 
+/// Six-hour precipitation, distinguishing trace from zero and absence.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum RwrPrecipitation {
+    /// Precipitation below the reporting threshold.
+    Trace,
+    /// Reported accumulation.
+    Measured {
+        /// Depth in inches.
+        inches: f64,
+    },
+}
+
 /// One station observation row from a roundup table.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RwrObservation {
@@ -63,6 +76,15 @@ pub struct RwrObservation {
     /// Air temperature in degrees Fahrenheit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature_f: Option<i32>,
+    /// Six-hour minimum in degrees Fahrenheit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub six_hour_min_temp_f: Option<i32>,
+    /// Six-hour maximum in degrees Fahrenheit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub six_hour_max_temp_f: Option<i32>,
+    /// Six-hour total or trace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub six_hour_precipitation: Option<RwrPrecipitation>,
     /// Dewpoint temperature in degrees Fahrenheit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dewpoint_f: Option<i32>,
@@ -183,6 +205,25 @@ pub(crate) fn parse_rwr_bulletin(
             table = None;
             continue;
         }
+        // Only adjacent lines consumed with a successful land row have a station.
+        if trimmed.starts_with("6HR ") {
+            issues.push(ProductParseIssue::new(
+                "rwr_parse",
+                "invalid_rwr_row",
+                "Six-hour summary has no preceding station row",
+                Some(trimmed.into()),
+            ));
+            continue;
+        }
+        // Match legend delimiters without suppressing stations such as KEY WEST.
+        if trimmed.trim_matches(['_', '.']).trim() == "KEY"
+            || trimmed.starts_with("SKY/WX REPORTED AS FAIR MEANS ")
+        {
+            in_note = true;
+            table = None;
+            pending_name = None;
+            continue;
+        }
         // Legends and non-observation footers close the preceding table.
         if trimmed.starts_with(">>>") && trimmed.contains("KEY")
             || trimmed.starts_with("***** THE ABOVE OBSERVATIONS")
@@ -273,9 +314,22 @@ pub(crate) fn parse_rwr_bulletin(
         if let (Some(layout), Some(section)) = (&table, bulletin.sections.last_mut()) {
             // Reject only the affected row when a column is invalid.
             let result = match layout {
-                Table::City(layout) => {
-                    parse_rwr_row(raw_line, *layout).map(|row| section.observations.push(row))
-                }
+                Table::City(layout) => parse_rwr_row(raw_line, *layout).map(|mut row| {
+                    while let Some(summary) = lines.next_if(|l| l.trim_start().starts_with("6HR "))
+                    {
+                        for part in summary.trim().split_terminator(';').map(str::trim) {
+                            if row.add_six_hour_field(part).is_none() {
+                                issues.push(ProductParseIssue::new(
+                                    "rwr_parse",
+                                    "invalid_rwr_row",
+                                    "Invalid or repeated six-hour observation",
+                                    Some(part.into()),
+                                ));
+                            }
+                        }
+                    }
+                    section.observations.push(row);
+                }),
                 Table::Marine(layout) => layout
                     .parse(raw_line)
                     .map(|row| section.marine_observations.push(row)),
@@ -371,7 +425,7 @@ fn is_table_header(line: &str) -> bool {
 
 /// Detects region labels that precede a station table.
 fn looks_like_section_label(line: &str) -> bool {
-    let trimmed = line.trim();
+    let trimmed = line.trim().trim_matches('_').trim();
     if trimmed.is_empty() || trimmed.len() > 60 {
         return false;
     }
@@ -637,6 +691,9 @@ fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, Strin
         return Ok(RwrObservation {
             station,
             station_id,
+            six_hour_min_temp_f: None,
+            six_hour_max_temp_f: None,
+            six_hour_precipitation: None,
             sky_weather: None,
             temperature_f: None,
             dewpoint_f: None,
@@ -695,6 +752,9 @@ fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, Strin
     Ok(RwrObservation {
         station,
         station_id,
+        six_hour_min_temp_f: None,
+        six_hour_max_temp_f: None,
+        six_hour_precipitation: None,
         sky_weather,
         temperature_f,
         dewpoint_f,
@@ -705,6 +765,43 @@ fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, Strin
         remarks,
         raw,
     })
+}
+
+impl RwrObservation {
+    /// Retain good measurements even when an adjacent field is truncated.
+    fn add_six_hour_field(&mut self, field: &str) -> Option<()> {
+        // Identify fields independently because precipitation is optional.
+        let (label, value) = field.split_once(':')?;
+        // Empty values are not explicit missing markers.
+        let value = value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        match label {
+            "6HR MIN TEMP" if self.six_hour_min_temp_f.is_none() => {
+                self.six_hour_min_temp_f = parse_optional_i32(value, "minimum").ok()?
+            }
+            "6HR MAX TEMP" if self.six_hour_max_temp_f.is_none() => {
+                self.six_hour_max_temp_f = parse_optional_i32(value, "maximum").ok()?
+            }
+            "6HR PCP" if self.six_hour_precipitation.is_none() => {
+                self.six_hour_precipitation = match value {
+                    "TRACE" | "T" => Some(RwrPrecipitation::Trace),
+                    _ if is_missing_token(value) => None,
+                    _ => {
+                        // Negative and nonfinite amounts do not represent rainfall.
+                        let inches = value
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|n| n.is_finite() && *n >= 0.0)?;
+                        Some(RwrPrecipitation::Measured { inches })
+                    }
+                };
+            }
+            _ => return None,
+        }
+        Some(())
+    }
 }
 
 /// Returns a byte range from the fixed-width table without panicking on boundaries.
@@ -736,23 +833,33 @@ fn is_missing_token(value: &str) -> bool {
     )
 }
 
+/// Decode a calm group and optional gust in the source table's units.
+fn calm_gust(value: &str) -> Result<Option<u16>, String> {
+    // CALM alone has no reported gust.
+    let (base, gust) = value.split_once('/').map_or((value, None), |(base, gust)| {
+        (base.trim(), Some(gust.trim()))
+    });
+    if !base.eq_ignore_ascii_case("CALM") {
+        return Err("Invalid calm wind group".into());
+    }
+    gust.map(str::parse)
+        .transpose()
+        .map_err(|_| "RWR gust is invalid".into())
+}
+
 /// Parses a wind token into compass direction, speed, and optional gust.
 fn parse_wind(value: &str) -> Result<RwrWind, String> {
-    // Some land tables print a gust after a slash even under calm sustained wind.
-    let (base, gust) = value
-        .split_once('/')
-        .map_or((value, None), |(s, g)| (s.trim(), Some(g.trim())));
-    if base.eq_ignore_ascii_case("CALM") {
+    if value
+        .get(..4)
+        .is_some_and(|s| s.eq_ignore_ascii_case("CALM"))
+    {
         return Ok(RwrWind {
             raw: value.to_string(),
             speed_kt: None,
             gust_kt: None,
             direction: None,
             speed_mph: Some(0),
-            gust_mph: gust
-                .map(str::parse)
-                .transpose()
-                .map_err(|_| "RWR gust is invalid")?,
+            gust_mph: calm_gust(value)?,
         });
     }
     let captures = wind_re()
@@ -814,6 +921,80 @@ mod tests {
         include_str!("../../tests/fixtures/products/generic/regional_weather_roundup/RWRALYNY.TXT");
     const RWRMTMT: &str =
         include_str!("../../tests/fixtures/products/generic/regional_weather_roundup/RWRMTMT.TXT");
+
+    #[test]
+    fn station_summaries_preserve_trace_zero_and_row_ownership() {
+        let header = "CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS";
+        let row = "KEY WEST       CLEAR     50  34  54 NW6       30.28R";
+        let text = format!(
+            "{header}\n{row}\n6HR MIN TEMP: -2; 6HR MAX TEMP:  58; 6HR PCP: TRACE;\n{row}\n6HR PCP: 0.00;\n{row}\n6HR PCP: 0.11;\n6HR MIN T\nBROKEN\n6HR MIN TEMP: 3;\n{row}\n{header}\n6HR PCP: 1.22;\nSKY/WX REPORTED AS FAIR MEANS FEW OR NO CLOUDS BELOW\n12 THOUSAND FEET.\n$$\n_____VERMONT_____\n{header}\n{row}\n_____LAKE CHAMPLAIN_____\n{header}\n{row}\n______KEY______\nVSB  - VISIBILITY IN MILES"
+        );
+        let (bulletin, issues) = parse_rwr_bulletin("RWRBTV", &text);
+        assert_eq!(issues.len(), 4, "{issues:?}");
+        let sections = bulletin.unwrap().sections;
+        let rows = &sections[0].observations;
+        assert_eq!(rows[0].raw, row);
+        assert_eq!(
+            (rows[0].six_hour_min_temp_f, rows[0].six_hour_max_temp_f),
+            (Some(-2), Some(58))
+        );
+        assert_eq!(
+            rows[0].six_hour_precipitation,
+            Some(super::RwrPrecipitation::Trace)
+        );
+        assert_eq!(
+            rows[1].six_hour_precipitation,
+            Some(super::RwrPrecipitation::Measured { inches: 0.0 })
+        );
+        assert_eq!(
+            rows[2].six_hour_precipitation,
+            Some(super::RwrPrecipitation::Measured { inches: 0.11 })
+        );
+        assert_eq!(rows[2].six_hour_min_temp_f, None);
+        assert!(
+            serde_json::to_value(&rows[3])
+                .unwrap()
+                .get("six_hour_precipitation")
+                .is_none()
+        );
+        assert_eq!(
+            sections.last().unwrap().name.as_deref(),
+            Some("_____LAKE CHAMPLAIN_____")
+        );
+    }
+
+    #[test]
+    fn time_before_sky_and_calm_gust_keep_marine_units() {
+        let text = "STATION/POSITION TIME  SKY/WX   TEMP    WIND        PRES    WAVE
+                                AIR SEA DIR/SP/G            HT/PER
+                 (UTC)          (F)     (DEG/KT/KT) (MB)    (FT/S)
+WAVELAND YACHT   2324  FAIR      54 58  350/ 11/ 13 1020.9  3/ 9
+STATION/POSITION TIME  TEMP    WIND        PRES    WAVE
+                       AIR SEA DIR/SP/G            HT/PER
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S)
+KEWAUNEE LAKESH0 2324   29      CALM  /  3 1024.6
+KEWAUNEE LAKESH0 2324   29      CALM  /  ? 1024.6";
+        let (bulletin, issues) = parse_rwr_bulletin("RWRLIX", text);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        let rows = &bulletin.unwrap().sections[0].marine_observations;
+        assert_eq!(
+            (
+                rows[0].time_utc.as_deref(),
+                rows[0].sky_weather.as_deref(),
+                rows[0].wave_period_s
+            ),
+            (Some("2324"), Some("FAIR"), Some(9))
+        );
+        assert_eq!(
+            (
+                rows[1].speed_kt,
+                rows[1].gust_kt,
+                rows[1].direction_degrees,
+                rows[1].pressure_mb
+            ),
+            (Some(0), Some(3), None, Some(1024.6))
+        );
+    }
 
     #[test]
     fn parses_real_rwralyny_fixture() {

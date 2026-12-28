@@ -88,9 +88,9 @@ pub use specialized::{
     HurricaneRecon, LsrBulletin, LsrReport, McdBulletin, McdCenter, McdMostProbableTags,
     MetarBulletin, MetarReport, MetarReportKind, MetarSkyCondition, MetarWind, MosBulletin,
     MosForecastRow, MosSection, PirepBulletin, PirepKind, PirepReport, ReccoObservation,
-    RwrBulletin, RwrMarineObservation, RwrObservation, RwrSection, RwrWind, SawAction, SawBulletin,
-    SelBulletin, ShefBulletin, ShefFormat, ShefObservation, ShefValue, SigmetBulletin,
-    SigmetSection, SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay, SpcOutlookFormat,
-    SpcOutlookKind, SpcWatchType, TafBulletin, TafConditions, TafForecastGroup,
+    RwrBulletin, RwrMarineObservation, RwrObservation, RwrPrecipitation, RwrSection, RwrWind,
+    SawAction, SawBulletin, SelBulletin, ShefBulletin, ShefFormat, ShefObservation, ShefValue,
+    SigmetBulletin, SigmetSection, SpcOutlookArea, SpcOutlookBulletin, SpcOutlookDay,
+    SpcOutlookFormat, SpcOutlookKind, SpcWatchType, TafBulletin, TafConditions, TafForecastGroup,
     TafForecastGroupKind, TafReport, TafSkyCondition, TafWind, TafWindShear, WwpBulletin,
 };
