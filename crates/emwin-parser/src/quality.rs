@@ -1,7 +1,7 @@
 //! Derived extraction quality and bounded per-family metrics.
 //!
-//! Quality is calculated from the typed enrichment result only, so callers do not need
-//! to retain or re-parse raw product bytes. Metrics keys are restricted to static parser
+//! Source-aware checks supplement typed quality when input is available at ingestion.
+//! Metrics keys are restricted to static parser
 //! family names; identifier values never become metric keys.
 
 use crate::data::{
@@ -77,6 +77,12 @@ pub struct ExtractionQuality {
     pub unknown_ugc_identifiers: usize,
     /// Number of station identifiers left unresolved by typed parsers.
     pub unresolved_stations: usize,
+    /// Explicit, timed METAR/SPECI headers in the source.
+    pub metar_source_reports: usize,
+    /// Source headers matched to decoded kind, station and observation time.
+    pub metar_matched_reports: usize,
+    /// Source headers with no corresponding decoded report.
+    pub metar_missing_reports: usize,
 }
 
 /// Bounded cumulative extraction counters for one outcome scope.
@@ -112,6 +118,15 @@ pub struct FamilyExtractionMetrics {
     pub unknown_ugc_identifiers_total: u64,
     /// Station identifiers left unresolved by typed parsers.
     pub unresolved_stations_total: u64,
+    /// Explicit, timed METAR/SPECI headers in the source.
+    #[serde(default)]
+    pub metar_source_reports_total: u64,
+    /// Source headers matched to decoded kind, station and observation time.
+    #[serde(default)]
+    pub metar_matched_reports_total: u64,
+    /// Source headers with no corresponding decoded report.
+    #[serde(default)]
+    pub metar_missing_reports_total: u64,
 }
 
 impl FamilyExtractionMetrics {
@@ -125,6 +140,9 @@ impl FamilyExtractionMetrics {
             ExtractionOutcome::Malformed => self.malformed += 1,
             ExtractionOutcome::Unknown => self.unknown += 1,
         }
+        self.metar_source_reports_total += count_to_u64(quality.metar_source_reports);
+        self.metar_matched_reports_total += count_to_u64(quality.metar_matched_reports);
+        self.metar_missing_reports_total += count_to_u64(quality.metar_missing_reports);
         self.issues_total += count_to_u64(quality.issues);
         self.products_with_issues_total += u64::from(quality.issues > 0);
         if quality.expected_extraction {
@@ -159,6 +177,48 @@ impl ExtractionMetrics {
 }
 
 impl ProductEnrichment {
+    /// Match timed source headers independently of report splitting, including repeated observations.
+    pub fn extraction_quality_with_source(&self, source: &[u8]) -> ExtractionQuality {
+        // Unrelated families do not require a second pass over the bytes.
+        let mut quality = self.extraction_quality();
+        if quality.family != "metar_collective" {
+            return quality;
+        }
+        // Decrement one decoded occurrence per match. Bare and unrelated rows cannot mask losses.
+        let mut available = std::collections::HashMap::new();
+        if let Some(ProductArtifact::Metar(bulletin)) = &self.parsed {
+            for report in &bulletin.reports {
+                *available
+                    .entry((
+                        report.kind,
+                        report.station.as_str(),
+                        report.observation_time.as_str(),
+                    ))
+                    .or_insert(0usize) += 1;
+            }
+        }
+        // Scan the original delimiters, not normalized report strings or issue counts.
+        let text = String::from_utf8_lossy(source);
+        for key in text
+            .split(['\n', '\r', '='])
+            .filter_map(crate::specialized::metar::explicit_header)
+        {
+            quality.metar_source_reports += 1;
+            if let Some(count) = available.get_mut(&key)
+                && *count > 0
+            {
+                quality.metar_matched_reports += 1;
+                *count -= 1;
+            } else {
+                quality.metar_missing_reports += 1;
+            }
+        }
+        if quality.metar_missing_reports > 0 && quality.outcome == ExtractionOutcome::Parsed {
+            quality.outcome = ExtractionOutcome::Partial;
+        }
+        quality
+    }
+
     /// Derives extraction quality from typed headers, bodies, artifacts, and issues.
     pub fn extraction_quality(&self) -> ExtractionQuality {
         // Stable metric key derived only from the parser's static family labels.
@@ -176,6 +236,9 @@ impl ProductEnrichment {
             ugc_identifiers: 0,
             unknown_ugc_identifiers: 0,
             unresolved_stations: 0,
+            metar_source_reports: 0,
+            metar_matched_reports: 0,
+            metar_missing_reports: 0,
         };
         // Body geometry existence is needed to decide whether SAW watch geometry is missing.
         let mut body_has_polygon = false;

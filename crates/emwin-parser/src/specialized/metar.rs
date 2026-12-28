@@ -4,7 +4,7 @@ use crate::ProductParseIssue;
 use serde::Serialize;
 
 /// Type of METAR report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MetarReportKind {
     /// Routine METAR observation
@@ -123,6 +123,69 @@ impl ParsedMetarRef {
     }
 }
 
+/// Read an explicit report identity without decoding free-form remarks or forecast text.
+pub(crate) fn explicit_header(line: &str) -> Option<(MetarReportKind, &str, &str)> {
+    // Four fields cover both correction placements and a separate station.
+    let mut words = line.split_ascii_whitespace();
+    // Compact and space-separated station prefixes occur in the same feeds.
+    let marker = words.next()?;
+    // Identify the observation type before accepting a station.
+    let (kind, suffix) = marker
+        .strip_prefix("METAR")
+        .map(|s| (MetarReportKind::Metar, s))
+        .or_else(|| {
+            marker
+                .strip_prefix("SPECI")
+                .map(|s| (MetarReportKind::Speci, s))
+        })?;
+    // COR may precede or follow the station.
+    let mut station = if suffix.is_empty() {
+        words.next()?
+    } else {
+        suffix
+    };
+    if station == "COR" {
+        station = words.next()?;
+    }
+    // Use the same clock portion as the observation parser for attached suffixes.
+    let mut time = words.next()?;
+    if time == "COR" {
+        time = words.next()?;
+    }
+    // Require the six digits and Z suffix, independently of optional attached fields.
+    let time = time.get(..7)?;
+    (is_metar_station(station) && is_observation_time(time)).then_some((kind, station, time))
+}
+
+/// Keep collective and station-led tokens but isolate embedded reports before folding whitespace.
+fn report_segments(segment: &str) -> Vec<&str> {
+    // Only explicit timed headers start new reports without an equals sign.
+    let mut parts = Vec::new();
+    // Track byte boundaries so wrapped observations remain intact.
+    let mut start = 0;
+    // A blank line ends an embedded report before the next forecast or discussion.
+    let mut end: Option<usize> = None;
+    // Count physical bytes including CRLF.
+    let mut offset = 0;
+    for line in segment.split_inclusive('\n') {
+        if explicit_header(line).is_some() {
+            if let Some(previous) = end {
+                parts.push(&segment[start..previous.min(offset)]);
+            } else if offset > 0 && parts.is_empty() {
+                // A stripped AFOS marker can leave a station-led first observation.
+                parts.push(&segment[..offset]);
+            }
+            start = offset;
+            end = Some(segment.len());
+        } else if line.trim().is_empty() && end == Some(segment.len()) {
+            end = Some(offset);
+        }
+        offset += line.len();
+    }
+    parts.push(&segment[start..end.unwrap_or(segment.len())]);
+    parts
+}
+
 /// Parses a METAR bulletin from text content.
 pub(crate) fn parse_metar_bulletin(text: &str) -> Option<(MetarBulletin, Vec<ProductParseIssue>)> {
     parse_metar_with_header(text, None)
@@ -133,12 +196,11 @@ pub(crate) fn parse_metar_with_header(
     text: &str,
     header: Option<&str>,
 ) -> Option<(MetarBulletin, Vec<ProductParseIssue>)> {
-    let content = normalize_metar_segment(text);
     let mut reports = Vec::new();
     let mut issues = Vec::new();
     let mut collective_kind = None;
 
-    for segment in content.split('=') {
+    for segment in text.split('=').flat_map(report_segments) {
         let normalized = normalize_metar_segment(segment);
         if normalized.is_empty() {
             continue;
@@ -617,6 +679,19 @@ fn is_observation_time(token: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{MetarReportKind, parse_metar_bulletin};
+
+    #[test]
+    fn separates_timed_reports_from_wrapped_remarks_and_forecasts() {
+        let text = "METAR KFNL 280056Z 05012G20KT RMK AO2\r\r\n   NO SPECI ISSUED\nMETAR KFNL 272356Z NIL\n\nKDEN 280100Z 2801/2901 BKN010\nSPECI COR KDEN 280104ZRMK CORRECTION=KABC 280110Z NIL=";
+        let (b, issues) = parse_metar_bulletin(text).unwrap();
+        assert!(issues.is_empty());
+        assert_eq!(b.reports.len(), 4);
+        assert_eq!(b.reports[0].remarks.as_deref(), Some("AO2 NO SPECI ISSUED"));
+        assert_eq!(b.reports[1].raw, "METAR KFNL 272356Z NIL");
+        assert_eq!(b.reports[2].kind, MetarReportKind::Speci);
+        assert!(b.reports[2].correction);
+        assert_eq!(b.reports[3].station, "KABC");
+    }
 
     #[test]
     fn parses_collective_with_single_metar() {

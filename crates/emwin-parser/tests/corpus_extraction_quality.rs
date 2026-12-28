@@ -5,6 +5,40 @@
 use emwin_parser::enrich_product;
 use emwin_parser::{ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics};
 
+#[test]
+fn source_comparison_detects_absorbed_and_repeated_reports_even_with_equal_counts() {
+    let raw=b"399\nNZUS99 KBOU 280108\nSYNBOU\n\nMETAR KFNL 280056Z RMK AO2\nMETAR KFNL 280056Z NIL\nSPECI KFNL 280056Z NIL=KABC 280100Z NIL=";
+    let mut p = enrich_product("SYNBOU.TXT", raw);
+    let complete = p.extraction_quality_with_source(raw);
+    assert_eq!(
+        (
+            complete.metar_source_reports,
+            complete.metar_matched_reports
+        ),
+        (3, 3)
+    );
+    let Some(emwin_parser::ProductArtifact::Metar(b)) = &mut p.parsed else {
+        panic!("METAR reports required")
+    };
+    assert_eq!(b.reports.len(), 4);
+    b.reports.remove(1);
+    let q = p.extraction_quality_with_source(raw);
+    assert_eq!(
+        (
+            q.metar_source_reports,
+            q.metar_matched_reports,
+            q.metar_missing_reports
+        ),
+        (3, 2, 1)
+    );
+    assert_eq!(q.outcome, ExtractionOutcome::Partial);
+    p.parsed = None;
+    assert_eq!(
+        p.extraction_quality_with_source(raw).metar_missing_reports,
+        3
+    );
+}
+
 const CLI_FIXTURE: &[u8] = include_bytes!("fixtures/products/specialized/cli/CLI-CLIDSM.txt");
 const CANCELLATION_FIXTURE: &[u8] =
     include_bytes!("fixtures/products/generic/flood_warning/FLWCAE-1.txt");

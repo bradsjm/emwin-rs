@@ -244,7 +244,10 @@ async fn run_product_processor(
             Ok(processed) => {
                 let completed_at = SystemTime::now();
                 // Record derived quality before metadata moves into the retained cache.
-                let quality = processed.metadata.product.extraction_quality();
+                let quality = processed
+                    .metadata
+                    .product
+                    .extraction_quality_with_source(&processed.data);
                 {
                     let mut metrics = lock_unpoisoned(&state.extraction_metrics);
                     metrics.record(&quality);
@@ -448,6 +451,12 @@ mod tests {
         assert_eq!(metrics.totals.required_geometry_total, 0);
         assert_eq!(metrics.totals.missing_required_geometry_total, 0);
         assert_eq!(metrics.families["metar_collective"].parsed, 1);
+        assert_eq!(metrics.totals.metar_source_reports_total, 1);
+        assert_eq!(
+            metrics.families["metar_collective"].metar_matched_reports_total,
+            1
+        );
+        assert_eq!(metrics.totals.metar_missing_reports_total, 0);
         assert_eq!(metrics.families["nws_text_product"].partial, 1);
     }
 
