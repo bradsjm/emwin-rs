@@ -38,7 +38,7 @@ The crate currently supports:
   - SAW bulletins
   - SEL bulletins
   - CF6 climate bulletins
-  - DSM collectives, including a repeated header with the same product code, office and AFOS identifier
+  - DSM collectives, including a repeated header with the same WMO product code, office and AFOS identifier (if present)
   - HML bulletins with document and row diagnostics
   - Atlantic reconnaissance reports from KNHC (`URNT10` and `URNT15`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` reports, and marine observations (`MAROBS`) with fixed-width tables
@@ -458,7 +458,7 @@ The crate ships generated lookup tables for:
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-When a public zone is absent from the current catalog, the decoder can supply its last published name for 14 retired zones in Florida, Georgia, Indiana and Virginia. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 14 retired public zones in Florida, Georgia, Indiana and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 

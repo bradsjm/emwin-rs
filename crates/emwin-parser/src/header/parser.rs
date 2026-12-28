@@ -369,6 +369,30 @@ fn parse_wmo_line(line: &str) -> Option<WmoHeaderRef<'_>> {
     })
 }
 
+/// Skip one repeated envelope only when its identity matches the outer product.
+/// The retransmission may have a different time or correction flag.
+pub(crate) fn strip_matching_header<'a>(
+    body: &'a str,
+    ttaaii: &str,
+    cccc: &str,
+    afos: Option<&str>,
+) -> Option<&'a str> {
+    // The outer parser has already normalized transport delimiters.
+    let (first, rest) = body.trim_start().split_once('\n')?;
+    // Validate the repeated line, not just its product prefix.
+    let inner = parse_wmo_line(first)?;
+    if inner.ttaaii != ttaaii || inner.cccc != cccc {
+        return None;
+    }
+    // WMO-only collectives start directly with a station report.
+    let Some(expected) = afos else {
+        return Some(rest);
+    };
+    // Never discard an unrelated AFOS identifier.
+    let (identifier, data) = rest.split_once('\n')?;
+    (parse_afos_line(identifier)? == expected).then_some(data)
+}
+
 fn parse_afos_line(line: &str) -> Option<&str> {
     let trimmed = line.trim_end_matches([' ', '\t']);
     if !(4..=6).contains(&trimmed.len()) {

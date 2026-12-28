@@ -262,9 +262,17 @@ pub(super) fn classify_wmo_dsm(
         |context| looks_like_dsm_text_product("", context.body_text),
         &DSM_WMO_SPEC,
         |context| {
+            // The first station may follow a second copy of the WMO header.
+            let summary = crate::header::strip_matching_header(
+                context.body_text,
+                &context.header.ttaaii,
+                &context.header.cccc,
+                None,
+            )
+            .unwrap_or(context.body_text);
             parsed_with_issues(
                 parse_dsm_bulletin(
-                    context.body_text,
+                    summary,
                     context
                         .header
                         .timestamp(context.source_reference_time)
