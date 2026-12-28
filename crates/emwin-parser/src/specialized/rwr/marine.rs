@@ -32,6 +32,10 @@ pub struct RwrMarineObservation {
     pub wave_height_ft: Option<u16>,
     /// Wave period in seconds.
     pub wave_period_s: Option<u16>,
+    /// Wind-wave height in feet when the table publishes a separate wind-wave column.
+    pub wind_wave_height_ft: Option<u16>,
+    /// Wind-wave period in seconds when the table publishes a separate wind-wave column.
+    pub wind_wave_period_s: Option<u16>,
     /// Swell height in feet.
     pub swell_height_ft: Option<u16>,
     /// Swell period in seconds.
@@ -47,6 +51,8 @@ pub struct RwrMarineObservation {
 pub(super) struct MarineLayout<'a> {
     /// Column labels and their starting byte positions.
     columns: Vec<(&'a str, usize)>,
+    /// Timed tables require an observation beyond a bare station label.
+    timed: bool,
 }
 
 impl<'a> MarineLayout<'a> {
@@ -62,13 +68,14 @@ impl<'a> MarineLayout<'a> {
             return (detail.find("SEA") == Some(start) && units.find("(F)") == Some(start)).then(
                 || Self {
                     columns: vec![("STATION", 0), ("SEA", start)],
+                    timed: false,
                 },
             );
         }
         // Resolve AIR and SEA from the second line rather than splitting TEMP in half.
         let mut columns = vec![("STATION", 0)];
         for key in [
-            "SKY/WX", "TIME", "AIR", "SEA", "WIND", "PRES", "VSBY", "WAVE", "SWELL",
+            "SKY/WX", "TIME", "AIR", "SEA", "WIND", "PRES", "VSBY", "WAVE", "WND WV", "SWELL",
         ] {
             // Check the unit above each data field before assigning dimensional names.
             let label = match key {
@@ -85,7 +92,7 @@ impl<'a> MarineLayout<'a> {
                     "VSBY" => "(MI)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/PER/DIR") => "(FT/S/D)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/DIR") => "(FT/D)",
-                    "WAVE" | "SWELL"
+                    "WAVE" | "WND WV" | "SWELL"
                         if detail.get(start..)?.split_whitespace().next() == Some("HT/PER") =>
                     {
                         "(FT/S)"
@@ -93,7 +100,7 @@ impl<'a> MarineLayout<'a> {
                     "WAVE" if detail.get(start..)?.split_whitespace().next() == Some("HT") => {
                         "(FT)"
                     }
-                    "WAVE" | "SWELL" => return None,
+                    "WAVE" | "WND WV" | "SWELL" => return None,
                     _ => "",
                 };
                 if !unit.is_empty() && !units.get(start..)?.starts_with(unit) {
@@ -115,6 +122,8 @@ impl<'a> MarineLayout<'a> {
         }
         // TIME can precede SKY/WX. Slice by printed position, not discovery order.
         columns.sort_unstable_by_key(|column| column.1);
+        // Record whether a station-only row is allowed as a sparse observation.
+        let timed = columns.iter().any(|(key, _)| *key == "TIME");
         if !detail.contains("DIR/SP/G")
             || !detail.contains("AIR")
             || !header.contains("WIND")
@@ -122,7 +131,7 @@ impl<'a> MarineLayout<'a> {
         {
             return None;
         }
-        Some(Self { columns })
+        Some(Self { columns, timed })
     }
 
     /// Read only the fields present in this edition of the table.
@@ -138,7 +147,7 @@ impl<'a> MarineLayout<'a> {
             // Trim padding only after isolating the column.
             let value = field(line, start, end)?.trim();
             if key == "STATION" {
-                if self.columns.len() == 2 && !value.is_empty() && line.len() <= end {
+                if !self.timed && !value.is_empty() && line.len() <= end {
                     row.station = value.to_owned();
                     return Ok(row);
                 }
@@ -178,12 +187,26 @@ impl<'a> MarineLayout<'a> {
                     "HEIGHT" | "WAVE" => {
                         row.wave_height_ft = Some(value.parse().map_err(|_| "Invalid wave height")?)
                     }
+                    "WND WV" if value.contains('/') => {
+                        [row.wind_wave_height_ft, row.wind_wave_period_s] = group(value)?
+                    }
+                    "WND WV" => {
+                        row.wind_wave_height_ft =
+                            Some(value.parse().map_err(|_| "Invalid wind wave height")?)
+                    }
                     "SWELL" => [row.swell_height_ft, row.swell_period_s] = group(value)?,
                     "HT/DIR" if !value.contains('/') => {
                         row.swell_height_ft =
                             Some(value.parse().map_err(|_| "Invalid swell height")?)
                     }
                     "HT/DIR" => [row.swell_height_ft, row.swell_direction_degrees] = group(value)?,
+                    // A two-part buoy swell omits the bearing.
+                    "HT/DIR/PER"
+                        if self.columns.iter().any(|(k, _)| *k == "WND WV")
+                            && value.matches('/').count() == 1 =>
+                    {
+                        [row.swell_height_ft, row.swell_period_s] = group(value)?
+                    }
                     "HT/DIR/PER" => {
                         [
                             row.swell_height_ft,
