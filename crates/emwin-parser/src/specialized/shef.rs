@@ -411,6 +411,7 @@ fn parse_a_statement(
     }
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
+    resolve_creation(&mut state, data_string, reference_time, raw_line, issues);
     if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
@@ -530,6 +531,7 @@ fn parse_e_statement(
     }
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
+    resolve_creation(&mut state, data_string, reference_time, raw_line, issues);
     if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
@@ -547,50 +549,6 @@ fn parse_e_statement(
             raw_line,
         ));
         return;
-    }
-    // A full DC date anchors MMDD near creation even if the bulletin was retransmitted years later.
-    if let Some(control) = data_string
-        .split('/')
-        .map(str::trim)
-        .find(|field| field.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("DC")))
-    {
-        // Only use unambiguous date and time controls.
-        let digits = &control[2..];
-        // Resolve a two-digit creation year against a fully dated series before the source fallback.
-        let reference_time = if date_token.len() == 8 {
-            date.map(|day| day.and_time(reference_time.time()).and_utc())
-                .unwrap_or(reference_time)
-        } else {
-            reference_time
-        };
-        if matches!(digits.len(), 8 | 10 | 12)
-            && digits.bytes().all(|b| b.is_ascii_digit())
-            && let Ok(clock) = NaiveTime::parse_from_str(&digits[digits.len() - 4..], "%H%M")
-            && let Some(created) = parse_date_token(&digits[..digits.len() - 4], reference_time)
-        {
-            if digits.len() > 8 && date_token.len() == 4 {
-                state.date = parse_date_token(date_token, created.and_time(clock).and_utc());
-            }
-            // A full series date provides its own year, even when no source clock was supplied.
-            let anchor = if date_token.len() == 4 {
-                reference_time.date_naive()
-            } else {
-                date.unwrap_or(reference_time.date_naive())
-            };
-            if (created - anchor).num_days().abs() > 366
-                && !issues
-                    .iter()
-                    .any(|issue| issue.code == "shef_creation_date_mismatch")
-            {
-                issues.push(shef_issue(
-                    "shef_creation_date_mismatch",
-                    "The creation date differs from the series or bulletin date by more than 366 days.",
-                    raw_line,
-                ));
-            }
-        } else {
-            issues.push(shef_issue("invalid_shef_creation_time","Cannot resolve the creation date and time. Check the series date before using the forecast.",raw_line));
-        }
     }
     let mut parameter: Option<String> = None;
     let mut interval: Option<ShefInterval> = None;
@@ -776,6 +734,7 @@ fn parse_b_header(
     }
     let (zone, control_string) = extract_optional_zone(rest.trim_start());
     let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
+    resolve_creation(&mut state, control_string, reference_time, raw_line, issues);
     if state.utc_adjustment().is_none() {
         issues.push(shef_issue(
             "unsupported_shef_time_zone",
@@ -863,9 +822,14 @@ fn parse_b_body_line(
         if group.is_empty() {
             continue;
         }
-        if let Err(message) =
-            parse_b_group(group, raw_line, parameters, reference_time, observations)
-        {
+        if let Err(message) = parse_b_group(
+            group,
+            raw_line,
+            parameters,
+            reference_time,
+            observations,
+            issues,
+        ) {
             issues.push(shef_issue("invalid_shef_body_row", message, raw_line));
         }
     }
@@ -878,6 +842,7 @@ fn parse_b_group(
     parameters: &[ParamSpec],
     reference_time: DateTime<Utc>,
     observations: &mut Vec<ShefObservation>,
+    issues: &mut Vec<ProductParseIssue>,
 ) -> Result<(), String> {
     let (station_token, rest) = split_token(group);
     let station = station_token.to_ascii_uppercase();
@@ -944,6 +909,7 @@ fn parse_b_group(
         }
         let mut state = parameter.state.clone();
         for control in &override_controls {
+            resolve_creation(&mut state, control, reference_time, raw_line, issues);
             apply_control(control, &mut state, reference_time)?;
         }
         let (value, raw_value, qualifier) =
@@ -1467,6 +1433,81 @@ fn parse_date_token(token: &str, reference_time: DateTime<Utc>) -> Option<NaiveD
         6 => parse_yymmdd(token, reference_time),
         8 => parse_ccyymmdd(token),
         _ => None,
+    }
+}
+
+/// Decode NWS 10-944 creation dates with optional hour and minute, including end-of-day 24.
+fn creation_day(digits: &str, reference: DateTime<Utc>) -> Option<NaiveDate> {
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Years are present only when the clock includes minutes.
+    let (day, clock) = digits.split_at(match digits.len() {
+        4 | 6 | 8 => 4,
+        10 | 12 => digits.len() - 4,
+        _ => return None,
+    });
+    // Creation time never replaces observation time.
+    let date = parse_date_token(day, reference)?;
+    match clock {
+        "" => Some(date),
+        "24" | "2400" => date.succ_opt(),
+        _ if clock[..2].parse::<u8>().ok()? < 24
+            && (clock.len() == 2 || clock[2..].parse::<u8>().ok()? < 60) =>
+        {
+            Some(date)
+        }
+        _ => None,
+    }
+}
+
+/// Use explicit creation years for month-day reports without overwriting fully dated series.
+fn resolve_creation(
+    state: &mut TimeState,
+    fields: &str,
+    reference: DateTime<Utc>,
+    line: &str,
+    issues: &mut Vec<ProductParseIssue>,
+) {
+    // A fully dated report can be old when the bulletin is retransmitted.
+    let anchor = if state.raw_date.len() > 4 {
+        state.date.unwrap_or(reference.date_naive())
+    } else {
+        reference.date_naive()
+    };
+    for field in fields
+        .split('/')
+        .map(str::trim)
+        .filter(|s| s.get(..2).is_some_and(|p| p.eq_ignore_ascii_case("DC")))
+    {
+        // The first resolvable year is available before relative date controls run.
+        let digits = &field[2..];
+        // Report each timing problem only once in long multi-station bulletins.
+        let (code, message) = if let Some(created) =
+            creation_day(digits, anchor.and_time(reference.time()).and_utc())
+        {
+            if digits.len() > 8 && state.raw_date.len() == 4 {
+                state.date = parse_date_token(
+                    &state.raw_date,
+                    created.and_time(reference.time()).and_utc(),
+                );
+            }
+            if (created - anchor).num_days().abs() <= 366 {
+                continue;
+            }
+            (
+                "shef_creation_date_mismatch",
+                "The creation date differs from the series or bulletin date by more than 366 days.",
+            )
+        } else {
+            (
+                "invalid_shef_creation_time",
+                "Cannot resolve the creation date and time. Check the series date before using the forecast.",
+            )
+        };
+        if !issues.iter().any(|i| i.code == code) {
+            issues.push(shef_issue(code, message, line));
+        }
     }
 }
 

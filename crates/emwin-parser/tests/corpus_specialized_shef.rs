@@ -5,13 +5,14 @@ use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
 fn rainfall_tables_keep_durations_trace_and_missing_values() {
-    let product=enrich_product("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nArlington 0 0 0 T T 0.19 0.21");
+    let product=enrich_product("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nHighlands\nSouth 1H 3H 6H 12H 24H 48H 72H\nAbernathy RAWS ' 0 0 0 T T 0.19 0.21\nNotice...\nIgnored 1 1 1 1 1 1 1");
     let Some(ProductArtifact::Rainfall(r)) = product.parsed else {
         panic!("expected precipitation totals")
     };
     assert_eq!(r.hours, [1, 3, 6, 12, 24, 48, 72]);
     assert_eq!(r.stations.len(), 2);
     assert_eq!(r.stations[0].station, "Nooksack River");
+    assert_eq!(r.stations[1].station, "Abernathy RAWS");
     assert_eq!(r.stations[0].totals[0], None);
     assert_eq!(
         r.stations[0].totals[1],
@@ -42,6 +43,42 @@ fn invalid_creation_clock_does_not_silently_date_a_series() {
         .observations;
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].creation_control.as_deref(), Some("DC2207062560"));
+    assert_eq!(
+        rows[0].observed_at.as_deref(),
+        Some("2026-07-05T21:00:00+00:00")
+    );
+}
+
+#[test]
+fn creation_control_forms_are_checked_across_statements() {
+    let product=emwin_parser::enrich_product_at("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\n.A STN 1228 Z DH06/DC1228/HG 1\n.A STN 1228 Z DH06/DC122805/HG 2\n.E STN 220705 Z DH21/DC07060229/HG/DIH3/3\n.E STN 0705 Z DH21/DC2207062400/HG/DIH3/4", "2026-12-28T06:44:00Z".parse().unwrap());
+    assert_eq!(product.issues.len(), 1, "{:?}", product.issues);
+    assert_eq!(product.issues[0].code, "shef_creation_date_mismatch");
+    let rows = &product
+        .parsed
+        .as_ref()
+        .unwrap()
+        .as_shef()
+        .unwrap()
+        .observations;
+    for row in &rows[2..4] {
+        assert_eq!(
+            row.observed_at.as_deref(),
+            Some("2022-07-05T21:00:00+00:00")
+        );
+    }
+    for block in [
+        ".A STN 1228 Z DH06/DC12282401/HG 1\n.A STN 1228 Z DH06/DC12282401/HG 2",
+        ".B TOP 1228 Z DH06/DC122825/HG\nSTN 1\n.END",
+        ".B TOP 1228 Z DH06/HG\nSTN DC2207062560 1\n.END",
+    ] {
+        let bad = enrich_product(
+            "RRMSEW.TXT",
+            format!("SRUS46 KSEW 280513\nRRMSEW\n{block}").as_bytes(),
+        );
+        assert_eq!(bad.issues.len(), 1, "{:?}", bad.issues);
+        assert_eq!(bad.issues[0].code, "invalid_shef_creation_time");
+    }
 }
 
 #[test]

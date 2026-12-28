@@ -86,7 +86,11 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
                 })
             {
                 stations.push(RainfallStation {
-                    station: fields[..split].join(" "),
+                    station: fields[..split]
+                        .strip_suffix(&["'"])
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or(&fields[..split])
+                        .join(" "),
                     totals,
                 });
                 continue;
