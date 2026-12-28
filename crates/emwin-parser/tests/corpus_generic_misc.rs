@@ -172,9 +172,30 @@ fn regional_weather_roundup_corpus_uses_structured_artifact() {
 }
 
 #[test]
-fn tabular_state_forecast_corpus_uses_generic_body() {
+fn tabular_state_forecast_corpus_uses_structured_artifact() {
     for case in fixture_cases("generic", "tabular_state_forecast") {
-        assert_bodyless_text_product(&case);
+        let enrichment = enrich(&case);
+        assert_family(&enrichment, "sft_bulletin", &case);
+        assert!(
+            enrichment.body.is_none(),
+            "{} -> expected no extracted body",
+            case.name
+        );
+        let bulletin = enrichment
+            .parsed
+            .as_ref()
+            .and_then(emwin_parser::ProductArtifact::as_sft)
+            .unwrap_or_else(|| panic!("{} -> expected SFT artifact", case.name));
+        assert_eq!(bulletin.periods.len(), 7, "{}", case.name);
+        assert!(
+            !bulletin.sections.is_empty()
+                && bulletin
+                    .sections
+                    .iter()
+                    .all(|section| !section.stations.is_empty()),
+            "{} -> expected station sections",
+            case.name
+        );
     }
 }
 

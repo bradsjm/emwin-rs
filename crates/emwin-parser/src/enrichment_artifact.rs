@@ -5,8 +5,8 @@
 use crate::{
     Cf6Bulletin, CliBulletin, CwaBulletin, DcpBulletin, DsmBulletin, EroBulletin, FdBulletin,
     HmlBulletin, LsrBulletin, McdBulletin, MetarBulletin, MosBulletin, PirepBulletin, RwrBulletin,
-    SawBulletin, SelBulletin, ShefBulletin, SigmetBulletin, SpcOutlookBulletin, TafBulletin,
-    WwpBulletin,
+    SawBulletin, SelBulletin, SftBulletin, ShefBulletin, SigmetBulletin, SpcOutlookBulletin,
+    TafBulletin, VftBulletin, WwpBulletin,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -41,6 +41,10 @@ pub enum ProductArtifact {
     Hrr(crate::HrrBulletin),
     /// Regional precipitation totals.
     Rainfall(crate::RainfallBulletin),
+    /// Tabular state forecast periods and station groups.
+    Sft(SftBulletin),
+    /// TAF verification records.
+    Vft(VftBulletin),
     Rwr(RwrBulletin),
     Shef(ShefBulletin),
 }
@@ -66,6 +70,22 @@ impl ProductArtifact {
     pub fn as_hurricane_recon(&self) -> Option<&crate::HurricaneRecon> {
         if let Self::HurricaneRecon(data) = self {
             Some(data)
+        } else {
+            None
+        }
+    }
+    /// Return typed tabular state forecast data.
+    pub fn as_sft(&self) -> Option<&SftBulletin> {
+        if let Self::Sft(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    /// Return typed TAF verification records.
+    pub fn as_vft(&self) -> Option<&VftBulletin> {
+        if let Self::Vft(value) = self {
+            Some(value)
         } else {
             None
         }
@@ -96,6 +116,8 @@ impl ProductArtifact {
             Self::Aag(_) => "aag",
             Self::Hrr(_) => "hrr",
             Self::Rainfall(_) => "rainfall",
+            Self::Sft(_) => "sft",
+            Self::Vft(_) => "vft",
             Self::Rwr(_) => "rwr",
             Self::Shef(_) => "shef",
         }
@@ -126,6 +148,8 @@ impl ProductArtifact {
             Self::Aag(value) => serde_json::to_value(value),
             Self::Hrr(value) => serde_json::to_value(value),
             Self::Rainfall(value) => serde_json::to_value(value),
+            Self::Sft(value) => serde_json::to_value(value),
+            Self::Vft(value) => serde_json::to_value(value),
             Self::Rwr(value) => serde_json::to_value(value),
             Self::Shef(value) => serde_json::to_value(value),
         }

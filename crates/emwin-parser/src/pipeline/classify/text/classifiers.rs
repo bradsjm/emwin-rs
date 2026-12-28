@@ -662,6 +662,16 @@ fn table_candidate(
                 "invalid_hrr_bulletin",
                 "Missing temperature and moisture readings.",
             ),
+            "sft_bulletin" => (
+                "sft_parse",
+                "invalid_sft_bulletin",
+                "Recognized tabular state forecast, but no valid stations were decoded.",
+            ),
+            "vft_bulletin" => (
+                "vft_parse",
+                "invalid_vft_bulletin",
+                "Recognized TAF verification bulletin, but no valid records were decoded.",
+            ),
             _ => (
                 RWR_TEXT_SPEC.issue_kind,
                 RWR_TEXT_SPEC.invalid_code,
@@ -728,6 +738,58 @@ pub(crate) fn classify_hrr(
         "hrr_bulletin",
         "Regional temperature and moisture",
         data.map(crate::ProductArtifact::Hrr),
+        issues,
+    ))
+}
+
+/// Routes verified tabular state forecasts into typed SFT parsing.
+pub(crate) fn classify_text_sft(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    // Require both the SFT identifier and a verified table header.
+    if context.pil.as_deref() != Some("SFT")
+        || !crate::specialized::sft::looks_like(context.body_text)
+    {
+        return None;
+    }
+    // Preserve damaged station diagnostics alongside valid rows.
+    let mut issues = Vec::new();
+    // Decode the verified table without inferring missing values.
+    let data = crate::specialized::sft::parse(context.body_text, &mut issues);
+    // Prefer the catalog title when available.
+    let title = context.title.unwrap_or("Tabular State Forecast");
+    Some(table_candidate(
+        context,
+        "sft_bulletin",
+        title,
+        data.map(crate::ProductArtifact::Sft),
+        issues,
+    ))
+}
+
+/// Routes verified TAF verification bulletins into typed VFT parsing.
+pub(crate) fn classify_text_vft(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    // Require both the VFT identifier and a verified record heading.
+    if context.pil.as_deref() != Some("VFT")
+        || !crate::specialized::vft::looks_like(context.body_text)
+    {
+        return None;
+    }
+    // Preserve damaged record diagnostics alongside valid records.
+    let mut issues = Vec::new();
+    // Decode records in transmission order without interpreting the trailing value.
+    let data = crate::specialized::vft::parse(context.body_text, &mut issues);
+    // Prefer the catalog title when available.
+    let title = context
+        .title
+        .unwrap_or("Terminal Aerodrome Forecast Verification");
+    Some(table_candidate(
+        context,
+        "vft_bulletin",
+        title,
+        data.map(crate::ProductArtifact::Vft),
         issues,
     ))
 }
