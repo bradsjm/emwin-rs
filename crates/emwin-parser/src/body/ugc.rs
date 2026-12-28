@@ -34,7 +34,7 @@ pub struct UgcSection {
 pub struct UgcArea {
     /// Three-digit UGC identifier within the enclosing state.
     pub id: u16,
-    /// Human-readable county or zone name when present in the generated lookup catalog.
+    /// County or zone name, including known retired public zones.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<&'static str>,
     /// Representative latitude for the county or zone when present in the generated lookup catalog.
@@ -128,10 +128,16 @@ impl UgcSection {
                     } else {
                         &mut zones
                     };
-                    bucket
-                        .entry(code.state.clone())
-                        .or_insert_with(Vec::new)
-                        .push(build_area(&code, Some(lookup)));
+                    // Never use the replacement zone's location for a retired identifier.
+                    let mut area = build_area(&code, Some(lookup));
+                    if area.name.is_none()
+                        && !fire_weather
+                        && !marine
+                        && code.geoclass == UgcClass::Zone
+                    {
+                        area.name = crate::data::retired_zone_name(&code.state, code.number);
+                    }
+                    bucket.entry(code.state).or_insert_with(Vec::new).push(area);
                 }
                 UgcClass::FireZone => {
                     // Explicit fire-zone codes use the same catalog as fire forecasts.
@@ -600,6 +606,38 @@ mod tests {
 
     fn names(areas: &[UgcArea]) -> Vec<Option<&'static str>> {
         areas.iter().map(|area| area.name).collect()
+    }
+
+    #[test]
+    fn retired_zone_names_do_not_supply_replacement_coordinates() {
+        for (state, id, name) in [
+            ("FL", 20, "Hamilton"),
+            ("FL", 22, "Columbia"),
+            ("FL", 25, "Inland Duval"),
+            ("FL", 32, "Clay"),
+            ("FL", 33, "Inland St. Johns"),
+            ("FL", 36, "Alachua"),
+            ("FL", 37, "Putnam"),
+            ("FL", 40, "Marion"),
+            ("GA", 150, "Ware"),
+            ("GA", 164, "Charlton"),
+            ("IN", 3, "La Porte County"),
+            ("VA", 52, "Prince William/Manassas/Manassas Park"),
+            ("VA", 71, "Henrico Including City of Richmond"),
+            ("VA", 94, "Hampton/Newport News"),
+        ] {
+            let header = format!("{state}Z{id:03}-051200-");
+            let area = &parse_ugc_sections(&header, test_valid_time())[0].zones[state][0];
+            assert_eq!(
+                (area.id, area.name, area.lat, area.lon),
+                (id, Some(name), None, None)
+            );
+        }
+        let sections = parse_ugc_sections("FLZ120-999-051200-", test_valid_time());
+        assert!(sections[0].zones["FL"][0].lat.is_some());
+        assert!(sections[0].zones["FL"][1].name.is_none());
+        let fire = super::parse_sections("FLZ020-051200-", test_valid_time(), true);
+        assert_eq!(fire.0[0].zones["FL"][0].name, None);
     }
 
     fn test_valid_time() -> DateTime<Utc> {

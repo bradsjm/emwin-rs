@@ -36,6 +36,16 @@ fn classifies_clean_parsed_fixture() {
 }
 
 #[test]
+fn flood_product_without_a_forecast_point_has_no_unresolved_station() {
+    let raw = b"395\nWGUS66 KEKA 272247\nFFAEKA\n\nCAZ103-104-106-280700-\n/O.NEW.KEKA.FA.A.0003.261228T1500Z-261229T0000Z/\n/00000.0.ER.000000T0000Z.000000T0000Z.000000T0000Z.OO/\n";
+    let enrichment = enrich_product("FFAEKA.txt", raw);
+    assert!(enrichment.issues.is_empty(), "{:?}", enrichment.issues);
+    let quality = enrichment.extraction_quality();
+    assert_eq!(quality.unresolved_stations, 0);
+    assert_eq!(quality.outcome, ExtractionOutcome::Parsed);
+}
+
+#[test]
 fn river_cancellation_needs_no_storm_polygon() {
     let enrichment = enrich_product("FLWCAE-1.txt", CANCELLATION_FIXTURE);
     let quality = enrichment.extraction_quality();

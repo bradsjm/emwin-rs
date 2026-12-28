@@ -320,7 +320,8 @@ fn count_vtec_body_quality(body: &VtecEventBody, quality: &mut ExtractionQuality
         count_segment_geometry(segment, quality);
         count_ugc_sections(&segment.ugc_sections, quality);
         for code in &segment.hvtec {
-            if code.location.is_none() {
+            // NWS VTEC uses 00000 when a flood product has no forecast point.
+            if code.nwslid != "00000" && code.location.is_none() {
                 quality.unresolved_stations += 1;
             }
         }

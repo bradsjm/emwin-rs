@@ -162,6 +162,30 @@ pub fn ugc_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
         .map(|index| &ugc::zone_catalog()[index])
 }
 
+/// Last public names for retired zones still printed in forecast products.
+/// The NWS service change notices identify names, not representative points.
+pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str> {
+    Some(match (state, number) {
+        // Jacksonville: SCNs 23-115, 18-117, 14-58, 21-05, 17-122 and 24-114.
+        ("FL", 20) => "Hamilton",
+        ("FL", 22) => "Columbia",
+        ("FL", 25) => "Inland Duval",
+        ("FL", 32) => "Clay",
+        ("FL", 33) => "Inland St. Johns",
+        ("FL", 36) => "Alachua",
+        ("FL", 37) => "Putnam",
+        ("FL", 40) => "Marion",
+        ("GA", 150) => "Ware",
+        ("GA", 164) => "Charlton",
+        // Northern Indiana: SCN 22-62. Sterling and Wakefield: SCNs 22-125 and 15-02.
+        ("IN", 3) => "La Porte County",
+        ("VA", 52) => "Prince William/Manassas/Manassas Park",
+        ("VA", 71) => "Henrico Including City of Richmond",
+        ("VA", 94) => "Hampton/Newport News",
+        _ => return None,
+    })
+}
+
 /// Look up fire metadata without borrowing public-zone positions.
 pub(crate) fn fire_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
     // Fire metadata is sorted by its published Z code.
