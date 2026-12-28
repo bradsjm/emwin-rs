@@ -461,7 +461,9 @@ The crate ships generated lookup tables for:
 - text-product catalog entries
 - WMO office metadata
 - UGC county, public zone, marine zone, and fire-zone metadata
-- NWSLID metadata, including these National Water Prediction Service stations: [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1` and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1)
+- NWSLID metadata from sources including the National Water Prediction Service.
+
+Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1` and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1)
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
@@ -506,7 +508,7 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 - `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
 - `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
 
-The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day series. The decoder reports a gap of more than 366 days from the bulletin or explicit series date. Check these dates before you treat a forecast as current.
+The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day series. The decoder reports a gap of more than 366 days from the bulletin or explicit series date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
 
 Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. A trace differs from a missing value and a measured zero.
 
