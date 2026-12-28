@@ -440,6 +440,12 @@ fn validate_body_qc(body: &ProductBody, plan: &BodyExtractionPlan) -> Vec<Produc
                     for section in ugc_sections {
                         let mut seen = BTreeSet::new();
                         collect_duplicate_ugc_codes(
+                            &section.dispatch_areas,
+                            'C',
+                            &mut seen,
+                            &mut duplicates,
+                        );
+                        collect_duplicate_ugc_codes(
                             &section.counties,
                             'C',
                             &mut seen,

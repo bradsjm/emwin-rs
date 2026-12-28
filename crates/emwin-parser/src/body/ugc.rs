@@ -114,8 +114,9 @@ impl UgcSection {
             match code.geoclass {
                 UgcClass::County => {
                     // Never place local dispatch identifiers at county coordinates.
-                    let mut area = build_area(&code, Some(ugc_county_entry));
                     if code.state == "EC" {
+                        // Dispatch areas have no county geometry.
+                        let mut area = build_area(&code, None);
                         area.name = crate::data::local_dispatch_name(&code.state, code.number);
                         dispatch_areas
                             .entry(code.state)
@@ -123,6 +124,8 @@ impl UgcSection {
                             .push(area);
                         continue;
                     }
+                    // Only real county codes use the county catalog.
+                    let area = build_area(&code, Some(ugc_county_entry));
                     counties
                         .entry(code.state.clone())
                         .or_insert_with(Vec::new)

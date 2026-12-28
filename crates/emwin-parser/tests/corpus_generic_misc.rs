@@ -172,6 +172,29 @@ fn regional_weather_roundup_corpus_uses_structured_artifact() {
 }
 
 #[test]
+fn duplicate_dispatch_codes_have_the_same_diagnostics_as_counties() {
+    for (header, body, code) in [
+        ("FNUS86 KHNX 280611\nFWLHNX", "", "ugc_duplicate_code"),
+        ("WWUS86 KHNX 280611\nSPSHNX", "", "ugc_duplicate_code"),
+        (
+            "WWUS76 KHNX 280611\nNPWHNX",
+            "/O.NEW.KHNX.WI.Y.0001.261228T0600Z-261228T0900Z/\n",
+            "vtec_segment_duplicate_ugc_code",
+        ),
+    ] {
+        let p = emwin_parser::enrich_product(
+            "HNX.TXT",
+            format!("{header}\nECC019-019-280900-\n{body}$$\n").as_bytes(),
+        );
+        assert!(
+            p.issues.iter().any(|issue| issue.code == code),
+            "{header} {:?}",
+            p.issues
+        );
+    }
+}
+
+#[test]
 fn tabular_state_forecast_corpus_uses_structured_artifact() {
     for case in fixture_cases("generic", "tabular_state_forecast") {
         let enrichment = enrich(&case);

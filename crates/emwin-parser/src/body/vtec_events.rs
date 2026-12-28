@@ -298,6 +298,7 @@ fn find_segment_duplicate_ugc_codes(segment: &VtecEventSegment) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
     for section in &segment.ugc_sections {
+        collect_duplicate_ugc_codes(&section.dispatch_areas, 'C', &mut seen, &mut duplicates);
         collect_duplicate_ugc_codes(&section.counties, 'C', &mut seen, &mut duplicates);
         collect_duplicate_ugc_codes(&section.zones, 'Z', &mut seen, &mut duplicates);
         collect_duplicate_ugc_codes(&section.fire_zones, 'F', &mut seen, &mut duplicates);
