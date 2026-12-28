@@ -704,6 +704,26 @@ ECC030-290015-
         }
     }
 
+    #[test]
+    fn las_vegas_san_bernardino_dispatch_keeps_name_without_county_geometry() {
+        let text = "\
+ECC027-290730-
+SAN BERNARDINO ECC DISPATCH-
+DISCUSSION FOR SAN BERNARDINO ECC DISPATCH
+530 AM PST MON DEC 28 2026
+";
+        let sections = parse_ugc_sections(text, test_valid_time());
+        assert_eq!(sections.len(), 1);
+        let section = &sections[0];
+        assert!(section.counties.is_empty());
+        assert_eq!(section.dispatch_areas.len(), 1);
+        let area = &section.dispatch_areas["EC"][0];
+        assert_eq!(
+            (area.id, area.name, area.lat, area.lon),
+            (27, Some("San Bernardino"), None, None)
+        );
+    }
+
     fn test_valid_time() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2025, 3, 5, 12, 0, 0).unwrap()
     }

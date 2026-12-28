@@ -2023,6 +2023,14 @@
     "latitude": 40.6606,
     "longitude": -94.7164
   },
+  "BDGM3": {
+    "state_code": "MA",
+    "stream_name": "Taunton River",
+    "proximity": "near",
+    "place_name": "Bridgewater",
+    "latitude": 41.9339903,
+    "longitude": -70.9564307
+  },
   "BDKN4": {
     "state_code": "NJ",
     "stream_name": "Raritan River",
@@ -13623,6 +13631,14 @@
     "latitude": 43.3527,
     "longitude": -74.2708
   },
+  "HOPR1": {
+    "state_code": "RI",
+    "stream_name": "Wood River",
+    "proximity": "at",
+    "place_name": "Hope Valley",
+    "latitude": 41.49815516,
+    "longitude": -71.7164561
+  },
   "HOPW1": {
     "state_code": "WA",
     "stream_name": "Palouse River",
@@ -18574,6 +18590,14 @@
     "place_name": "Harris Dam",
     "latitude": 33.2547,
     "longitude": -85.6167
+  },
+  "MHDC3": {
+    "state_code": "CT",
+    "stream_name": "Connecticut River",
+    "proximity": "at",
+    "place_name": "Middle Haddam",
+    "latitude": 41.5417656,
+    "longitude": -72.5531454
   },
   "MHDF1": {
     "state_code": "FL",
@@ -32431,6 +32455,14 @@
     "latitude": 39.44,
     "longitude": -99.101
   },
+  "WODR1": {
+    "state_code": "RI",
+    "stream_name": "Pawcatuck",
+    "proximity": "above",
+    "place_name": "Wood River Junction",
+    "latitude": 41.44510024,
+    "longitude": -71.68089828
+  },
   "WODW4": {
     "state_code": "WY",
     "stream_name": "Laramie River",
@@ -32782,6 +32814,14 @@
     "place_name": "Westhope",
     "latitude": 48.996,
     "longitude": -100.958
+  },
+  "WSTR1": {
+    "state_code": "RI",
+    "stream_name": "Pawcatuck",
+    "proximity": "at",
+    "place_name": "Westerly",
+    "latitude": 41.385267,
+    "longitude": -71.832897
   },
   "WSVC2": {
     "state_code": "CO",
