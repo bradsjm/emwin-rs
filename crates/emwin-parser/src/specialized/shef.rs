@@ -173,7 +173,7 @@ impl ShefInterval {
             'D' => total.checked_mul(86_400)?,
             _ => return None,
         };
-        Some(Duration::seconds(seconds))
+        Duration::try_seconds(seconds)
     }
 }
 
@@ -237,8 +237,15 @@ pub(crate) fn parse_shef_bulletin(
                 index += 1;
             }
             FormatParse::Supported(ShefFormat::E) => {
-                parse_e_statement(trimmed, reference_time, &mut observations, &mut issues);
                 index += 1;
+                parse_e_statement(
+                    trimmed,
+                    &lines,
+                    &mut index,
+                    reference_time,
+                    &mut observations,
+                    &mut issues,
+                );
             }
             FormatParse::Supported(ShefFormat::B) => {
                 let header_line = trimmed;
@@ -471,6 +478,8 @@ fn parse_a_statement(
 /// Parses an `.E` statement into evenly spaced observations.
 fn parse_e_statement(
     line: &str,
+    lines: &[&str],
+    index: &mut usize,
     reference_time: DateTime<Utc>,
     observations: &mut Vec<ShefObservation>,
     issues: &mut Vec<ProductParseIssue>,
@@ -529,78 +538,128 @@ fn parse_e_statement(
     }
     let mut parameter: Option<String> = None;
     let mut interval: Option<ShefInterval> = None;
-    let mut base_state: Option<TimeState> = None;
+    // Count slots, not successful decodes, so a corrupt value never shifts its neighbors.
     let mut value_count = 0usize;
-    for element in data_string.split('/') {
-        let element = element.trim();
-        if element.is_empty() {
-            continue;
-        }
-        if is_control_element(element) {
-            let upper = element.to_ascii_uppercase();
-            if upper.starts_with("DI") {
-                match parse_interval(&upper) {
-                    Ok(parsed) => interval = Some(parsed),
-                    Err(message) => {
-                        issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
-                    }
-                }
-            } else {
-                match apply_control(&upper, &mut state, reference_time) {
-                    Ok(_) => {}
-                    Err(message) => {
-                        issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
-                    }
-                }
-            }
-            continue;
-        }
-        if parameter.is_none() {
-            let candidate = element.to_ascii_uppercase();
-            if is_parameter_code(&candidate) && !element.contains(char::is_whitespace) {
-                parameter = Some(candidate);
+    // Process each physical line separately to preserve comments and source evidence.
+    let mut source = raw_line;
+    // The first line includes controls; continuations supply more values.
+    let mut data = data_string;
+    // Both cyclic single digits and increasing numbers occur on RRMMFL.
+    let mut next_line = 1usize;
+    loop {
+        for element in data.split('/') {
+            let element = element.trim();
+            if element.is_empty() {
                 continue;
             }
-            issues.push(shef_issue(
-                "invalid_shef_statement",
-                format!("SHEF `.E` element `{element}` is not a parameter or control"),
-                raw_line,
-            ));
-            return;
-        }
-        let Some(parameter_code) = parameter.as_deref() else {
-            return;
-        };
-        let Some(interval_spec) = interval else {
-            issues.push(shef_issue(
-                "missing_shef_interval",
-                "SHEF `.E` statement is missing the required `DI` interval",
-                raw_line,
-            ));
-            return;
-        };
-        let base = base_state.get_or_insert_with(|| state.clone());
-        let value_state = state_with_offset(base, interval_spec, value_count);
-        match parse_shef_value(element, parameter_code, value_state.qualifier.as_deref()) {
-            Ok((value, raw_value, qualifier)) => {
-                observations.push(build_observation(
-                    &station,
-                    ShefFormat::E,
-                    &value_state,
-                    parameter_code,
-                    value,
-                    raw_value,
-                    qualifier,
+            if value_count == 0 && is_control_element(element) {
+                let upper = element.to_ascii_uppercase();
+                if upper.starts_with("DI") {
+                    match parse_interval(&upper) {
+                        Ok(parsed) => interval = Some(parsed),
+                        Err(message) => {
+                            issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
+                        }
+                    }
+                } else {
+                    match apply_control(&upper, &mut state, reference_time) {
+                        Ok(_) => {}
+                        Err(message) => {
+                            issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
+                        }
+                    }
+                }
+                continue;
+            }
+            if parameter.is_none() {
+                let candidate = element.to_ascii_uppercase();
+                if is_parameter_code(&candidate) && !element.contains(char::is_whitespace) {
+                    parameter = Some(candidate);
+                    continue;
+                }
+                issues.push(shef_issue(
+                    "invalid_shef_statement",
+                    format!("SHEF `.E` element `{element}` is not a parameter or control"),
                     raw_line,
                 ));
+                return;
             }
-            Err(message) => issues.push(shef_issue(
-                "invalid_shef_value",
-                format!("SHEF parameter `{parameter_code}` has an invalid value: {message}"),
-                raw_line,
-            )),
+            let Some(parameter_code) = parameter.as_deref() else {
+                return;
+            };
+            let Some(interval_spec) = interval else {
+                issues.push(shef_issue(
+                    "missing_shef_interval",
+                    "SHEF `.E` statement is missing the required `DI` interval",
+                    raw_line,
+                ));
+                return;
+            };
+            for token in element.split_whitespace() {
+                // Invalid offsets must not silently reuse the starting time.
+                let slot = value_count;
+                value_count += 1;
+                let Some(value_state) = state_with_offset(&state, interval_spec, slot) else {
+                    issues.push(shef_issue(
+                        "invalid_shef_time_element",
+                        "SHEF series time is out of range",
+                        source,
+                    ));
+                    return;
+                };
+                match parse_shef_value(token, parameter_code, value_state.qualifier.as_deref()) {
+                    Ok((value, raw_value, qualifier)) => {
+                        observations.push(build_observation(
+                            &station,
+                            ShefFormat::E,
+                            &value_state,
+                            parameter_code,
+                            value,
+                            raw_value,
+                            qualifier,
+                            source,
+                        ));
+                    }
+                    Err(message) => issues.push(shef_issue(
+                        "invalid_shef_value",
+                        format!(
+                            "SHEF parameter `{parameter_code}` has an invalid value: {message}"
+                        ),
+                        source,
+                    )),
+                }
+            }
         }
-        value_count += 1;
+        if parameter.is_none() || interval.is_none() {
+            break;
+        }
+        let Some(next) = lines.get(*index).map(|l| l.trim()) else {
+            break;
+        };
+        // Stop at gaps, malformed designators and unrelated statements. The outer parser diagnoses orphans.
+        let (designator, payload) = split_token(next);
+        // Accept either case without modifying the raw line.
+        let Some(number) = designator
+            .strip_prefix(".E")
+            .or_else(|| designator.strip_prefix(".e"))
+        else {
+            break;
+        };
+        if number != next_line.to_string() && number != (next_line % 10).to_string() {
+            break;
+        }
+        *index += 1;
+        next_line += 1;
+        source = next;
+        data = payload.split(':').next().unwrap_or_default().trim();
+        if data.trim_matches(['/', ' ', '\t']).is_empty() {
+            issues.push(shef_issue(
+                "invalid_shef_statement",
+                "SHEF continuation has no data values",
+                source,
+            ));
+            return;
+        }
     }
     if parameter.is_none() {
         issues.push(shef_issue(
@@ -1151,20 +1210,17 @@ fn parse_interval(token: &str) -> Result<ShefInterval, String> {
 }
 
 /// Copies a base state and applies a series offset for one `.E` value.
-fn state_with_offset(base: &TimeState, interval: ShefInterval, index: usize) -> TimeState {
+fn state_with_offset(base: &TimeState, interval: ShefInterval, index: usize) -> Option<TimeState> {
+    // Keep a missing base date unresolved on every observation.
     let mut next = base.clone();
-    let Some(date) = base.date else {
-        return next;
-    };
-    let Some(delta) = interval.delta(index) else {
-        return next;
-    };
-    let Some(shifted) = NaiveDateTime::new(date, base.time).checked_add_signed(delta) else {
-        return next;
-    };
-    next.date = Some(shifted.date());
-    next.time = shifted.time();
-    next
+    if let Some(date) = base.date {
+        // Use checked arithmetic for large or negative intervals.
+        let shifted =
+            NaiveDateTime::new(date, base.time).checked_add_signed(interval.delta(index)?)?;
+        next.date = Some(shifted.date());
+        next.time = shifted.time();
+    }
+    Some(next)
 }
 
 /// Parses a SHEF data value with missing, trace, qualifier, and scaling rules.
@@ -1195,7 +1251,7 @@ fn parse_shef_value<'a>(
     }
     let (number_text, value_qualifier) = if upper.parse::<f64>().is_ok() {
         (upper.as_str(), None)
-    } else if upper.len() >= 2 {
+    } else if upper.len() >= 2 && upper.is_ascii() {
         let (prefix, last) = upper.split_at(upper.len() - 1);
         if last.len() == 1
             && last.as_bytes()[0].is_ascii_uppercase()
@@ -1232,7 +1288,7 @@ fn default_units(physical_element: &str, units_code: Option<&str>) -> Option<&'s
     let si = units_code.is_some_and(|code| code.eq_ignore_ascii_case("S"));
     match physical_element {
         "PP" | "PC" | "PY" => Some(if si { "mm" } else { "in" }),
-        "HA" | "HG" | "HF" | "HP" | "HN" | "HD" => Some(if si { "m" } else { "ft" }),
+        "HA" | "HC" | "HG" | "HF" | "HP" | "HN" | "HD" => Some(if si { "m" } else { "ft" }),
         // SHEF Table 1 encodes English flow in thousands of cubic feet per second.
         "QR" | "QI" | "QD" | "QS" => Some(if si { "m3/s" } else { "kcfs" }),
         "QF" => Some(if si { "km/h" } else { "mph" }),
@@ -1483,6 +1539,55 @@ mod tests {
         );
         assert_eq!(observation.value, ShefValue::Measured { value: 0.0 });
         assert_eq!(observation.units.as_deref(), Some("in"));
+    }
+
+    #[test]
+    fn series_continuations_retain_slots_source_and_station() {
+        let text=".E VAKF1 20261228 Z DH0000/DC12280000/HCIFX/DIH1/ -2.067 -1.593 -1.038 -0.524 : comment
+.E1 0.1/M ? 0.4
+.e2 0.5
+.E3 1
+.E4 2
+.E5 3
+.E6 4
+.E7 5
+.E8 6
+.E9 7
+.E0 8
+.E LKWF1 20261228 Z DH2300/HCIFX/DIH1/1
+.E1 2
+.E3 4
+.A NEXT 1228 Z DH05/HG 5";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let (extended, _) = parse_shef_bulletin(&text.replace(".E0 8", ".E10 8"), reference_time());
+        assert_eq!(
+            extended.unwrap().observations[15].value,
+            ShefValue::Measured { value: 8.0 }
+        );
+        assert_eq!(
+            issues.iter().map(|i| i.code).collect::<Vec<_>>(),
+            ["invalid_shef_value", "unsupported_shef_encoding"]
+        );
+        let rows = bulletin.unwrap().observations;
+        assert_eq!(rows[0].value, ShefValue::Measured { value: -2.067 });
+        assert_eq!(rows[4].units.as_deref(), Some("ft"));
+        assert_eq!(rows[4].raw, ".E1 0.1/M ? 0.4");
+        assert_eq!(rows[5].value, ShefValue::Missing);
+        assert_eq!(
+            rows[6].observed_at.as_deref(),
+            Some("2026-12-28T07:00:00+00:00")
+        );
+        assert_eq!(rows[15].station, "VAKF1");
+        assert_eq!(
+            rows[15].observed_at.as_deref(),
+            Some("2026-12-28T16:00:00+00:00")
+        );
+        assert_eq!(rows[17].station, "LKWF1");
+        assert_eq!(
+            rows[17].observed_at.as_deref(),
+            Some("2026-12-29T00:00:00+00:00")
+        );
+        assert_eq!(rows[18].station, "NEXT");
     }
 
     #[test]
