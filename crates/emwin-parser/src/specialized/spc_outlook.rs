@@ -50,6 +50,9 @@ pub struct SpcOutlookArea {
     pub polygons: Vec<LatLonPolygon>,
     /// Polygon indices reconstructed along the forecast-domain edge.
     pub boundary_closures: Vec<usize>,
+    /// True if a conflicting two-point cut was excluded from this threshold.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial_boundary: bool,
 }
 
 /// Parsed area with its resolved product day attribution.
@@ -143,12 +146,13 @@ pub(crate) fn parse_spc_outlook_bulletin(
         }
         for group in groups {
             // Keep reconstructed provenance separate from closed wire rings.
-            let (polygons, boundary_closures) = parse_polygon_tokens(&group.tokens);
+            let ((polygons, boundary_closures), partial_boundary) = parse_polygon_tokens(&group);
             target.outlooks.push(SpcOutlookArea {
                 category: group.category,
                 threshold: group.threshold,
                 polygons,
                 boundary_closures,
+                partial_boundary,
             });
         }
         // SIGN is a ten-percent significant hazard, a subset of the matching five-percent envelope.
@@ -397,15 +401,49 @@ fn coordinate_only_tokens(line: &str) -> Option<Vec<String>> {
 }
 
 /// Decode separate paths without joining disjoint areas with straight chords.
-fn parse_polygon_tokens(raw_tokens: &[String]) -> (Vec<LatLonPolygon>, Vec<usize>) {
-    // A missing separator-delimited path could reverse the coverage of the group.
-    raw_tokens
+fn parse_polygon_tokens(group: &AttributedArea) -> ((Vec<LatLonPolygon>, Vec<usize>), bool) {
+    // Reject malformed coordinates before considering any reconstruction.
+    let Some(paths) = group
+        .tokens
         .split(|token| token == "99999999")
         .filter(|s| !s.is_empty())
         .map(decode_path)
         .collect::<Option<Vec<_>>>()
-        .and_then(super::outlook_geometry::forecast_polygons)
-        .unwrap_or_default()
+    else {
+        return Default::default();
+    };
+    // Only a two-part TSTM group can use the conservative overlap check below.
+    if group.threshold == "TSTM"
+        && let [coast, cut] = paths.as_slice()
+        && coast.len() > 2
+        && coast.first() != coast.last()
+        && cut.len() == 2
+    {
+        if let Some(complete) = super::outlook_geometry::forecast_polygons(paths.clone()) {
+            return (complete, false);
+        }
+        // Two cuts with nested right-hand regions do not alternate on the perimeter.
+        // Keep only the confirmed overlap; never reverse the second cut or fill its complement.
+        if let Some(primary) = super::outlook_geometry::forecast_polygons(vec![coast.clone()])
+            && let Some((outer, _)) = super::outlook_geometry::forecast_polygons(vec![cut.clone()])
+            && let ([inner], [cover]) = (primary.0.as_slice(), outer.as_slice())
+        {
+            // Both polygons are closed in the same coordinate convention.
+            let shape = |p: &LatLonPolygon| {
+                geo::Polygon::new(geo::LineString::from(p.points.clone()), vec![])
+            };
+            // Both clips round independently to six decimals, even on the shared coast.
+            let rounded_cover = geo::Buffer::buffer(&shape(cover), 0.000002);
+            if geo::Contains::contains(&rounded_cover, &shape(inner)) {
+                return (primary, true);
+            }
+        }
+        return Default::default();
+    }
+    (
+        super::outlook_geometry::forecast_polygons(paths).unwrap_or_default(),
+        false,
+    )
 }
 
 /// A truncated token invalidates the entire path.
@@ -465,6 +503,33 @@ mod tests {
         afos: Option<&str>,
     ) -> Option<super::SpcOutlookBulletin> {
         super::parse_spc_outlook_bulletin(text, afos, "2026-03-05T00:00:00Z".parse().unwrap())
+    }
+
+    #[test]
+    fn redundant_short_cut_does_not_erase_the_atlantic_thunderstorm_area() {
+        let source = "VALID TIME 280100Z - 281200Z\n... CATEGORICAL ...\nTSTM 33147837 34337802 35797736 37497610 38957411";
+        let base = parse_spc_outlook_bulletin(source, Some("PTSDY1")).unwrap();
+        let original = parse_spc_outlook_bulletin(
+            &format!("{source} 99999999 25927956 24028149"),
+            Some("PTSDY1"),
+        )
+        .unwrap();
+        let area = &original.days[0].outlooks[0];
+        assert_eq!(area.polygons.len(), 1);
+        assert_eq!(area.polygons, base.days[0].outlooks[0].polygons);
+        assert!(area.partial_boundary);
+        assert!(
+            area.polygons[0]
+                .points
+                .iter()
+                .all(|&(lat, lon)| lat > 32. && lat < 40. && lon > -80.)
+        );
+        let damaged = parse_spc_outlook_bulletin(
+            &format!("{source} 99999999 25927956 99998149"),
+            Some("PTSDY1"),
+        )
+        .unwrap();
+        assert!(damaged.days[0].outlooks[0].polygons.is_empty());
     }
 
     #[test]

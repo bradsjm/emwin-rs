@@ -606,8 +606,11 @@ pub(crate) fn classify_text_spc_outlook(
                     .flat_map(|day| {
                         day.outlooks
                             .iter()
-                            .filter(|area| area.polygons.is_empty())
+                            .filter(|area| area.polygons.is_empty() || area.partial_boundary)
                             .map(move |area| {
+                                if area.partial_boundary {
+                                    return crate::ProductParseIssue::new("spc_parse","partial_spc_geometry",format!("Day {}: retained only the overlapping thunderstorm area because the boundary directions conflict.",day.day),None);
+                                }
                                 crate::ProductParseIssue::new(
                                     "spc_parse",
                                     "unresolved_spc_geometry",

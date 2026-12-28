@@ -1367,6 +1367,14 @@
     "latitude": 28.5,
     "longitude": -99.6817
   },
+  "ASTF1": {
+    "state_code": "FL",
+    "stream_name": "St. Johns River",
+    "proximity": "at",
+    "place_name": "Astor",
+    "latitude": 29.166666666667,
+    "longitude": -81.522222222222
+  },
   "ASTG1": {
     "state_code": "GA",
     "stream_name": "Sweetwater Creek",
@@ -6294,6 +6302,14 @@
     "place_name": "mouth near Cooper Landing",
     "latitude": 60.4839,
     "longitude": -149.8803
+  },
+  "COCF1": {
+    "state_code": "FL",
+    "stream_name": "St. Johns River",
+    "proximity": "near",
+    "place_name": "Cocoa",
+    "latitude": 28.369444444444,
+    "longitude": -80.872777777778
   },
   "COCO3": {
     "state_code": "OR",
@@ -13678,6 +13694,14 @@
     "place_name": "Huelo",
     "latitude": 20.8889,
     "longitude": -156.2556
+  },
+  "HRAG1": {
+    "state_code": "GA",
+    "stream_name": "Little River (SW Georgia)",
+    "proximity": "near",
+    "place_name": "Hahira (SR 122)",
+    "latitude": 31.000833333333,
+    "longitude": -83.458333333333
   },
   "HRCN2": {
     "state_code": "NV",
@@ -21831,6 +21855,14 @@
     "latitude": 42.12,
     "longitude": -78.42
   },
+  "OLPF1": {
+    "state_code": "FL",
+    "stream_name": "Santa Fe River",
+    "proximity": "at",
+    "place_name": "O'leno State Park (in NAVD88)",
+    "latitude": 29.926565,
+    "longitude": -82.559647
+  },
   "OLPO1": {
     "state_code": "OH",
     "stream_name": "Cuyahoga River",
@@ -24238,6 +24270,14 @@
     "place_name": "Queen Shoals",
     "latitude": 38.4722,
     "longitude": -81.2861
+  },
+  "QUTG1": {
+    "state_code": "GA",
+    "stream_name": "Withlacoochee River",
+    "proximity": "near",
+    "place_name": "Quitman (US 84)",
+    "latitude": 30.793055555556,
+    "longitude": -83.453611111111
   },
   "RABI2": {
     "state_code": "IL",
@@ -32446,6 +32486,14 @@
     "place_name": "Woodland",
     "latitude": 40.579,
     "longitude": -111.168
+  },
+  "WORF1": {
+    "state_code": "FL",
+    "stream_name": "Santa Fe River",
+    "proximity": "at",
+    "place_name": "Worthington Springs (in NAVD88)",
+    "latitude": 29.921666666667,
+    "longitude": -82.426388888889
   },
   "WPCW3": {
     "state_code": "WI",

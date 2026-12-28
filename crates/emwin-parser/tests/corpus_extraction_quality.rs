@@ -39,6 +39,26 @@ fn source_comparison_detects_absorbed_and_repeated_reports_even_with_equal_count
     );
 }
 
+#[test]
+fn local_tide_groups_are_not_missing_counties() {
+    for (afos, areas, total, unknown) in [
+        ("TIDMLB", "FLC996-997-999", 3, 0),
+        ("TIDKEY", "FLC998-999", 2, 0),
+        ("TIDMLB", "FLC998", 1, 1),
+        ("TIDKEY", "GAC999", 1, 1),
+        ("TIDKEY", "FLZ999", 1, 1),
+        ("ZFPMLB", "FLC999", 1, 1),
+    ] {
+        let text = format!("SOUS42 KMLB 280100\n{afos}\n{areas}-280159-\nTIDE INFORMATION\n");
+        let q = enrich_product(&format!("{afos}.TXT"), text.as_bytes()).extraction_quality();
+        assert_eq!(
+            (q.ugc_identifiers, q.unknown_ugc_identifiers),
+            (total, unknown),
+            "{afos} {areas}"
+        );
+    }
+}
+
 const CLI_FIXTURE: &[u8] = include_bytes!("fixtures/products/specialized/cli/CLI-CLIDSM.txt");
 const CANCELLATION_FIXTURE: &[u8] =
     include_bytes!("fixtures/products/generic/flood_warning/FLWCAE-1.txt");

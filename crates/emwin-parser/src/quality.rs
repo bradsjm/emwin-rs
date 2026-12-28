@@ -8,8 +8,8 @@ use crate::data::{
     TextProductBodyBehavior, resolved_text_product_policy, text_product_catalog_entry,
 };
 use crate::{
-    GenericBody, ProductArtifact, ProductBody, ProductEnrichment, ProductEnrichmentSource,
-    SawAction, UgcArea, UgcSection, VtecEventBody, VtecEventSegment,
+    ProductArtifact, ProductBody, ProductEnrichment, ProductEnrichmentSource, SawAction, UgcArea,
+    UgcSection, VtecEventBody, VtecEventSegment,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -256,7 +256,13 @@ impl ProductEnrichment {
                         .latlon
                         .as_ref()
                         .is_some_and(|polygons| !polygons.is_empty());
-                    count_generic_body_quality(body, &mut quality);
+                    if let Some(sections) = &body.ugc {
+                        count_ugc_sections(
+                            sections,
+                            self.header.as_ref().map(|h| h.afos.as_str()),
+                            &mut quality,
+                        );
+                    }
                 }
             }
         }
@@ -306,7 +312,7 @@ fn count_to_u64(count: usize) -> u64 {
 fn body_has_content(body: &ProductBody) -> bool {
     match body {
         ProductBody::VtecEvent(body) => !body.segments.is_empty(),
-        ProductBody::Generic(body) => body != &GenericBody::default(),
+        ProductBody::Generic(body) => body != &crate::GenericBody::default(),
     }
 }
 
@@ -370,18 +376,11 @@ fn is_unsupported_family(family: &str) -> bool {
         )
 }
 
-/// Counts geometry, UGC, and station quality for a generic body.
-fn count_generic_body_quality(body: &GenericBody, quality: &mut ExtractionQuality) {
-    if let Some(sections) = &body.ugc {
-        count_ugc_sections(sections, quality);
-    }
-}
-
 /// Counts geometry, UGC, and station quality for a VTEC event body.
 fn count_vtec_body_quality(body: &VtecEventBody, quality: &mut ExtractionQuality) {
     for segment in &body.segments {
         count_segment_geometry(segment, quality);
-        count_ugc_sections(&segment.ugc_sections, quality);
+        count_ugc_sections(&segment.ugc_sections, None, quality);
         for code in &segment.hvtec {
             // NWS VTEC uses 00000 when a flood product has no forecast point.
             if code.nwslid != "00000" && code.location.is_none() {
@@ -407,21 +406,35 @@ fn count_segment_geometry(segment: &VtecEventSegment, quality: &mut ExtractionQu
 }
 
 /// Counts UGC identifiers and catalog enrichment gaps across typed sections.
-fn count_ugc_sections(sections: &[UgcSection], quality: &mut ExtractionQuality) {
+fn count_ugc_sections(
+    sections: &[UgcSection],
+    afos: Option<&str>,
+    quality: &mut ExtractionQuality,
+) {
     for section in sections {
-        count_ugc_groups(&section.counties, quality);
-        count_ugc_groups(&section.zones, quality);
-        count_ugc_groups(&section.fire_zones, quality);
-        count_ugc_groups(&section.marine_zones, quality);
+        count_ugc_groups(&section.counties, afos, quality);
+        count_ugc_groups(&section.zones, None, quality);
+        count_ugc_groups(&section.fire_zones, None, quality);
+        count_ugc_groups(&section.marine_zones, None, quality);
     }
 }
 
 /// Counts UGC identifiers in one class/state map and records unknown entries.
-fn count_ugc_groups(groups: &BTreeMap<String, Vec<UgcArea>>, quality: &mut ExtractionQuality) {
-    for areas in groups.values() {
+fn count_ugc_groups(
+    groups: &BTreeMap<String, Vec<UgcArea>>,
+    county_product: Option<&str>,
+    quality: &mut ExtractionQuality,
+) {
+    for (state, areas) in groups {
         for area in areas {
             quality.ugc_identifiers += 1;
-            if area.name.is_none() {
+            // These local tide groups do not name Florida counties. Keep the transmitted codes only.
+            let tide_group = state == "FL"
+                && matches!(
+                    (county_product, area.id),
+                    (Some("TIDMLB"), 996 | 997 | 999) | (Some("TIDKEY"), 998 | 999)
+                );
+            if area.name.is_none() && !tide_group {
                 quality.unknown_ugc_identifiers += 1;
             }
         }

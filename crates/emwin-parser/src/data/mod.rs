@@ -571,6 +571,25 @@ mod tests {
     }
 
     #[test]
+    fn florida_and_georgia_forecast_points_match_nwps() {
+        assert_eq!(super::nwslid::catalog().len(), super::NWSLID_ENTRY_COUNT);
+        for (id, state, lat, lon) in [
+            ("HRAG1", "GA", 31.00083, -83.45833),
+            ("QUTG1", "GA", 30.79306, -83.45361),
+            ("WORF1", "FL", 29.92167, -82.42639),
+            ("OLPF1", "FL", 29.926565, -82.559647),
+            ("ASTF1", "FL", 29.16667, -81.52222),
+            ("COCF1", "FL", 28.36944, -80.87278),
+        ] {
+            let entry = nwslid_entry(id).unwrap();
+            assert_eq!(entry.state_code, state);
+            assert!(
+                (entry.latitude - lat).abs() < 0.00001 && (entry.longitude - lon).abs() < 0.00001
+            );
+        }
+    }
+
+    #[test]
     fn nwslid_lookup_is_case_insensitive() {
         let entry = nwslid_entry("chfa2").expect("expected generated nwslid entry");
         assert_eq!(entry.nwslid, "CHFA2");
