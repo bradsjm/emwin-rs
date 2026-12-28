@@ -330,6 +330,8 @@ The core entrypoints are:
 - `aag`
 - `hrr`
 - `rainfall`
+- `sft`
+- `vft`
 - `rwr`
 - `shef`
 
@@ -484,6 +486,8 @@ An explicit, timed METAR or SPECI header at the start of a line can start a new 
 Alaska aviation guidance keeps dates, overlapping periods, weather and units as printed. For standard UTC ranges, `aag_temporal_conflict` flags a period that starts before issuance or more than 24 hours later. A year change alone does not trigger an issue.
 
 Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts.
+
+Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. Aviation verification reports (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
 
 Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
 
