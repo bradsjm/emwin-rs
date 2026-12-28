@@ -46,6 +46,7 @@ The crate currently supports:
   - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B`, `.E` or `.ER` tables
   - FTP forecasts with SHEF `.E` or `.ER` statements
   - Regional precipitation summaries (`RRM`) with seven duration columns
+  - Local observation tables in `OSOILM`, `OSOBOU`, `OSOHFO` and `OSOLIX`, plus Lower Colorado River Authority hourly reports in `RRMEWX`
   - Tabular state forecasts (`SFT`)
   - TAF verification bulletins (`VFT`)
   - Buoy observations (`BOY`) and coastal water temperatures (`OSO`) in supported marine tables
@@ -335,6 +336,7 @@ The core entrypoints are:
 - `aag`
 - `hrr`
 - `rainfall`
+- `local_observations`
 - `sft`
 - `vft`
 - `rwr`
@@ -520,6 +522,8 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day SHEF reports. The decoder reports a gap of more than 366 days from the bulletin or explicit report date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
 
 Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. Both `M` and `MSG` indicate missing values. A trace differs from a missing value and a measured zero.
+
+Local observation tables use different columns and units. Wilmington (`OSOILM`) reports wind in miles per hour and soil temperatures by depth. Hawaii (`OSOHFO`) reports wind in knots and time in Hawaii Standard Time. Boulder (`OSOBOU`) separates station pressure, altimeter setting and mean sea-level pressure. New Orleans (`OSOLIX`) can report a water level without a wind reading. In `RRMEWX`, a missing observation time does not imply that the rainfall total is missing.
 
 The family `empty_hydrologic_report` identifies a complete `RRMJAX` or `RRMTAE` water-level report with a recognized USGS or DEP heading, comments only, and a final `$$`. Its extraction outcome is `unstructured`. It has no observation artifact.
 
