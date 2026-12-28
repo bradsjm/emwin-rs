@@ -142,6 +142,8 @@ async fn run_stats_loop(
                     unsupported=quality.unsupported,malformed=quality.malformed,unknown=quality.unknown,
                     products_with_issues_total=quality.products_with_issues_total,
                     issues_total=quality.issues_total,
+                    source_contradictions_total=quality.source_contradictions_total,
+                    parse_issues_total=quality.parse_issues_total,
                     metar_source_reports_total=quality.metar_source_reports_total,
                     metar_matched_reports_total=quality.metar_matched_reports_total,
                     metar_missing_reports_total=quality.metar_missing_reports_total,

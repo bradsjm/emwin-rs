@@ -63,6 +63,10 @@ pub struct ExtractionQuality {
     pub outcome: ExtractionOutcome,
     /// Individual parser diagnostics for this product.
     pub issues: usize,
+    /// Diagnostic issues caused by contradictory dates or times in the source.
+    pub source_contradictions: usize,
+    /// Diagnostic issues other than source contradictions.
+    pub parse_issues: usize,
     /// Static parser family name, or `unknown` when classification found no family.
     pub family: &'static str,
     /// Whether structured extraction is expected for this family or catalog policy.
@@ -96,6 +100,12 @@ pub struct FamilyExtractionMetrics {
     /// Individual parser diagnostics across all outcomes.
     #[serde(default)]
     pub issues_total: u64,
+    /// Diagnostic issues caused by contradictory dates or times in the source.
+    #[serde(default)]
+    pub source_contradictions_total: u64,
+    /// Diagnostic issues other than source contradictions.
+    #[serde(default)]
+    pub parse_issues_total: u64,
     /// Products with structured output plus parse or enrichment gaps.
     pub partial: u64,
     /// Recognized text products without structured extraction.
@@ -144,6 +154,8 @@ impl FamilyExtractionMetrics {
         self.metar_matched_reports_total += count_to_u64(quality.metar_matched_reports);
         self.metar_missing_reports_total += count_to_u64(quality.metar_missing_reports);
         self.issues_total += count_to_u64(quality.issues);
+        self.source_contradictions_total += count_to_u64(quality.source_contradictions);
+        self.parse_issues_total += count_to_u64(quality.parse_issues);
         self.products_with_issues_total += u64::from(quality.issues > 0);
         if quality.expected_extraction {
             self.expected_extraction_total += 1;
@@ -226,10 +238,18 @@ impl ProductEnrichment {
         let family = self.family.unwrap_or("unknown");
         // Body output is inspected only for presence, never for raw source fields.
         let body_has_content = self.body.as_ref().is_some_and(body_has_content);
+        // Contradictory source timestamps form a disjoint subset of all parser issues.
+        let source_contradictions = self
+            .issues
+            .iter()
+            .filter(|issue| is_source_contradiction(issue.code))
+            .count();
         // Per-product geometry and identifier counts are accumulated from typed output only.
         let mut quality = ExtractionQuality {
             outcome: ExtractionOutcome::Unknown,
             issues: self.issues.len(),
+            source_contradictions,
+            parse_issues: self.issues.len() - source_contradictions,
             family,
             expected_extraction: false,
             required_geometry: 0,
@@ -307,6 +327,14 @@ impl ProductEnrichment {
 /// Converts a usize count into a metric counter without truncation.
 fn count_to_u64(count: usize) -> u64 {
     u64::try_from(count).unwrap_or(u64::MAX)
+}
+
+/// Returns whether an issue code marks a contradiction in the source data.
+fn is_source_contradiction(code: &str) -> bool {
+    matches!(
+        code,
+        "aag_temporal_conflict" | "shef_creation_date_mismatch"
+    )
 }
 
 /// Returns whether typed body output contains any extracted field.

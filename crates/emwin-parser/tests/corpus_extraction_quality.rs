@@ -1,11 +1,14 @@
-//! Extraction quality must classify each parser family outcome from typed enrichment data.
-//! The class change adds new quality metrics; existing parser tests only asserted parser
-//! output and issue presence, so they did not cover the derived outcome or bounded counters.
+//! Extraction quality classifies outcomes and bounded counters from typed enrichment data.
+//! Source contradictions must form an exact-code partition of parser issues, and legacy
+//! metric payloads must default missing partition counters to zero; existing tests covered
+//! outputs and outcome counts without checking issue partitions or deserialization defaults.
 //! Catalog-resolved UGC areas and NWSLID stations must not produce false unknown-area or
 //! unresolved-station gaps.
 
 use emwin_parser::enrich_product;
-use emwin_parser::{ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics};
+use emwin_parser::{
+    ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics, ProductParseIssue,
+};
 
 #[test]
 fn attached_corrections_match_their_source_headers() {
@@ -97,6 +100,144 @@ const UNSUPPORTED_FIXTURE: &[u8] = include_bytes!(
 );
 const MALFORMED_FIXTURE: &[u8] =
     include_bytes!("fixtures/products/specialized/lsr/LSR-LSR_empty.txt");
+
+#[test]
+fn mixed_issue_totals_partition_source_contradictions_without_changing_outcomes() {
+    let reference = "2026-12-28T06:44:00Z".parse().expect("reference time");
+    let aag = emwin_parser::enrich_product_at(
+        "AAGAAK.TXT",
+        b"FXUS99 PAFC 280145\nAAGAAK\nGuidance for: PAAK (Atka, AK) issued at 0145 UTC 28 Dec 2027\nForecast period: bad\nWinds: calm\nForecast period: 0400 to 0500 UTC 28 December 2026\nForecast type: TEMPORARY: less than half\nWinds: missing\nVisibility: 6 or more sm\nCeiling: 5000 feet AGL\nClouds: overcast\nWeather: -SHSN (light snow showers)",
+        reference,
+    );
+    let shef = emwin_parser::enrich_product_at(
+        "FTPCAR.TXT",
+        b"FOUS81 KCAR 280644\nFTPCAR\n.E MEZ001 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/\n.E1 71/63\n.E MEZ002 0705 Z DH21/DC2207060229/TAIFZZZ/DIH3/52",
+        reference,
+    );
+    let clean = emwin_parser::enrich_product_at("CLIDSM.txt", CLI_FIXTURE, reference);
+
+    let aag_quality = aag.extraction_quality();
+    assert_eq!(
+        (
+            aag_quality.issues,
+            aag_quality.source_contradictions,
+            aag_quality.parse_issues
+        ),
+        (2, 1, 1)
+    );
+    assert_eq!(aag_quality.outcome, ExtractionOutcome::Partial);
+    let shef_quality = shef.extraction_quality();
+    assert_eq!(
+        (
+            shef_quality.issues,
+            shef_quality.source_contradictions,
+            shef_quality.parse_issues
+        ),
+        (1, 1, 0)
+    );
+    assert_eq!(shef_quality.outcome, ExtractionOutcome::Partial);
+    let clean_quality = clean.extraction_quality();
+    assert_eq!(
+        (
+            clean_quality.issues,
+            clean_quality.source_contradictions,
+            clean_quality.parse_issues
+        ),
+        (0, 0, 0)
+    );
+    assert_eq!(clean_quality.outcome, ExtractionOutcome::Parsed);
+
+    let mut metrics = ExtractionMetrics::default();
+    for quality in [&clean_quality, &aag_quality, &shef_quality] {
+        metrics.record(quality);
+    }
+    assert_eq!(
+        (
+            metrics.totals.parsed,
+            metrics.totals.partial,
+            metrics.totals.products_with_issues_total,
+            metrics.totals.issues_total,
+            metrics.totals.source_contradictions_total,
+            metrics.totals.parse_issues_total,
+        ),
+        (1, 2, 2, 3, 2, 1)
+    );
+    let aag_metrics = &metrics.families["aag_bulletin"];
+    assert_eq!(
+        (
+            aag_metrics.partial,
+            aag_metrics.issues_total,
+            aag_metrics.source_contradictions_total,
+            aag_metrics.parse_issues_total,
+        ),
+        (1, 2, 1, 1)
+    );
+    let shef_metrics = &metrics.families["shef_bulletin"];
+    assert_eq!(
+        (
+            shef_metrics.partial,
+            shef_metrics.issues_total,
+            shef_metrics.source_contradictions_total,
+            shef_metrics.parse_issues_total,
+        ),
+        (1, 1, 1, 0)
+    );
+}
+
+#[test]
+fn source_contradiction_partition_uses_exact_issue_codes() {
+    let mut enrichment = enrich_product("CLIDSM.txt", CLI_FIXTURE);
+    assert!(enrichment.issues.is_empty());
+    for code in [
+        "aag_temporal_conflict",
+        "shef_creation_date_mismatch",
+        "aag_temporal_conflict_extra",
+        "shef_creation_date_mismatch_extra",
+        "aag_",
+        "shef_creation_date",
+    ] {
+        enrichment.issues.push(ProductParseIssue {
+            kind: "test",
+            code,
+            message: String::new(),
+            line: None,
+        });
+    }
+    let quality = enrichment.extraction_quality();
+    assert_eq!(quality.issues, 6);
+    assert_eq!(quality.source_contradictions, 2);
+    assert_eq!(quality.parse_issues, 4);
+    assert_eq!(quality.outcome, ExtractionOutcome::Partial);
+}
+
+#[test]
+fn legacy_metrics_fields_default_partition_totals_to_zero() {
+    let metrics: FamilyExtractionMetrics = serde_json::from_value(serde_json::json!({
+        "parsed": 2,
+        "products_with_issues_total": 1,
+        "issues_total": 4,
+        "partial": 1,
+        "unstructured": 0,
+        "unsupported": 0,
+        "malformed": 0,
+        "unknown": 0,
+        "expected_extraction_total": 3,
+        "required_geometry_total": 0,
+        "missing_required_geometry_total": 0,
+        "ugc_identifiers_total": 0,
+        "unknown_ugc_identifiers_total": 0,
+        "unresolved_stations_total": 0,
+        "metar_source_reports_total": 0,
+        "metar_matched_reports_total": 0,
+        "metar_missing_reports_total": 0
+    }))
+    .expect("legacy metrics should deserialize");
+    assert_eq!(metrics.parsed, 2);
+    assert_eq!(metrics.products_with_issues_total, 1);
+    assert_eq!(metrics.issues_total, 4);
+    assert_eq!(metrics.source_contradictions_total, 0);
+    assert_eq!(metrics.parse_issues_total, 0);
+}
 
 #[test]
 fn classifies_clean_parsed_fixture() {
@@ -292,6 +433,7 @@ fn metrics_group_outcomes_by_bounded_family_and_totals() {
             partial: 2,
             products_with_issues_total: 1,
             issues_total: 1,
+            parse_issues_total: 1,
             unstructured: 1,
             expected_extraction_total: 2,
 
