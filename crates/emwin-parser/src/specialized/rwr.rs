@@ -159,12 +159,25 @@ pub(crate) fn parse_rwr_bulletin(
             in_note = false;
             continue;
         }
+        // True when no nonblank line follows this line in the product.
+        let terminal = lines.clone().all(|line| line.trim().is_empty());
         if trimmed.starts_with("$$") {
             in_note = false;
             table = None;
             pending_ugc_header = None;
             pending_ugc_codes.clear();
             pending_name = None;
+            continue;
+        }
+        // A lone terminal CITY line is an incomplete table heading, not a section label.
+        if terminal && trimmed == "CITY" {
+            issues.push(ProductParseIssue::new(
+                "rwr_parse",
+                "truncated_rwr_product",
+                "RWR ends at an incomplete CITY table heading",
+                Some(trimmed.to_string()),
+            ));
+            table = None;
             continue;
         }
         if looks_like_ugc_header(trimmed) {
@@ -314,7 +327,17 @@ pub(crate) fn parse_rwr_bulletin(
         if let (Some(layout), Some(section)) = (&table, bulletin.sections.last_mut()) {
             // Reject only the affected row when a column is invalid.
             let result = match layout {
-                Table::City(layout) => parse_rwr_row(raw_line, *layout).map(|mut row| {
+                Table::City(layout) => parse_rwr_row(raw_line, *layout, terminal).map(|decoded| {
+                    // Keep the decoded row available for any six-hour continuation lines.
+                    let mut row = decoded.observation;
+                    if decoded.truncated {
+                        issues.push(ProductParseIssue::new(
+                            "rwr_parse",
+                            "truncated_rwr_row",
+                            "Probable truncated RWR terminal row; retained complete fields",
+                            Some(trimmed.to_string()),
+                        ));
+                    }
                     while let Some(summary) = lines.next_if(|l| l.trim_start().starts_with("6HR "))
                     {
                         for part in summary.trim().split_terminator(';').map(str::trim) {
@@ -661,16 +684,67 @@ fn build_issue_time(
         .ok_or_else(|| "RWR issue time is invalid".to_string())
 }
 
+/// One decoded city table row and whether its terminal columns were incomplete.
+struct DecodedCityRow {
+    /// Observation containing only complete or syntactically valid fields.
+    observation: RwrObservation,
+    /// True when the row ended before all fixed table columns were present.
+    truncated: bool,
+}
+
+/// Reads an integer column and leaves a terminal token cut before its printed edge missing.
+fn terminal_i32_field(
+    line: &str,
+    start: usize,
+    end: usize,
+    name: &str,
+    terminal: bool,
+    truncated: &mut bool,
+) -> Result<Option<i32>, String> {
+    // Numeric columns right-align values before a trailing separator space.
+    if terminal && line.len() < end.saturating_sub(1) {
+        *truncated = true;
+        return Ok(None);
+    }
+    parse_optional_i32(field(line, start, end)?, name)
+}
+
+/// Reads a humidity column and leaves a terminal token cut before its printed edge missing.
+fn terminal_u8_field(
+    line: &str,
+    start: usize,
+    end: usize,
+    terminal: bool,
+    truncated: &mut bool,
+) -> Result<Option<u8>, String> {
+    // Numeric columns right-align values before a trailing separator space.
+    if terminal && line.len() < end.saturating_sub(1) {
+        *truncated = true;
+        return Ok(None);
+    }
+    let raw = field(line, start, end)?.trim();
+    if is_missing_token(raw) {
+        return Ok(None);
+    }
+    raw.parse::<u8>()
+        .map(Some)
+        .map_err(|_| "RWR relative humidity is invalid".to_string())
+}
+
 /// Parses one fixed-width observation row from an RWR table.
-fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, String> {
+fn parse_rwr_row(line: &str, layout: CityLayout, terminal: bool) -> Result<DecodedCityRow, String> {
     // Numeric fields can start left of the centered header label.
     let [sky, temp, dew, rh, wind_start, pres, remarks_start] = match layout {
         CityLayout::Standard => [15, 24, 28, 32, 36, 46, 52],
         CityLayout::Wide => [16, 28, 32, 36, 40, 48, 55],
         CityLayout::Alaska => [22, 38, 43, 43, 47, 57, 64],
     };
+    // Keep trailing padding out of parsed fields while preserving fixed column offsets.
     let trimmed_end = line.trim_end();
+    // Source row preserved without trailing whitespace.
     let raw = trimmed_end.trim_start().to_string();
+    // Track probable truncation of the final observation row.
+    let mut truncated = false;
     // Keep the original identifier separate from the city label.
     let (station_id, start) = if layout == CityLayout::Alaska {
         // Reject short headings and honor all four ID characters.
@@ -698,25 +772,32 @@ fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, Strin
         if station.is_empty() {
             return Err("RWR row is missing a station".to_string());
         }
-        return Ok(RwrObservation {
-            station,
-            station_id,
-            six_hour_min_temp_f: None,
-            six_hour_max_temp_f: None,
-            six_hour_precipitation: None,
-            sky_weather: None,
-            temperature_f: None,
-            dewpoint_f: None,
-            relative_humidity_percent: None,
-            wind: None,
-            pressure_inhg: None,
-            pressure_tendency: None,
-            remarks: None,
-            raw,
+        return Ok(DecodedCityRow {
+            observation: RwrObservation {
+                station,
+                station_id,
+                six_hour_min_temp_f: None,
+                six_hour_max_temp_f: None,
+                six_hour_precipitation: None,
+                sky_weather: None,
+                temperature_f: None,
+                dewpoint_f: None,
+                relative_humidity_percent: None,
+                wind: None,
+                pressure_inhg: None,
+                pressure_tendency: None,
+                remarks: None,
+                raw,
+            },
+            truncated: false,
         });
     }
-    if trimmed_end.len() < pres {
+    // Keep malformed interior rows invalid while allowing truncated final rows.
+    if !terminal && trimmed_end.len() < pres {
         return Err("RWR row is shorter than the observation table columns".to_string());
+    }
+    if terminal && trimmed_end.len() < pres {
+        truncated = true;
     }
     let station = field(trimmed_end, start, sky)?.trim().to_string();
     if station.is_empty() {
@@ -728,52 +809,82 @@ fn parse_rwr_row(line: &str, layout: CityLayout) -> Result<RwrObservation, Strin
     } else {
         Some(sky_raw.to_string())
     };
-    let temperature_f = parse_optional_i32(field(trimmed_end, temp, dew)?, "temperature")?;
-    let dewpoint_f = parse_optional_i32(field(trimmed_end, dew, rh)?, "dewpoint")?;
-    let rh_raw = field(trimmed_end, rh, wind_start)?.trim();
-    let relative_humidity_percent = if is_missing_token(rh_raw) {
-        None
-    } else {
-        Some(
-            rh_raw
-                .parse::<u8>()
-                .map_err(|_| "RWR relative humidity is invalid".to_string())?,
-        )
-    };
+    let temperature_f = terminal_i32_field(
+        trimmed_end,
+        temp,
+        dew,
+        "temperature",
+        terminal,
+        &mut truncated,
+    )?;
+    let dewpoint_f =
+        terminal_i32_field(trimmed_end, dew, rh, "dewpoint", terminal, &mut truncated)?;
+    let relative_humidity_percent =
+        terminal_u8_field(trimmed_end, rh, wind_start, terminal, &mut truncated)?;
     let wind_raw = field(trimmed_end, wind_start, pres)?.trim();
     let wind = if is_missing_token(wind_raw) {
         None
     } else {
-        // Alaska winds keep the transmitted knots, with no rounding or conversion.
-        let mut wind = parse_wind(wind_raw)?;
-        if layout == CityLayout::Alaska {
-            wind.speed_kt = wind.speed_mph.take();
-            wind.gust_kt = wind.gust_mph.take();
+        match parse_wind(wind_raw) {
+            Ok(mut wind) => {
+                // Alaska winds keep the transmitted knots, with no rounding or conversion.
+                if layout == CityLayout::Alaska {
+                    wind.speed_kt = wind.speed_mph.take();
+                    wind.gust_kt = wind.gust_mph.take();
+                }
+                Some(wind)
+            }
+            // A trailing wind token cut by truncation is missing, not malformed input.
+            Err(_) if terminal && trimmed_end.len() < pres => {
+                truncated = true;
+                None
+            }
+            Err(message) => return Err(message),
         }
-        Some(wind)
     };
     let pressure_raw = field(trimmed_end, pres, remarks_start)?.trim();
-    let (pressure_inhg, pressure_tendency) = parse_pressure(pressure_raw)?;
+    let (pressure_inhg, pressure_tendency) = if terminal
+        && trimmed_end.len() < remarks_start
+        && !is_missing_token(pressure_raw)
+        && pressure_raw.len() < 5
+    {
+        // A pressure token shorter than the five-character format may be truncated.
+        truncated = true;
+        (None, None)
+    } else {
+        match parse_pressure(pressure_raw) {
+            Ok(values) => values,
+            // A pressure token cut by truncation stays missing instead of malformed.
+            Err(_) if terminal && trimmed_end.len() < remarks_start => {
+                truncated = true;
+                (None, None)
+            }
+            Err(message) => return Err(message),
+        }
+    };
     let remarks = trimmed_end
         .get(remarks_start..)
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string);
-    Ok(RwrObservation {
-        station,
-        station_id,
-        six_hour_min_temp_f: None,
-        six_hour_max_temp_f: None,
-        six_hour_precipitation: None,
-        sky_weather,
-        temperature_f,
-        dewpoint_f,
-        relative_humidity_percent,
-        wind,
-        pressure_inhg,
-        pressure_tendency,
-        remarks,
-        raw,
+    Ok(DecodedCityRow {
+        observation: RwrObservation {
+            station,
+            station_id,
+            six_hour_min_temp_f: None,
+            six_hour_max_temp_f: None,
+            six_hour_precipitation: None,
+            sky_weather,
+            temperature_f,
+            dewpoint_f,
+            relative_humidity_percent,
+            wind,
+            pressure_inhg,
+            pressure_tendency,
+            remarks,
+            raw,
+        },
+        truncated,
     })
 }
 
@@ -1413,5 +1524,198 @@ $$";
                 .iter()
                 .any(|issue| issue.code == "unresolved_rwr_time")
         );
+    }
+
+    #[test]
+    fn truncated_terminal_rows_keep_complete_city_fields_without_inference() {
+        let header = "CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS";
+        let cases = [
+            (
+                "STAMFORD         N/A     33  23  68 W2",
+                "STAMFORD",
+                None,
+                Some(33),
+                Some(23),
+                Some(68),
+                Some(("W", 2)),
+            ),
+            (
+                "LAREDO         CLEAR     46  26  45 E6",
+                "LAREDO",
+                Some("CLEAR"),
+                Some(46),
+                Some(26),
+                Some(45),
+                Some(("E", 6)),
+            ),
+            (
+                "ALBUQUERQUE NM FAIR",
+                "ALBUQUERQUE NM",
+                Some("FAIR"),
+                None,
+                None,
+                None,
+                None,
+            ),
+            ("PORT ISA", "PORT ISA", None, None, None, None, None),
+        ];
+        for (source, station, sky, temp, dew, rh, wind) in cases {
+            let text = format!("{header}\n{source}");
+            let (bulletin, issues) = parse_rwr_bulletin("RWR", &text);
+            assert_eq!(issues.len(), 1, "{source}: {issues:?}");
+            assert_eq!(issues[0].code, "truncated_rwr_row");
+            let row = &bulletin.expect("truncated bulletin").sections[0].observations[0];
+            assert_eq!(row.station, station);
+            assert_eq!(row.sky_weather.as_deref(), sky);
+            assert_eq!(row.temperature_f, temp);
+            assert_eq!(row.dewpoint_f, dew);
+            assert_eq!(row.relative_humidity_percent, rh);
+            assert_eq!(
+                row.wind
+                    .as_ref()
+                    .map(|value| (value.direction.as_deref(), value.speed_mph)),
+                wind.map(|(direction, speed)| (Some(direction), Some(speed)))
+            );
+            assert_eq!(row.pressure_inhg, None);
+            assert_eq!(row.remarks, None);
+        }
+        let partial_row = "STAMFORD         N/A     33  23  68 W2";
+        let split_text = format!("{header}\n{}", &partial_row[..26]);
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", &split_text);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].code, "truncated_rwr_row");
+        let row = &bulletin.expect("partial temperature").sections[0].observations[0];
+        assert_eq!(row.station, "STAMFORD");
+        assert_eq!(row.temperature_f, None);
+        assert_eq!(row.dewpoint_f, None);
+        assert_eq!(row.relative_humidity_percent, None);
+    }
+
+    #[test]
+    fn bare_terminal_city_heading_reports_truncated_product() {
+        let text = "\
+CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
+GOOD           SUNNY     40  20  50 W10       30.10F
+$$
+
+SUPPLEMENTAL OBSERVATIONS (NWS NORMAN AREA)
+
+CITY";
+        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].code, "truncated_rwr_product");
+        let observations = &bulletin.expect("truncated bulletin").sections[0].observations;
+        assert_eq!(observations.len(), 1);
+        assert_eq!(observations[0].station, "GOOD");
+    }
+
+    #[test]
+    fn marine_sparse_station_rows_and_present_fields_decode() {
+        let text = "\
+GMZ033-280700-
+KEYS
+
+STATION/POSITION TEMP    WIND        WAVE   SWELL
+                 AIR SEA DIR/SP/G    HT/PER HT/PER
+                 (F)     (DEG/KT/KT) (FT/S) (FT/S)
+SAND KEY          72
+65S MOBILE       NOT AVBL
+GRAYS REEF
+LONG KEY          69
+20E CANAVERAL     65     320/ 21/ 25   5/12   3/12
+$$";
+        let (bulletin, issues) = parse_rwr_bulletin("RWRBOY", text);
+        assert!(issues.is_empty(), "{issues:?}");
+        let rows = &bulletin.expect("RWRBOY bulletin").sections[0].marine_observations;
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].station, "SAND KEY");
+        assert_eq!(rows[0].air_f, Some(72));
+        assert_eq!(rows[1].station, "65S MOBILE");
+        assert_eq!(rows[1].air_f, None);
+        assert_eq!(rows[2].station, "GRAYS REEF");
+        assert_eq!((rows[2].air_f, rows[2].sea_f), (None, None));
+        assert_eq!(rows[2].direction_degrees, None);
+        assert_eq!(rows[3].station, "LONG KEY");
+        assert_eq!(rows[3].air_f, Some(69));
+        assert_eq!(
+            (rows[4].wave_height_ft, rows[4].wave_period_s),
+            (Some(5), Some(12))
+        );
+        assert_eq!(
+            (rows[4].swell_height_ft, rows[4].swell_period_s),
+            (Some(3), Some(12))
+        );
+    }
+
+    #[test]
+    fn boyeka_marine_layout_decodes_wind_wave_and_swell_order() {
+        let text = "\
+NZUS66 KEKA 280550
+BOYEKA
+AREA BUOY/C-MAN ROUNDUP - 1000 PM PST SUN DEC 27 2026
+
+OPEN PACIFIC BUOYS...
+
+STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   WND WV SWELL
+                       AIR SEA DIR/SP/G            HT/PER HT/PER HT/PER/DIR
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S) (FT/S/D)
+46246 OS Papa    0456      45                N/A    13/20   8/10  11/280/20
+46184 N Nomad    0500   42     330/ 29/ 37  980.3   11/ 9
+46246 OS Papa    0456      45                N/A    13/20   8/10  11// 20
+LJPC1 La Jolla   0520          110/  3/  8   N/A     3/12          3/ 6
+$$";
+        let (bulletin, issues) = parse_rwr_bulletin("BOYEKA", text);
+        assert!(issues.is_empty(), "{issues:?}");
+        let rows = &bulletin.expect("BOYEKA bulletin").sections[0].marine_observations;
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].station, "46246 OS Papa");
+        assert_eq!(rows[0].time_utc.as_deref(), Some("0456"));
+        assert_eq!((rows[0].air_f, rows[0].sea_f), (None, Some(45)));
+        assert_eq!(rows[0].pressure_mb, None);
+        assert_eq!(
+            (rows[0].wave_height_ft, rows[0].wave_period_s),
+            (Some(13), Some(20))
+        );
+        assert_eq!(
+            (rows[0].wind_wave_height_ft, rows[0].wind_wave_period_s),
+            (Some(8), Some(10))
+        );
+        assert_eq!(
+            (
+                rows[0].swell_height_ft,
+                rows[0].swell_period_s,
+                rows[0].swell_direction_degrees
+            ),
+            (Some(11), Some(20), Some(280))
+        );
+        assert_eq!((rows[1].air_f, rows[1].sea_f), (Some(42), None));
+        assert_eq!(
+            (rows[1].direction_degrees, rows[1].speed_kt, rows[1].gust_kt),
+            (Some(330), Some(29), Some(37))
+        );
+        assert_eq!(rows[1].pressure_mb, Some(980.3));
+        assert_eq!(
+            (rows[1].wave_height_ft, rows[1].wave_period_s),
+            (Some(11), Some(9))
+        );
+        assert_eq!(
+            (
+                rows[2].swell_height_ft,
+                rows[2].swell_period_s,
+                rows[2].swell_direction_degrees
+            ),
+            (Some(11), Some(20), None)
+        );
+        assert_eq!(
+            (rows[3].direction_degrees, rows[3].speed_kt, rows[3].gust_kt),
+            (Some(110), Some(3), Some(8))
+        );
+        assert_eq!(
+            (rows[3].wave_height_ft, rows[3].wave_period_s),
+            (Some(3), Some(12))
+        );
+        assert_eq!(rows[3].swell_height_ft, Some(3));
+        assert_eq!(rows[3].swell_direction_degrees, Some(6));
+        assert_eq!(rows[3].swell_period_s, None);
     }
 }
