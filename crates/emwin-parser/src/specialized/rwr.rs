@@ -205,12 +205,12 @@ pub(crate) fn parse_rwr_bulletin(
             table = None;
             continue;
         }
-        // Only adjacent lines consumed with a successful land row have a station.
-        if trimmed.starts_with("6HR ") {
+        // Only adjacent lines consumed with a successful row have a station.
+        if trimmed.starts_with("6HR ") || trimmed.starts_with("WVE H/P") {
             issues.push(ProductParseIssue::new(
                 "rwr_parse",
                 "invalid_rwr_row",
-                "Six-hour summary has no preceding station row",
+                "No matching station row for this continuation",
                 Some(trimmed.into()),
             ));
             continue;
@@ -330,9 +330,19 @@ pub(crate) fn parse_rwr_bulletin(
                     }
                     section.observations.push(row);
                 }),
-                Table::Marine(layout) => layout
-                    .parse(raw_line)
-                    .map(|row| section.marine_observations.push(row)),
+                Table::Marine(layout) => layout.parse(raw_line).map(|mut row| {
+                    if let Some(line) = lines.next_if(|l| l.trim_start().starts_with("WVE H/P"))
+                        && let Err(message) = row.add_waves(line.trim())
+                    {
+                        issues.push(ProductParseIssue::new(
+                            "rwr_parse",
+                            "invalid_rwr_row",
+                            message,
+                            Some(line.trim().to_string()),
+                        ));
+                    }
+                    section.marine_observations.push(row)
+                }),
             };
             if let Err(message) = result {
                 issues.push(ProductParseIssue::new(
@@ -960,6 +970,38 @@ mod tests {
         assert_eq!(
             sections.last().unwrap().name.as_deref(),
             Some("_____LAKE CHAMPLAIN_____")
+        );
+    }
+
+    #[test]
+    fn partial_waves_and_adjacent_continuations_keep_station_identity() {
+        let text = "STATION/POSITION TIME  TEMP    WIND        PRES    WAVE
+                       AIR SEA DIR/SP/G            HT
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT)
+MICHIGAN CITY    0040   41      10/ 13/ 14 1024.4R 2
+STATION/POSITION TIME  TEMP    WIND        PRES    WAVE
+                       AIR SEA DIR/SP/G            HT/PER
+                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S)
+NANTUCKET        0150   47 47   80/  8/ 10 1025.6F 1
+WVE H/P(F/S)=  5/ 8
+BUOY             0150   59 59  360/ 12/ 14 1025.0R
+WVE H/P(F/S)=  2/ 3
+WVE H/P(F/S)=  9/ 7
+NEXT             0150   59 59  360/ 12/ 14 1025.0R
+WVE H/P(F/S)=  x/ 7";
+        let (bulletin, issues) = parse_rwr_bulletin("RWRIN", text);
+        assert_eq!(issues.len(), 3, "{issues:?}");
+        let rows = &bulletin.unwrap().sections[0].marine_observations;
+        assert_eq!(
+            rows.iter()
+                .map(|r| (r.wave_height_ft, r.wave_period_s))
+                .collect::<Vec<_>>(),
+            [
+                (Some(2), None),
+                (Some(1), None),
+                (Some(2), Some(3)),
+                (None, None)
+            ]
         );
     }
 

@@ -72,7 +72,14 @@ impl<'a> MarineLayout<'a> {
                     "VSBY" => "(MI)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/PER/DIR") => "(FT/S/D)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/DIR") => "(FT/D)",
-                    "WAVE" | "SWELL" if detail.get(start..)?.starts_with("HT/PER") => "(FT/S)",
+                    "WAVE" | "SWELL"
+                        if detail.get(start..)?.split_whitespace().next() == Some("HT/PER") =>
+                    {
+                        "(FT/S)"
+                    }
+                    "WAVE" if detail.get(start..)?.split_whitespace().next() == Some("HT") => {
+                        "(FT)"
+                    }
                     "WAVE" | "SWELL" => return None,
                     _ => "",
                 };
@@ -85,6 +92,7 @@ impl<'a> MarineLayout<'a> {
                     "(FT/S/D)" if matches!(afos, "RWRCHS" | "RWRILM") => "HT/DIR/PER",
                     "(FT/S/D)" => "HT/PER/DIR",
                     "(FT/D)" => "HT/DIR",
+                    "(FT)" => "HEIGHT",
                     _ => key,
                 };
                 columns.push((decoder, start));
@@ -145,7 +153,12 @@ impl<'a> MarineLayout<'a> {
                     }
                     "PRES" => (row.pressure_mb, row.pressure_tendency) = parse_pressure(value)?,
                     "VSBY" => row.visibility_miles = Some(value.into()),
-                    "WAVE" => [row.wave_height_ft, row.wave_period_s] = group(value)?,
+                    "WAVE" if value.contains('/') => {
+                        [row.wave_height_ft, row.wave_period_s] = group(value)?
+                    }
+                    "HEIGHT" | "WAVE" => {
+                        row.wave_height_ft = Some(value.parse().map_err(|_| "Invalid wave height")?)
+                    }
                     "SWELL" => [row.swell_height_ft, row.swell_period_s] = group(value)?,
                     "HT/DIR" if !value.contains('/') => {
                         row.swell_height_ft =
@@ -174,6 +187,24 @@ impl<'a> MarineLayout<'a> {
             return Err("Invalid marine swell direction".into());
         }
         Ok(row)
+    }
+}
+
+impl RwrMarineObservation {
+    /// Associate a separate wave group only with a reporting station lacking inline wave fields.
+    pub(super) fn add_waves(&mut self, line: &str) -> Result<(), String> {
+        if self.wave_height_ft.is_some()
+            || self.wave_period_s.is_some()
+            || self.raw.ends_with("NOT AVBL")
+        {
+            return Err("Unexpected wave continuation".into());
+        }
+        // The printed units give height in feet and period in seconds.
+        let value = line
+            .strip_prefix("WVE H/P(F/S)=")
+            .ok_or("Invalid wave continuation units")?;
+        [self.wave_height_ft, self.wave_period_s] = group(value)?;
+        Ok(())
     }
 }
 

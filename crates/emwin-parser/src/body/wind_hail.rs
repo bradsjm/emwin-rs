@@ -85,7 +85,7 @@ impl WindHailEntry {
 
     /// Returns the guaranteed lower bound in canonical units: inches for hail and mph for wind.
     ///
-    /// A `<` comparison only supplies an upper bound, so it returns `None`. Missing numeric
+    /// A `<` or `≤` comparison only supplies an upper bound, so it returns `None`. Missing numeric
     /// values, unsupported units, non-finite values, and negative values also return `None`.
     /// Knots are converted to miles per hour for wind measurements.
     pub fn guaranteed_lower_bound(&self) -> Option<f64> {
@@ -249,7 +249,13 @@ pub(crate) fn parse_numeric_value(
 ) -> Result<WindHailEntry, ProductParseIssue> {
     let normalized = normalize_modern_value(value);
     let value = normalized.as_str();
-    let (comparison, remainder) = if let Some(rest) = value.strip_prefix('<') {
+    let (comparison, remainder) = if kind == WindHailKind::MaxHailSize
+        && value
+            .get(..6)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("up to "))
+    {
+        (Some('≤'), value[6..].trim())
+    } else if let Some(rest) = value.strip_prefix('<') {
         (Some('<'), rest.trim())
     } else if let Some(rest) = value.strip_prefix('>') {
         (Some('>'), rest.trim())

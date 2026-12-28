@@ -872,6 +872,37 @@ mod tests {
     }
 
     #[test]
+    fn hail_upper_limit_is_not_an_observed_minimum() {
+        let plan = crate::body::body_extraction_plan(FULL_PLAN);
+        for value in ["Up to .75", "UP TO 0.75 inches"] {
+            let xml = CAP_WARNING.replace(">0.75<", &format!(">{value}<"));
+            let result = parse_cap_body_with_issues(&xml, &plan, None);
+            let hail = result
+                .body
+                .as_ref()
+                .unwrap()
+                .as_vtec_event()
+                .unwrap()
+                .segments[0]
+                .wind_hail
+                .iter()
+                .find(|v| v.kind == WindHailKind::MaxHailSize)
+                .unwrap();
+            assert_eq!(hail.comparison, Some('≤'));
+            assert_eq!(
+                hail.units.as_deref(),
+                Some(if value.ends_with("inches") {
+                    "INCHES"
+                } else {
+                    "IN"
+                })
+            );
+            assert_eq!(hail.numeric_value, Some(0.75));
+            assert_eq!(hail.guaranteed_lower_bound(), None);
+        }
+    }
+
+    #[test]
     fn cap_warning_projects_to_vtec_body() {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
 
