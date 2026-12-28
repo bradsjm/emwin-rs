@@ -27255,6 +27255,14 @@
     "latitude": 41.3,
     "longitude": -92.2
   },
+  "SIGN4": {
+    "state_code": "NJ",
+    "stream_name": "Passaic River",
+    "proximity": "at",
+    "place_name": "Singac",
+    "latitude": 40.8944,
+    "longitude": -74.2661
+  },
   "SILO3": {
     "state_code": "OR",
     "stream_name": "Siletz River",

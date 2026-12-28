@@ -470,7 +470,7 @@ The crate ships generated lookup tables for:
 - UGC county, public zone, marine zone, and fire-zone metadata
 - NWSLID metadata from sources including the National Water Prediction Service
 
-Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1), `MHDC3`, `HOPR1`, `BDGM3`, `WODR1` and `WSTR1`.
+Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1), `MHDC3`, `HOPR1`, `BDGM3`, `WODR1`, `WSTR1` and [`SIGN4`](https://api.water.noaa.gov/nwps/v1/gauges/SIGN4).
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
@@ -496,7 +496,7 @@ Alaska aviation guidance keeps dates, overlapping periods, weather and units as 
 
 Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts.
 
-Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. In the first `Today` column, `/45` omits the overnight low and gives a high of 45. A precipitation entry of `/00` omits the overnight probability and gives a daytime probability of zero.
+Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. When the table specifies midnight-to-midnight precipitation in inches, `precip_inches` gives the amount for each day. `MM` means missing, not zero. In the first `Today` column, `/45` omits the overnight low and gives a high of 45. A precipitation entry of `/00` omits the overnight probability and gives a daytime probability of zero.
 
 TAF verification bulletins (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
 

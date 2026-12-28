@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn northeast_forecast_points_match_nwps() {
-        assert_eq!(super::nwslid::catalog().len(), 4170);
+        assert_eq!(super::nwslid::catalog().len(), 4171);
         for (id, state, stream, proximity, place, lat, lon) in [
             (
                 "MHDC3",
@@ -681,6 +681,15 @@ mod tests {
                 "Wood River Junction",
                 41.44510024,
                 -71.68089828,
+            ),
+            (
+                "SIGN4",
+                "NJ",
+                "Passaic River",
+                "at",
+                "Singac",
+                40.8944,
+                -74.2661,
             ),
             (
                 "WSTR1",

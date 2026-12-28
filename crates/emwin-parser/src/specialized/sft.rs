@@ -58,6 +58,9 @@ pub struct SftForecast {
     pub precip_night_percent: Option<u8>,
     /// Daytime precipitation probability percent, or `None` for `MM`.
     pub precip_day_percent: Option<u8>,
+    /// Forecast precipitation in inches from midnight to midnight when printed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub precip_inches: Option<f64>,
 }
 
 /// Month names accepted in the printed date header row.
@@ -244,6 +247,7 @@ fn parse_station(lines: &[&str], periods: &[SftPeriod]) -> Option<SftStation> {
             high,
             precip_night_percent,
             precip_day_percent,
+            precip_inches: None,
         });
     }
     Some(SftStation {
@@ -289,6 +293,10 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
             }
         }
     }
+    // Only the explicit units legend declares a fifth station row.
+    let daily_inches = lines[..data_start]
+        .iter()
+        .any(|line| line.eq_ignore_ascii_case("Quantitative precipitation - inches - 12AM-12AM"));
     // Keep the top header rows so exact repeats between sections are skipped.
     let header_lines = &lines[data_start - 3..data_start];
     // Stations are grouped under the most recent dotted heading.
@@ -321,7 +329,40 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
             continue;
         }
         // Try the current line as the start of a four-line station block.
-        if let Some(station) = parse_station(&lines[index..], &periods) {
+        if let Some(mut station) = parse_station(&lines[index..], &periods) {
+            index += 4;
+            if daily_inches {
+                // Validate the whole row before attaching any amounts to their periods.
+                let amounts = lines.get(index).and_then(|line| {
+                    line.split_whitespace()
+                        .map(|token| match token {
+                            "MM" => Some(None),
+                            _ => token
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|n| n.is_finite() && *n >= 0.0)
+                                .map(Some),
+                        })
+                        .collect::<Option<Vec<_>>>()
+                });
+                if let Some(values) = amounts.filter(|v| v.len() == periods.len()) {
+                    for (forecast, amount) in station.forecasts.iter_mut().zip(values) {
+                        forecast.precip_inches = amount;
+                    }
+                    index += 1;
+                } else if index == lines.len()
+                    || section_heading(lines[index]).is_some()
+                    || lines[index..].starts_with(header_lines)
+                    || parse_station(&lines[index..], &periods).is_some()
+                {
+                    issues.push(ProductParseIssue::new(
+                        "sft_parse",
+                        "missing_sft_precipitation",
+                        "Missing daily precipitation row for this station.",
+                        Some(station.name.clone()),
+                    ));
+                }
+            }
             // Stations before any heading share an unnamed section.
             let section_index = match current_section {
                 Some(section_index) => section_index,
@@ -336,7 +377,6 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
             };
             sections[section_index].stations.push(station);
             station_count += 1;
-            index += 4;
             continue;
         }
         // Report the damaged block once and skip to the next usable boundary.
@@ -595,6 +635,34 @@ National Weather Service Test Office
     }
 
     // Literal Great Falls and test rows verify omitted operands and later-column rejection.
+    #[test]
+    fn daily_precipitation_preserves_alignment_and_recovers_after_missing_rows() {
+        let input = "Tabular State Forecast for Oklahoma
+Quantitative precipitation - inches - 12AM-12AM
+FCST FCST FCST FCST FCST FCST FCST
+Today Tue Wed Thu Fri Sat Sun
+Dec 28 Dec 29 Dec 30 Dec 31 Jan 01 Jan 02 Jan 03
+TULSA
+Sunny Sunny Sunny Sunny Sunny Sunny Rain
+/44 30/46 28/45 30/45 29/43 25/37 23/38
+/00 00/00 00/00 00/00 00/10 10/20 30/10
+0.00 MM 0.00 0.00 0.00 0.04 0.45";
+        let mut issues = Vec::new();
+        let bulletin = super::parse(input, &mut issues).unwrap();
+        assert!(issues.is_empty());
+        let forecasts = &bulletin.sections[0].stations[0].forecasts;
+        assert_eq!(forecasts[0].precip_inches, Some(0.0));
+        assert_eq!(forecasts[1].precip_inches, None);
+        assert_eq!(forecasts[6].precip_inches, Some(0.45));
+        let damaged = input.replace("0.00 MM", "OTHER\nSunny Sunny Sunny Sunny Sunny Sunny Rain\n/44 30/46 28/45 30/45 29/43 25/37 23/38\n/00 00/00 00/00 00/00 00/10 10/20 30/10\n0.00 MM");
+        let recovered = super::parse(&damaged, &mut issues).unwrap();
+        assert_eq!(issues[0].code, "missing_sft_precipitation");
+        assert_eq!(
+            recovered.sections[0].stations[1].forecasts[6].precip_inches,
+            Some(0.45)
+        );
+    }
+
     #[test]
     fn omitted_left_operand_requires_first_today_column() {
         // First Today column carries omitted low and night probability operands.
