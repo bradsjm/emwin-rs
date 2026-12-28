@@ -47,6 +47,8 @@ pub enum ProductArtifact {
     Vft(VftBulletin),
     Rwr(RwrBulletin),
     Shef(ShefBulletin),
+    /// Typed regional local observation tables.
+    LocalObservations(crate::LocalObservations),
 }
 
 impl ProductArtifact {
@@ -120,6 +122,7 @@ impl ProductArtifact {
             Self::Vft(_) => "vft",
             Self::Rwr(_) => "rwr",
             Self::Shef(_) => "shef",
+            Self::LocalObservations(_) => "local_observations",
         }
     }
 
@@ -152,6 +155,7 @@ impl ProductArtifact {
             Self::Vft(value) => serde_json::to_value(value),
             Self::Rwr(value) => serde_json::to_value(value),
             Self::Shef(value) => serde_json::to_value(value),
+            Self::LocalObservations(value) => serde_json::to_value(value),
         }
         .unwrap_or(Value::Null)
     }
@@ -299,6 +303,14 @@ impl ProductArtifact {
     pub fn as_shef(&self) -> Option<&ShefBulletin> {
         match self {
             Self::Shef(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    /// Return typed local observation sections.
+    pub fn as_local_observations(&self) -> Option<&crate::LocalObservations> {
+        match self {
+            Self::LocalObservations(value) => Some(value),
             _ => None,
         }
     }

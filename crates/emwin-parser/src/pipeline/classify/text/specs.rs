@@ -202,6 +202,18 @@ pub(crate) const RWR_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     malformed_pil: None,
 };
 
+pub(crate) const LOCAL_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
+    source: ProductEnrichmentSource::TextHeader,
+    family: "local_observations_bulletin",
+    title: "Local observations",
+    issue_kind: "local_parse",
+    invalid_code: "invalid_local_observations_bulletin",
+    invalid_message: "recognized local observations bulletin, but structured parsing failed",
+    missing_reference_code: None,
+    missing_reference_message: None,
+    malformed_pil: None,
+};
+
 pub(crate) const SHEF_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     source: ProductEnrichmentSource::TextHeader,
     family: "shef_bulletin",

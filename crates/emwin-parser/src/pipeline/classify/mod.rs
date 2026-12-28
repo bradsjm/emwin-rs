@@ -153,6 +153,11 @@ const TEXT_SPECS: &[TextFamilySpec] = &[
         classify: text::classify_text_rwr,
     },
     TextFamilySpec {
+        family: "local_observations_bulletin",
+        title: "Local observations",
+        classify: text::classify_text_local,
+    },
+    TextFamilySpec {
         family: "shef_bulletin",
         title: "SHEF observations",
         classify: text::classify_text_shef,
