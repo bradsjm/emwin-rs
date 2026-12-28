@@ -1,5 +1,6 @@
 //! Structured METAR bulletin parsing for WMO collectives without AFOS PIL lines.
 
+use super::taf::{TafReport, parse_taf_bulletin};
 use crate::ProductParseIssue;
 use serde::Serialize;
 
@@ -78,6 +79,9 @@ pub struct MetarReport {
 pub struct MetarBulletin {
     /// Individual METAR reports in the bulletin
     pub reports: Vec<MetarReport>,
+    /// Terminal aerodrome forecasts embedded in a mixed weather bulletin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub embedded_forecasts: Vec<TafReport>,
 }
 
 impl MetarBulletin {
@@ -157,32 +161,143 @@ pub(crate) fn explicit_header(line: &str) -> Option<(MetarReportKind, &str, &str
     (is_metar_station(station) && is_observation_time(time)).then_some((kind, station, time))
 }
 
+/// Parser family selected for one source fragment inside a bulletin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReportSegmentKind {
+    /// Fragment handled by the METAR observation parser.
+    Metar,
+    /// Forecast block handed to the existing TAF parser.
+    EmbeddedForecast,
+}
+
+/// Source slice and parser family preserved in bulletin order.
+struct ReportSegment<'a> {
+    /// Fragment text without its trailing report separator.
+    text: &'a str,
+    /// Family selected from the fragment header.
+    kind: ReportSegmentKind,
+}
+
+/// Recognize a station-led forecast header embedded in a mixed bulletin.
+fn starts_embedded_taf(line: &str) -> bool {
+    // Read header tokens without changing the surrounding report text.
+    let mut tokens = line.split_ascii_whitespace().peekable();
+    // Repeated TAF prefixes and modifiers can precede the station token.
+    let mut station = match tokens.next() {
+        Some(token) => token,
+        None => return false,
+    };
+    while station == "TAF" {
+        if matches!(tokens.peek().copied(), Some("AMD" | "COR")) {
+            tokens.next();
+        }
+        station = match tokens.next() {
+            Some(token) => token,
+            None => return false,
+        };
+    }
+    // Match the station shape accepted by the TAF report parser.
+    if !is_taf_station(station) {
+        return false;
+    }
+    // Station-level amendments or corrections can precede the issue time.
+    while matches!(tokens.peek().copied(), Some("AMD" | "COR")) {
+        tokens.next();
+    }
+    // Require the issue clock and published validity range that mark a TAF.
+    let Some(issue_time) = tokens.next() else {
+        return false;
+    };
+    is_taf_issue_time(issue_time) && tokens.next().is_some_and(is_taf_validity)
+}
+
+/// Match the station token shape accepted by the TAF parser.
+fn is_taf_station(token: &str) -> bool {
+    (3..=4).contains(&token.len()) && token.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
+/// Match the issue clock shape accepted by the TAF parser.
+fn is_taf_issue_time(token: &str) -> bool {
+    // Ignore an optional UTC suffix before checking fixed-width digits.
+    let digits = token.strip_suffix('Z').unwrap_or(token);
+    (token.len() == 6 || token.len() == 7)
+        && digits.len() == 6
+        && digits.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Match the modern or legacy validity token accepted by the TAF parser.
+fn is_taf_validity(token: &str) -> bool {
+    if let Some((from, to)) = token.split_once('/') {
+        from.len() == 4
+            && to.len() == 4
+            && from.bytes().all(|byte| byte.is_ascii_digit())
+            && to.bytes().all(|byte| byte.is_ascii_digit())
+    } else {
+        token.len() == 6 && token.bytes().all(|byte| byte.is_ascii_digit())
+    }
+}
+
 /// Keep collective and station-led tokens but isolate embedded reports before folding whitespace.
-fn report_segments(segment: &str) -> Vec<&str> {
-    // Only explicit timed headers start new reports without an equals sign.
+fn report_segments(segment: &str) -> Vec<ReportSegment<'_>> {
+    // Label fragments so mixed bulletins can route observations and forecasts.
     let mut parts = Vec::new();
-    // Track byte boundaries so wrapped observations remain intact.
-    let mut start = 0;
-    // A blank line ends an embedded report before the next forecast or discussion.
-    let mut end: Option<usize> = None;
+    // Track the active fragment start, family and first blank-line end.
+    let mut current: Option<(usize, ReportSegmentKind, Option<usize>)> = None;
     // Count physical bytes including CRLF.
     let mut offset = 0;
     for line in segment.split_inclusive('\n') {
-        if explicit_header(line).is_some() {
-            if let Some(previous) = end {
-                parts.push(&segment[start..previous.min(offset)]);
+        // Explicit headers start observations and station-led TAF headers start forecasts.
+        let kind = if explicit_header(line).is_some() {
+            Some(ReportSegmentKind::Metar)
+        } else if starts_embedded_taf(line) {
+            Some(ReportSegmentKind::EmbeddedForecast)
+        } else {
+            None
+        };
+        if let Some(kind) = kind {
+            if let Some((start, current_kind, end)) = current.take() {
+                // A blank line ends the preceding report before a later header.
+                let end = end.unwrap_or(offset).min(offset);
+                if end > start {
+                    parts.push(ReportSegment {
+                        text: &segment[start..end],
+                        kind: current_kind,
+                    });
+                }
             } else if offset > 0 && parts.is_empty() {
                 // A stripped AFOS marker can leave a station-led first observation.
-                parts.push(&segment[..offset]);
+                parts.push(ReportSegment {
+                    text: &segment[..offset],
+                    kind: ReportSegmentKind::Metar,
+                });
             }
-            start = offset;
-            end = Some(segment.len());
-        } else if line.trim().is_empty() && end == Some(segment.len()) {
-            end = Some(offset);
+            // Start a new report fragment at this header line.
+            current = Some((offset, kind, None));
+        } else if line.trim().is_empty()
+            && let Some((_, _, end)) = current.as_mut()
+            && end.is_none()
+        {
+            // A blank line ends both explicit reports and embedded forecast blocks.
+            *end = Some(offset);
         }
         offset += line.len();
     }
-    parts.push(&segment[start..end.unwrap_or(segment.len())]);
+    if let Some((start, kind, end)) = current {
+        // Keep the first report up to its trailing blank line.
+        let end = end.unwrap_or(segment.len()).min(segment.len());
+        if end > start {
+            parts.push(ReportSegment {
+                text: &segment[start..end],
+                kind,
+            });
+        }
+    } else if parts.is_empty() {
+        // Preserve a markerless segment for the existing station-led fallback.
+        parts.push(ReportSegment {
+            text: segment,
+            kind: ReportSegmentKind::Metar,
+        });
+    }
     parts
 }
 
@@ -199,9 +314,26 @@ pub(crate) fn parse_metar_with_header(
     let mut reports = Vec::new();
     let mut issues = Vec::new();
     let mut collective_kind = None;
+    // Collect embedded forecast blocks without adding them to observation counts.
+    let mut embedded_forecasts = Vec::new();
 
     for segment in text.split('=').flat_map(report_segments) {
-        let normalized = normalize_metar_segment(segment);
+        if segment.kind == ReportSegmentKind::EmbeddedForecast {
+            match parse_taf_bulletin(segment.text) {
+                Some((bulletin, taf_issues)) => {
+                    embedded_forecasts.extend(bulletin.reports);
+                    issues.extend(taf_issues);
+                }
+                None => issues.push(ProductParseIssue::new(
+                    "taf_parse",
+                    "invalid_taf_report",
+                    "could not parse embedded TAF report from mixed bulletin",
+                    Some(normalize_metar_segment(segment.text)),
+                )),
+            }
+            continue;
+        }
+        let normalized = normalize_metar_segment(segment.text);
         if normalized.is_empty() {
             continue;
         }
@@ -269,7 +401,13 @@ pub(crate) fn parse_metar_with_header(
         }
     }
 
-    (!reports.is_empty()).then_some((MetarBulletin { reports }, issues))
+    (!reports.is_empty()).then_some((
+        MetarBulletin {
+            reports,
+            embedded_forecasts,
+        },
+        issues,
+    ))
 }
 
 /// Normalizes whitespace in a segment by compacting ASCII separators in one pass.
@@ -678,6 +816,10 @@ fn is_observation_time(token: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    //! Explicit observations keep one-to-one source identity while bare forecast blocks are recovered separately.
+    //! The previous decoder counted embedded TAF blocks as observations and dropped the forecasts;
+    //! no existing test covered mixed SYNBOU-style bulletins.
+
     use super::{MetarReportKind, parse_metar_bulletin};
 
     #[test]
@@ -873,6 +1015,109 @@ mod tests {
         assert!(report.weather.is_empty());
         assert_eq!(report.sky_conditions.len(), 1);
         assert_eq!(report.sky_conditions[0].cover, "SCT");
+    }
+
+    #[test]
+    fn separates_embedded_forecasts_from_metar_observations() {
+        let text = "KBJC 280407Z 2804/2824 VRB06KT P6SM SKC\n\
+     FM280800 18008KT P6SM SKC\n\
+     FM281800 VRB06KT P6SM FEW200\n\
+\n\
+METAR KBJC 280245Z 27015G21KT 10SM CLR 03/M14 A3024\n\
+KCDX 280430Z 2804/2824 00000KT P6SM SCT020\n\
+     FM281200 09006KT P6SM BKN040\n\
+METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
+        let (bulletin, issues) =
+            parse_metar_bulletin(text).expect("expected mixed observation and forecast bulletin");
+
+        assert!(issues.is_empty());
+        assert_eq!(bulletin.reports.len(), 2);
+        assert_eq!(bulletin.reports[0].station, "KBJC");
+        assert_eq!(bulletin.reports[0].observation_time, "280245Z");
+        assert_eq!(bulletin.reports[1].station, "KDEN");
+        assert_eq!(bulletin.reports[1].observation_time, "280453Z");
+        assert_eq!(bulletin.embedded_forecasts.len(), 2);
+
+        let bjc = &bulletin.embedded_forecasts[0];
+        assert_eq!(bjc.station, "KBJC");
+        assert_eq!(bjc.issue_time, "280407Z");
+        assert_eq!(bjc.valid_from.as_deref(), Some("2804"));
+        assert_eq!(bjc.valid_to.as_deref(), Some("2824"));
+        assert_eq!(bjc.initial_conditions.visibility.as_deref(), Some("P6SM"));
+        assert_eq!(
+            bjc.initial_conditions
+                .wind
+                .as_ref()
+                .map(|wind| (wind.speed_kt, wind.is_variable)),
+            Some((6, true))
+        );
+        assert_eq!(bjc.groups.len(), 2);
+        assert_eq!(bjc.groups[0].valid_from.as_deref(), Some("280800"));
+        assert_eq!(bjc.groups[1].valid_from.as_deref(), Some("281800"));
+
+        let cdx = &bulletin.embedded_forecasts[1];
+        assert_eq!(cdx.station, "KCDX");
+        assert_eq!(cdx.valid_from.as_deref(), Some("2804"));
+        assert_eq!(cdx.valid_to.as_deref(), Some("2824"));
+        assert_eq!(cdx.groups.len(), 1);
+        assert_eq!(cdx.groups[0].valid_from.as_deref(), Some("281200"));
+    }
+
+    #[test]
+    fn mixed_synbou_preserves_all_explicit_occurrence_identities() {
+        let mut source = String::from("399\nNZUS99 KBOU 280108\nSYNBOU\n");
+        let mut expected_speci = 0;
+        for index in 0..1526 {
+            if index > 0 && index % 50 == 0 && index / 50 <= 30 {
+                let station = index / 50;
+                source.push_str(&format!(
+                    "\nKJ{station:02} 280407Z 2804/2824 VRB06KT P6SM SKC\n     FM280800 18008KT P6SM SKC\n     FM281800 VRB06KT P6SM FEW200\n\n"
+                ));
+            }
+            let kind = if index >= 1512 {
+                expected_speci += 1;
+                "SPECI"
+            } else {
+                "METAR"
+            };
+            let day = 27 + index / 1440;
+            let hour = (index % 1440) / 60;
+            let minute = index % 60;
+            source.push_str(&format!(
+                "{kind} K{:03} {day}{hour:02}{minute:02}Z 00000KT 10SM CLR 00/M01 A3000\n",
+                index % 1000
+            ));
+        }
+
+        let result = crate::enrich_product("SYNBOU.TXT", source.as_bytes());
+        assert!(result.issues.is_empty(), "{:?}", result.issues);
+        let bulletin = result
+            .parsed
+            .as_ref()
+            .and_then(crate::ProductArtifact::as_metar)
+            .expect("mixed METAR artifact");
+        assert_eq!(bulletin.reports.len(), 1526);
+        assert_eq!(
+            bulletin
+                .reports
+                .iter()
+                .filter(|report| report.kind == MetarReportKind::Speci)
+                .count(),
+            expected_speci
+        );
+        assert_eq!(bulletin.embedded_forecasts.len(), 30);
+        assert!(
+            bulletin
+                .reports
+                .iter()
+                .all(|report| !report.station.starts_with("KJ"))
+        );
+
+        let quality = result.extraction_quality_with_source(source.as_bytes());
+        assert_eq!(quality.metar_source_reports, 1526);
+        assert_eq!(quality.metar_matched_reports, 1526);
+        assert_eq!(quality.metar_missing_reports, 0);
+        assert_eq!(quality.outcome, crate::ExtractionOutcome::Parsed);
     }
 
     #[test]
