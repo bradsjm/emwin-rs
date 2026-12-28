@@ -142,6 +142,14 @@ fn river_cancellation_needs_no_storm_polygon() {
 fn hanford_local_dispatch_groups_resolve_names_without_geometry() {
     let raw = b"777\nFNUS86 KHNX 280611\nFWLHNX\n\nECCDA DISCUSSIONS\nNATIONAL WEATHER SERVICE SAN JOAQUIN VALLEY - HANFORD CA\n1011 PM PST SUN DEC 27 2026\n\nECC019-290015-\nMARIPOSA-\nDISCUSSION FOR MARIPOSA ECC DISPATCH\nECC021-290015-\nFRESNO-\nDISCUSSION FOR FRESNO ECC DISPATCH\nECC023-290015-\nVISALIA-\nDISCUSSION FOR VISALIA ECC DISPATCH\nECC025-290015-\nBAKERSFIELD-\nDISCUSSION FOR BAKERSFIELD ECC DISPATCH\nECC020-290015-\nYOSEMITE-\nDISCUSSION FOR YOSEMITE ECC DISPATCH\nECC022-290015-\nASH MOUNTAIN-\nDISCUSSION FOR ASH MOUNTAIN ECC DISPATCH\nECC026-290015-\nPORTERVILLE-\nDISCUSSION FOR PORTERVILLE ECC DISPATCH\n";
     let enrichment = enrich_product("FWLHNX.TXT", raw);
+    let keys = emwin_parser::summarize_product_v2(&enrichment).keys;
+    assert!(keys.states.is_empty());
+    assert_eq!(
+        keys.ugc_codes,
+        [
+            "ECC019", "ECC020", "ECC021", "ECC022", "ECC023", "ECC025", "ECC026"
+        ]
+    );
     assert_eq!(enrichment.family, Some("nws_text_product"));
     assert!(enrichment.issues.is_empty(), "{:?}", enrichment.issues);
     let quality = enrichment.extraction_quality();

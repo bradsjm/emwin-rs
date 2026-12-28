@@ -160,6 +160,7 @@ impl Scope {
     ) {
         for section in sections {
             for (kind, prefix, bucket) in [
+                ("dispatch", 'C', &section.dispatch_areas),
                 ("county", 'C', &section.counties),
                 ("zone", 'Z', &section.zones),
                 ("fire_zone", 'F', &section.fire_zones),

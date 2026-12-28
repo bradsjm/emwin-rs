@@ -331,7 +331,7 @@ fn append_ugc_segment_sets(
         && !has_kind_filter
     {
         begin_intersect_set(builder, first);
-        builder.push("SELECT product_id, segment_index FROM product_ugc_areas WHERE ");
+        builder.push("SELECT product_id, segment_index FROM product_ugc_areas WHERE area_kind <> 'dispatch' AND ");
         append_in_clause(builder, "state", states.clone());
         builder.push(
             " UNION SELECT product_id, segment_index FROM product_search_points WHERE source_kind = 'lsr' AND ",

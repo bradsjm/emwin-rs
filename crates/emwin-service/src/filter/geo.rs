@@ -35,7 +35,7 @@ impl GeoFilter {
                 || s.report_state.as_deref().is_some_and(state)
                 || s.areas
                     .iter()
-                    .any(|(_, code)| code.get(..2).is_some_and(state));
+                    .any(|(kind, code)| kind != "dispatch" && code.get(..2).is_some_and(state));
         }
         requested.into_iter().all(|(kind, codes)| {
             codes.as_ref().is_none_or(|codes| {

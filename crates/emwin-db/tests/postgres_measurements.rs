@@ -104,5 +104,11 @@ async fn only_equivalent_active_segments_supply_missing_cap_measurements() {
             assert_eq!(result.as_array().unwrap().len(), 1);
         }
     }
+    sqlx::query("INSERT INTO product_wind_hail(product_id,segment_index,entry_index,kind,numeric_value,units) SELECT product_id,segment_index,1,'max_hail_size',1,'IN' FROM product_vtec WHERE product_id=$1").bind(ids[4]).execute(&sink.pool()).await.unwrap();
+    let both = read().await;
+    assert_eq!(both.as_array().unwrap().len(), 2);
+    assert_eq!(both[0]["product_id"], ids[5]);
+    assert_eq!(both[1]["product_id"], ids[4]);
+    assert_eq!(both[1]["kind"], "max_hail_size");
     cleanup_rows(&sink, &names, &[]).await;
 }

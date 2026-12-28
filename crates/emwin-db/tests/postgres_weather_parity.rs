@@ -7,7 +7,12 @@ use emwin_service::{
     FileEventFilter, FileFilterInput, FilterFactsV1, ProductListQuery, SourceKind,
 };
 
-const CASES: [(&str, &[u8], u64); 8] = [
+const CASES: [(&str, &[u8], u64); 9] = [
+    (
+        "FWLHNX.TXT",
+        b"777\nFNUS86 KHNX 280611\nFWLHNX\nECC019-290015-\nMARIPOSA-\n",
+        1798438260,
+    ),
     (
         "SIGC.TXT",
         include_bytes!(
@@ -91,6 +96,29 @@ async fn scopes_agree_before_and_after_snapshot_and_persistence() {
             }};
         }
         match filename {
+            "FWLHNX.TXT" => {
+                verify!(false,state:"EC");
+                verify!(false,county:"ECC019");
+                assert!(
+                    FileEventFilter::try_from_input(&FileFilterInput {
+                        has_ugc: Some("true".into()),
+                        ..Default::default()
+                    })
+                    .unwrap()
+                    .matches_facts(&snapshot)
+                );
+                if let Some(s) = &sink {
+                    let page = s
+                        .list_archived_products(ProductListQuery {
+                            filename: Some(filename.into()),
+                            has_ugc: Some(true),
+                            ..Default::default()
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(page.items.len(), 1);
+                }
+            }
             "SIGC.TXT" => {
                 verify!(true,lat:43.9,lon:-93.55);
                 verify!(false,lat:43.9,lon:-91.0);

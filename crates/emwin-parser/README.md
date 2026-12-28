@@ -329,6 +329,7 @@ The core entrypoints are:
 - `spc_outlook`
 - `aag`
 - `hrr`
+- `rainfall`
 - `rwr`
 - `shef`
 
@@ -458,11 +459,11 @@ The crate ships generated lookup tables for:
 - text-product catalog entries
 - WMO office metadata
 - UGC county, public zone, marine zone, and fire-zone metadata
-- NWSLID metadata, including these National Water Prediction Service stations: [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1` and `COCF1`
+- NWSLID metadata, including these National Water Prediction Service stations: [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1` and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1)
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-The decoder recognizes 14 retired public zones in Florida, Georgia, Indiana and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. Hanford land management forecasts list local `ECC` identifiers under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 
@@ -480,7 +481,11 @@ The generated PIL table also drives generic body extraction plans and header tit
 
 An explicit, timed METAR or SPECI header at the start of a line can start a new report without an `=` separator. Use `extraction_quality_with_source` with the original bytes to check for missing reports.
 
-Alaska aviation guidance keeps dates, overlapping periods, weather and units as printed. Issue and forecast years can differ. Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
+Alaska aviation guidance keeps dates, overlapping periods, weather and units as printed. For standard UTC ranges, `aag_temporal_conflict` flags a period that starts before issuance or more than 24 hours later. A year change alone does not trigger an issue.
+
+Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts.
+
+Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
 
 Marine observations can have a wave height without a period. A `WVE H/P(F/S)=` line supplies height and period only for the preceding station. In CAP messages, `Up to .75` sets an inclusive upper bound (`≤`) on hail size in inches. It cannot satisfy a minimum hail threshold.
 
@@ -497,7 +502,11 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 - `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
 - `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
 
-SHEF `.E` series accept spaces or slashes between values. Adjacent continuation lines start with `.E1` and increase in order. After `.E9`, the number can continue with `.E10` or restart at `.E0`. Missing or malformed values still occupy their time slots. English tidal heights (`HC`) use feet.
+The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day series. The decoder reports a gap of more than 366 days from the bulletin or explicit series date. Check these dates before you treat a forecast as current.
+
+Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. A trace differs from a missing value and a measured zero.
+
+SHEF `.E` series accept spaces or slashes between values. Adjacent continuation lines start with `.E1` and increase in order. After `.E9`, the number can continue with `.E10` or restart at `.E0`. Revised series can also repeat `.E1`. Missing or malformed values still occupy their time slots. English tidal heights (`HC`) use feet.
 
 In SHEF reports, `format: "ar"` identifies a revised single-station observation. `format: "er"` identifies a revised series with the same time steps and continuation rules as `.E`. Headwater tables retain the published parameter codes for thresholds and forecast stages. Each observation keeps its source line in `raw`. The decoder does not merge revisions within or across bulletins.
 

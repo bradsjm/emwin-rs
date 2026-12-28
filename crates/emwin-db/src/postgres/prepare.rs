@@ -561,6 +561,11 @@ fn collect_ugc_rows(
         let section_index = usize_to_i32(section_index, "ugc_section_index")?;
         for spec in [
             UgcBucketSpec {
+                area_kind: "dispatch",
+                bucket: &section.dispatch_areas,
+                code_prefix: 'C',
+            },
+            UgcBucketSpec {
                 area_kind: "county",
                 bucket: &section.counties,
                 code_prefix: 'C',
