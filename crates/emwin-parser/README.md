@@ -43,7 +43,7 @@ The crate currently supports:
   - Atlantic reconnaissance reports from KNHC (`URNT10` and `URNT15`)
   - Alaska aviation guidance (`AAG`) and paired hourly temperature and moisture reports (`HRR`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` and `HRR` reports, and marine observations (`MAROBS`) with fixed-width tables
-  - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B` or `.E` tables
+  - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B`, `.E` or `.ER` tables
   - MOS guidance bulletins for `MET`, `MAV`, `MEX`, `FRH`, `FTP`, `ECS`, `LAV`, `LEV`, `NBE`, `NBS`, and exact-AFOS `NBXUSA` (preserved as model `NBX`)
   - CLI daily climate bulletins
   - MCD/MPD bulletins
@@ -296,6 +296,7 @@ The core entrypoints are:
 - `enrich_product_at(filename, bytes, reference_time) -> ProductEnrichment` for ingestion and replay. Supply the UTC source timestamp to resolve partial dates.
 - `enrich_product(filename, bytes) -> ProductEnrichment` uses a filename timestamp or the Unix epoch. Do not use this fallback for undated historical inputs.
 - `ProductEnrichment::extraction_quality()` reports the outcome and missing identifiers or shapes.
+- `ProductEnrichment::extraction_quality_with_source(bytes)` adds source-header checks for missing METAR/SPECI reports in `metar_collective`.
 - body parsers such as:
   - `parse_ugc_sections`
   - `parse_vtec_codes`
@@ -457,7 +458,7 @@ The crate ships generated lookup tables for:
 - text-product catalog entries
 - WMO office metadata
 - UGC county, public zone, marine zone, and fire-zone metadata
-- NWSLID metadata, including six [National Water Prediction Service](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1) stations added on December 28, 2026: `HRAG1`, `QUTG1`, `WORF1`, `OLPF1`, `ASTF1` and `COCF1`
+- NWSLID metadata, including these National Water Prediction Service stations: [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1` and `COCF1`
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 

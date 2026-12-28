@@ -414,28 +414,36 @@ fn parse_polygon_tokens(group: &AttributedArea) -> ((Vec<LatLonPolygon>, Vec<usi
     };
     // Only a two-part TSTM group can use the conservative overlap check below.
     if group.threshold == "TSTM"
-        && let [coast, cut] = paths.as_slice()
-        && coast.len() > 2
-        && coast.first() != coast.last()
-        && cut.len() == 2
+        && let [first, second] = paths.as_slice()
+        && (first.len() == 2) != (second.len() == 2)
+        && first.first() != first.last()
+        && second.first() != second.last()
     {
         if let Some(complete) = super::outlook_geometry::forecast_polygons(paths.clone()) {
             return (complete, false);
         }
-        // Two cuts with nested right-hand regions do not alternate on the perimeter.
-        // Keep only the confirmed overlap; never reverse the second cut or fill its complement.
-        if let Some(primary) = super::outlook_geometry::forecast_polygons(vec![coast.clone()])
-            && let Some((outer, _)) = super::outlook_geometry::forecast_polygons(vec![cut.clone()])
-            && let ([inner], [cover]) = (primary.0.as_slice(), outer.as_slice())
+        // Nested right-hand regions do not alternate on the perimeter. Use only
+        // their common region, independently of which path was listed first.
+        if let Some(a) = super::outlook_geometry::forecast_polygons(vec![first.clone()])
+            && let Some(b) = super::outlook_geometry::forecast_polygons(vec![second.clone()])
+            && let ([left], [right]) = (a.0.as_slice(), b.0.as_slice())
         {
-            // Both polygons are closed in the same coordinate convention.
-            let shape = |p: &LatLonPolygon| {
-                geo::Polygon::new(geo::LineString::from(p.points.clone()), vec![])
+            // Both clips round independently to six decimals along their shared coast.
+            let covers = |outer: &LatLonPolygon, inner: &LatLonPolygon| {
+                // Both rings use the same geographic axes.
+                let shape = |p: &LatLonPolygon| {
+                    geo::Polygon::new(geo::LineString::from(p.points.clone()), vec![])
+                };
+                geo::Contains::contains(
+                    &geo::Buffer::buffer(&shape(outer), 0.000002),
+                    &shape(inner),
+                )
             };
-            // Both clips round independently to six decimals, even on the shared coast.
-            let rounded_cover = geo::Buffer::buffer(&shape(cover), 0.000002);
-            if geo::Contains::contains(&rounded_cover, &shape(inner)) {
-                return (primary, true);
+            if covers(right, left) {
+                return (a, true);
+            }
+            if covers(left, right) {
+                return (b, true);
             }
         }
         return Default::default();
@@ -524,6 +532,29 @@ mod tests {
                 .iter()
                 .all(|&(lat, lon)| lat > 32. && lat < 40. && lon > -80.)
         );
+        let coast = "33147837 34337802 35797736 37497610 38957411";
+        for cut in ["25927956 24028149", "35007720 36507630"] {
+            for pair in [
+                format!("{cut} 99999999 {coast}"),
+                format!("{coast} 99999999 {cut}"),
+            ] {
+                let message = source.replace(coast, &pair);
+                let parsed = parse_spc_outlook_bulletin(&message, Some("PTSDY1")).unwrap();
+                let overlap = &parsed.days[0].outlooks[0];
+                assert!(overlap.partial_boundary, "{pair}");
+                assert_eq!(overlap.polygons.len(), 1);
+                if cut.starts_with("35") {
+                    assert!(
+                        overlap.polygons[0]
+                            .points
+                            .iter()
+                            .all(|&(lat, lon)| lat > 34.0 && lat < 38.0 && lon > -78.0)
+                    );
+                } else {
+                    assert_eq!(overlap.polygons, area.polygons);
+                }
+            }
+        }
         let damaged = parse_spc_outlook_bulletin(
             &format!("{source} 99999999 25927956 99998149"),
             Some("PTSDY1"),

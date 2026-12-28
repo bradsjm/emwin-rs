@@ -3,7 +3,7 @@
 use crate::ProductParseIssue;
 use serde::Serialize;
 
-/// Forecast blocks in transmission order, including overlapping temporary periods.
+/// Parsed Alaska aviation guidance bulletin with forecast periods in transmission order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AagBulletin {
     /// ICAO identifier printed after the station label.

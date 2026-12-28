@@ -3,7 +3,7 @@
 use crate::ProductParseIssue;
 use serde::Serialize;
 
-/// The two physical rows use different units and different humidity references.
+/// Parsed paired hourly temperature and moisture bulletin.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HrrBulletin {
     /// Station readings in source order.
@@ -44,7 +44,7 @@ pub struct HrrStation {
     pub humidity_water_percent: Option<f32>,
     /// Relative humidity with respect to ice when reported.
     pub humidity_ice_percent: Option<f32>,
-    /// Printed compass direction or CALM.
+    /// Printed compass direction, `CALM`, or `VRB`.
     pub wind_direction: Option<String>,
     /// Wind speed in miles per hour.
     pub wind_mph: Option<f32>,

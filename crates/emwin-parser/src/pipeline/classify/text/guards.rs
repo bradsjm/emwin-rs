@@ -44,7 +44,11 @@ pub(crate) fn looks_like_shef_text_product(afos: &str, body_text: &str) -> bool 
         return body_text
             .lines()
             .filter_map(|line| line.split_whitespace().next())
-            .any(|word| word.eq_ignore_ascii_case(".B") || word.eq_ignore_ascii_case(".E"));
+            .any(|word| {
+                [".B", ".E", ".ER"]
+                    .iter()
+                    .any(|tag| word.eq_ignore_ascii_case(tag))
+            });
     }
     matches!(
         afos.as_bytes(),

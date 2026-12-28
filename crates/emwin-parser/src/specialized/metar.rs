@@ -560,13 +560,13 @@ fn find_metar_start<'a>(
         }
 
         if let Some(station) = token.strip_prefix("METAR")
-            && is_metar_station(station)
+            && (station == "COR" || is_metar_station(station))
         {
             return Some((MetarReportKind::Metar, index, Some(station)));
         }
 
         if let Some(station) = token.strip_prefix("SPECI")
-            && is_metar_station(station)
+            && (station == "COR" || is_metar_station(station))
         {
             return Some((MetarReportKind::Speci, index, Some(station)));
         }

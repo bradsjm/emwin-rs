@@ -34,13 +34,22 @@ fn headwater_thresholds_and_stage_guidance_are_not_narrative() {
         rows[5].observed_at.as_deref(),
         Some("2026-12-28T06:00:00+00:00")
     );
-    assert!(
-        enrich_product(
-            "FFHPA2.TXT",
-            b"FOUS71 KRHA 280150\nFFHPA2\n.EXTENDED OUTLOOK..."
-        )
-        .parsed
-        .is_none()
+    let narrative = enrich_product(
+        "FFHPA2.TXT",
+        b"FOUS71 KRHA 280150\nFFHPA2\n.EXTENDED OUTLOOK...",
+    );
+    assert_eq!(narrative.family, Some("nws_text_product"));
+    assert!(narrative.issues.is_empty() && narrative.parsed.is_none());
+
+    let revised = enrich_product(
+        "FFHPA2.TXT",
+        b"FOUS71 KRHA 280150\nFFHPA2\n.ER ARHP1 20261228 Z DH03/HGIFX/DIH3/4.1",
+    );
+    let series = revised.parsed.as_ref().unwrap().as_shef().unwrap();
+    assert_eq!(series.observations[0].format, ShefFormat::Er);
+    assert_eq!(
+        series.observations[0].value,
+        ShefValue::Measured { value: 4.1 }
     );
 }
 

@@ -177,7 +177,8 @@ impl ExtractionMetrics {
 }
 
 impl ProductEnrichment {
-    /// Match timed source headers independently of report splitting, including repeated observations.
+    /// Derives extraction quality and checks explicit timed METAR/SPECI headers for `metar_collective`.
+    /// Missing reports change the outcome from `Parsed` to `Partial`.
     pub fn extraction_quality_with_source(&self, source: &[u8]) -> ExtractionQuality {
         // Unrelated families do not require a second pass over the bytes.
         let mut quality = self.extraction_quality();

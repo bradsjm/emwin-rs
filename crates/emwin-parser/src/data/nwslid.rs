@@ -5,9 +5,9 @@ use serde::Deserialize;
 
 use super::NwslidEntry;
 
-/// Catalog update including six additional NWPS forecast points.
+/// UTC timestamp of the embedded NWSLID catalog.
 pub const NWSLID_GENERATED_AT_UTC: &str = "2026-12-28T03:08:11Z";
-/// Total entries after adding the Florida and Georgia gauges.
+/// Number of entries in the embedded NWSLID catalog.
 pub const NWSLID_ENTRY_COUNT: usize = 4164;
 
 #[derive(Debug, Deserialize)]

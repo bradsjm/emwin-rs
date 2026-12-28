@@ -348,6 +348,23 @@ test('hotspot, filtering, time controls, viewport search, layers and mobile navi
   await see(p, 'KOUN/TO/W/42/2026')
   await p.close()
 }, 20000)
+test('severe activity excludes inclusive and strict upper limits', async () => {
+  const weather = sampleFeature.properties.weather
+  try {
+    for (const comparison of ['≤', '<', null]) {
+      weather.measurements = [{ kind: 'max_hail_size', comparison, units: 'INCHES', value: 2.5 }]
+      const p = await open('')
+      await see(p, 'Tornado warning')
+      await p.getByRole('button', { name: /Severe wind/ }).click()
+      await see(p, 'severe wind or hail feature')
+      expect(await p.getByText('Tornado warning', { exact: true }).count()).toBe(comparison ? 0 : 1)
+      await p.close()
+    }
+  } finally {
+    delete weather.measurements
+  }
+}, 15000)
+
 test('SSE refresh, freeze, recovery, API errors, filters and optional geometry', async () => {
   const p = await open('')
   await see(p, 'Tornado warning')

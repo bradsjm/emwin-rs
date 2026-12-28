@@ -384,12 +384,12 @@ export function Activity({
       (tab === 'severe' &&
         f.properties.weather?.measurements?.some(
           (m) =>
-            m.comparison !== '<' &&
+            (m.comparison == null || m.comparison === '>') &&
             (['IN', 'INCH', 'INCHES'].includes(m.units)
               ? m.value >= 2
               : m.units === 'MPH'
                 ? m.value >= 70
-                : ['KT', 'KTS'].includes(m.units) && m.value * 1.15078 >= 70),
+                : ['KT', 'KTS', 'KN', 'KNOT', 'KNOTS'].includes(m.units) && m.value * 1.150779 >= 70),
         )),
   )
   return (

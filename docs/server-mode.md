@@ -153,7 +153,7 @@ Use the forecast day, category and threshold from each outlook feature. A thresh
 
 For `metar_collective`, compare `metar_source_reports_total` with `metar_matched_reports_total`. Their difference is `metar_missing_reports_total`. The source count covers explicit, timed METAR and SPECI headers, including repeated reports. Each match requires the report type, station and observation time. These counts do not check individual measurements, station-only lines or bulletins classified outside this family.
 
-The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
+The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata or missing METAR reports without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
 
 ## Resource and Query Notes
 
@@ -171,7 +171,7 @@ The server logs cumulative decoder counts at each statistics interval unless qui
 - `/v1/issues/{issue_id}` fetches one archived issue row.
 - Archive resource endpoints accept flat query parameters such as `office=MKX`, `lat=41.42`, and `source_timestamp_after=1775586000`.
 - `filename` treats only `*` as a wildcard. Use `office=OAX` for products and `office=KOAX` for incidents.
-- `distance_miles` must be finite and greater than zero. Wind and hail thresholds can match different observations in the same segment. The selected measurement kind must meet its minimum. A report of less than 0.75 inches never establishes a minimum of 0.75 inches.
+- `distance_miles` must be finite and greater than zero. Wind and hail thresholds can match different observations in the same segment. The selected measurement kind must meet its minimum. A report of less than or up to 0.75 inches never establishes a minimum of 0.75 inches.
 - Product filters require one segment or report to satisfy the geographic, event and measurement criteria. For example, `county=PAC013&vtec_action=CON` excludes a bulletin that cancels PAC013 and continues elsewhere. An unsegmented product forms one group.
 - Use `transmission=operational` to require explicit operational status. Other values are `test`, `exercise`, `experimental`, `system`, `draft` and `unknown`. An explicit nonoperational CAP status takes precedence over embedded operational VTEC. The `test` filter also matches `TST` products and recognized WMO communications tests without an AFOS identifier. Omit the filter to include all statuses. Products without status evidence may have useful data but do not match `operational`.
 - Nested query forms such as `filters.office=...` and `filters[office]=...` are rejected with `400`.

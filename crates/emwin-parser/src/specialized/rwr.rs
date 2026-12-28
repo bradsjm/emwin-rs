@@ -991,6 +991,7 @@ NEXT             0150   59 59  360/ 12/ 14 1025.0R
 WVE H/P(F/S)=  x/ 7";
         let (bulletin, issues) = parse_rwr_bulletin("RWRIN", text);
         assert_eq!(issues.len(), 3, "{issues:?}");
+        assert!(issues.iter().all(|issue| issue.code == "invalid_rwr_row"));
         let rows = &bulletin.unwrap().sections[0].marine_observations;
         assert_eq!(
             rows.iter()
