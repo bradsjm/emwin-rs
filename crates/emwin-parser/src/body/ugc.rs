@@ -108,10 +108,15 @@ impl UgcSection {
         for code in codes {
             match code.geoclass {
                 UgcClass::County => {
+                    // Keep the transmitted county code while naming known local dispatch areas without a point.
+                    let mut area = build_area(&code, Some(ugc_county_entry));
+                    if area.name.is_none() {
+                        area.name = crate::data::local_dispatch_name(&code.state, code.number);
+                    }
                     counties
                         .entry(code.state.clone())
                         .or_insert_with(Vec::new)
-                        .push(build_area(&code, Some(ugc_county_entry)));
+                        .push(area);
                 }
                 UgcClass::Zone | UgcClass::Unknown => {
                     // Marine Z codes retain their own bucket and public metadata.
@@ -625,6 +630,10 @@ mod tests {
             ("VA", 52, "Prince William/Manassas/Manassas Park"),
             ("VA", 71, "Henrico Including City of Richmond"),
             ("VA", 94, "Hampton/Newport News"),
+            ("NC", 93, "Craven"),
+            ("NC", 95, "Carteret"),
+            ("NC", 98, "Onslow"),
+            ("NC", 103, "Outer Banks Dare"),
         ] {
             let header = format!("{state}Z{id:03}-051200-");
             let area = &parse_ugc_sections(&header, test_valid_time())[0].zones[state][0];
@@ -638,6 +647,46 @@ mod tests {
         assert!(sections[0].zones["FL"][1].name.is_none());
         let fire = super::parse_sections("FLZ020-051200-", test_valid_time(), true);
         assert_eq!(fire.0[0].zones["FL"][0].name, None);
+    }
+
+    #[test]
+    fn hanford_local_dispatch_codes_keep_names_without_county_geometry() {
+        let text = "\
+ECC019-290015-
+MARIPOSA-
+ECC021-290015-
+FRESNO-
+ECC023-290015-
+VISALIA-
+ECC025-290015-
+BAKERSFIELD-
+ECC020-290015-
+YOSEMITE-
+ECC022-290015-
+ASH MOUNTAIN-
+ECC026-290015-
+PORTERVILLE-
+ECC030-290015-
+";
+        let sections = parse_ugc_sections(text, test_valid_time());
+        let expected = [
+            (19, Some("Mariposa")),
+            (21, Some("Fresno")),
+            (23, Some("Visalia")),
+            (25, Some("Bakersfield")),
+            (20, Some("Yosemite")),
+            (22, Some("Ash Mountain")),
+            (26, Some("Porterville")),
+            (30, None),
+        ];
+        assert_eq!(sections.len(), expected.len());
+        for (section, (id, name)) in sections.iter().zip(expected) {
+            let area = &section.counties["EC"][0];
+            assert_eq!(
+                (area.id, area.name, area.lat, area.lon),
+                (id, name, None, None)
+            );
+        }
     }
 
     fn test_valid_time() -> DateTime<Utc> {
