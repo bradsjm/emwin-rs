@@ -153,7 +153,9 @@ Use the forecast day, category and threshold from each outlook feature. A thresh
 
 For `metar_collective`, compare `metar_source_reports_total` with `metar_matched_reports_total`. Their difference is `metar_missing_reports_total`. The source count covers explicit, timed METAR and SPECI headers, including repeated reports. Each match requires the report type, station and observation time. These counts do not check individual measurements, station-only lines or bulletins classified outside this family.
 
-The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues. A partial extraction can also reflect missing metadata or missing METAR reports without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
+The server logs cumulative decoder counts at each statistics interval unless quiet mode is on or the interval is zero. Compare the changes in `issues_total` and `products_with_issues_total` between two readings from the same process. One bulletin can have many issues.
+
+`source_contradictions_total` counts conflicting aviation guidance dates (`aag_temporal_conflict`) and SHEF creation dates (`shef_creation_date_mismatch`). `parse_issues_total` counts all other diagnostics, including incomplete input. The two counters add up to `issues_total`. They count diagnostics, not failed bulletins. A partial extraction can also reflect missing metadata or missing METAR reports without a parser issue. Use `extraction_families` in `GET /v1/metrics` to identify affected formats.
 
 ## Resource and Query Notes
 

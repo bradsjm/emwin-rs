@@ -468,11 +468,11 @@ The crate ships generated lookup tables for:
 - UGC county, public zone, marine zone, and fire-zone metadata
 - NWSLID metadata from sources including the National Water Prediction Service
 
-Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, and [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1).
+Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/gauges/HRAG1), `QUTG1`, `WORF1`, `OLPF1`, `ASTF1`, `COCF1`, [`GADS1`](https://api.water.noaa.gov/nwps/v1/gauges/GADS1), `MHDC3`, `HOPR1`, `BDGM3`, `WODR1` and `WSTR1`.
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. The decoder places local `ECC` identifiers, including Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 18 retired public zones in Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. This fallback does not apply to fire or marine zones. The decoder places local `ECC` identifiers, including San Bernardino (`ECC027`) and Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 
@@ -494,7 +494,9 @@ Alaska aviation guidance keeps dates, overlapping periods, weather and units as 
 
 Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts.
 
-Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. TAF verification bulletins (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
+Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. `MM` means missing, not zero. In the first `Today` column, `/45` omits the overnight low and gives a high of 45. A precipitation entry of `/00` omits the overnight probability and gives a daytime probability of zero.
+
+TAF verification bulletins (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
 
 Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water and ice, and wind speed in miles per hour. Hourly city tables use the roundup artifact instead.
 
@@ -517,7 +519,9 @@ The `hurricane_recon` artifact distinguishes two KNHC formats:
 
 The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day SHEF reports. The decoder reports a gap of more than 366 days from the bulletin or explicit report date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
 
-Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. A trace differs from a missing value and a measured zero.
+Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. Both `M` and `MSG` indicate missing values. A trace differs from a missing value and a measured zero.
+
+The family `empty_hydrologic_report` identifies a complete `RRMJAX` or `RRMTAE` water-level report with a recognized USGS or DEP heading, comments only, and a final `$$`. Its extraction outcome is `unstructured`. It has no observation artifact.
 
 SHEF `.E` series accept spaces or slashes between values. Adjacent continuation lines start with `.E1` and increase in order. After `.E9`, the number can continue with `.E10` or restart at `.E0`. Revised series can also repeat `.E1`. Missing or malformed values still occupy their time slots. English tidal heights (`HC`) use feet.
 
