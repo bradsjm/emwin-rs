@@ -1,0 +1,1598 @@
+//! Typed local observation tables for selected regional NWS products.
+//!
+//! Each supported layout keeps its printed sections and aligned or grouped rows.
+//! Field names include units only when the source header states them.
+
+use crate::ProductParseIssue;
+use serde::Serialize;
+
+/// Decoded sections from one local observation bulletin.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LocalObservations {
+    /// Typed sections in source order.
+    pub sections: Vec<LocalObservationSection>,
+}
+
+/// Layout-specific local observation section.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LocalObservationSection {
+    /// OSOILM selected coastal observations.
+    SelectedCoastal {
+        /// Selected coastal rows in source order.
+        rows: Vec<CoastalObservation>,
+    },
+    /// OSOILM county mesonet observations.
+    CountyMesonet {
+        /// Printed county heading without surrounding punctuation.
+        county: String,
+        /// County rows in source order.
+        rows: Vec<MesonetObservation>,
+    },
+    /// OSOILM marine observations.
+    MarineObservations {
+        /// Marine rows in source order.
+        rows: Vec<MarineObservation>,
+    },
+    /// OSOILM ocean water temperatures.
+    OceanWaterTemperatures {
+        /// Water temperature rows in source order.
+        rows: Vec<WaterTemperatureObservation>,
+    },
+    /// OSOILM soil temperatures at printed depths.
+    SoilTemperatures {
+        /// Printed soil depth columns in inches.
+        depths_inches: Vec<u16>,
+        /// Soil rows aligned to the printed depth columns.
+        rows: Vec<SoilTemperatureObservation>,
+    },
+    /// OSOBOU grouped pressure readings.
+    PressureReadings {
+        /// Pressure station groups in source order.
+        stations: Vec<PressureStation>,
+    },
+    /// OSOHFO Hawaii wind observations.
+    HawaiiWinds {
+        /// Hawaii wind rows in source order.
+        rows: Vec<HawaiiWindObservation>,
+    },
+    /// OSOLIX lake and coastal observations.
+    LakeObservations {
+        /// Printed lake observation heading.
+        name: String,
+        /// Lake observation rows in source order.
+        rows: Vec<LakeObservation>,
+    },
+    /// RRMEWX hourly LCRA reports.
+    HourlyReports {
+        /// Printed county heading without surrounding punctuation.
+        county: String,
+        /// County report rows in source order.
+        rows: Vec<HourlyReport>,
+    },
+}
+
+/// One OSOILM selected coastal observation row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CoastalObservation {
+    /// Printed location label.
+    pub location: String,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed wind direction.
+    pub wind_direction: Option<u16>,
+    /// Wind speed in miles per hour from the printed wind header.
+    pub wind_speed_mph: Option<u16>,
+    /// Wind gust in miles per hour from the printed wind header.
+    pub wind_gust_mph: Option<u16>,
+    /// Printed air temperature.
+    pub air_temperature: Option<i32>,
+    /// Printed water temperature.
+    pub water_temperature: Option<i32>,
+}
+
+/// One OSOILM county mesonet observation row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MesonetObservation {
+    /// Printed location label.
+    pub location: String,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed air temperature.
+    pub air_temperature: Option<i32>,
+    /// Printed dew point.
+    pub dew_point: Option<i32>,
+    /// Printed relative humidity.
+    pub relative_humidity: Option<u8>,
+    /// Printed wind direction.
+    pub wind_direction: Option<u16>,
+    /// Wind speed in miles per hour from the printed wind header.
+    pub wind_speed_mph: Option<u16>,
+    /// Wind gust in miles per hour from the printed wind header.
+    pub wind_gust_mph: Option<u16>,
+    /// Printed station pressure.
+    pub pressure: Option<f64>,
+    /// Printed one-hour precipitation.
+    pub one_hour_precipitation: Option<f64>,
+    /// Printed daily precipitation.
+    pub daily_precipitation: Option<f64>,
+}
+
+/// One OSOILM marine observation row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MarineObservation {
+    /// Printed station or buoy label.
+    pub location: String,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed air temperature.
+    pub air_temperature: Option<i32>,
+    /// Printed dew point.
+    pub dew_point: Option<i32>,
+    /// Printed relative humidity.
+    pub relative_humidity: Option<u8>,
+    /// Printed wind direction.
+    pub wind_direction: Option<u16>,
+    /// Wind speed in miles per hour from the printed wind header.
+    pub wind_speed_mph: Option<u16>,
+    /// Wind gust in miles per hour from the printed wind header.
+    pub wind_gust_mph: Option<u16>,
+    /// Printed station pressure.
+    pub pressure: Option<f64>,
+}
+
+/// One OSOILM ocean water temperature row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WaterTemperatureObservation {
+    /// Printed location label.
+    pub location: String,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed water temperature.
+    pub water_temperature: Option<i32>,
+}
+
+/// One OSOILM soil temperature row aligned to the printed depth columns.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SoilTemperatureObservation {
+    /// Printed location label.
+    pub location: String,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed temperatures aligned to the section depths.
+    pub temperatures: Vec<Option<i32>>,
+}
+
+/// Seven pressure columns in the order printed by OSOBOU.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PressureValues {
+    /// Value in inches of mercury.
+    pub inches_mercury: Option<f64>,
+    /// Value in millibars or hectopascals.
+    pub mb_hpa: Option<f64>,
+    /// Value in millimeters of mercury.
+    pub millimeters_mercury: Option<f64>,
+    /// Value in pounds per square inch.
+    pub pounds_per_square_inch: Option<f64>,
+    /// Value in atmospheres.
+    pub atmospheres: Option<f64>,
+    /// Value in kilograms per square centimeter.
+    pub kilograms_per_square_centimeter: Option<f64>,
+    /// Value in inches of water.
+    pub inches_water: Option<f64>,
+}
+
+/// One OSOBOU location with its grouped pressure rows.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PressureStation {
+    /// Printed station name.
+    pub name: String,
+    /// Printed elevation in meters.
+    pub elevation_m: Option<f64>,
+    /// Printed elevation in feet.
+    pub elevation_ft: Option<i32>,
+    /// First row values for station pressure.
+    pub station_pressure: Option<PressureValues>,
+    /// Second row values for altimeter setting.
+    pub altimeter_setting: Option<PressureValues>,
+    /// Third row values for mean sea-level pressure when printed.
+    pub sea_level_pressure: Option<PressureValues>,
+}
+
+/// One OSOHFO Hawaii wind observation row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HawaiiWindObservation {
+    /// Printed station identifier.
+    pub station_id: String,
+    /// Printed location name.
+    pub location: String,
+    /// Printed island label from the location column.
+    pub island: String,
+    /// Printed observation date when present.
+    pub date: Option<String>,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+    /// Printed wind direction.
+    pub direction: Option<u16>,
+    /// Wind speed in knots from the printed units header.
+    pub speed_kt: Option<u16>,
+    /// Wind gust in knots from the printed units header.
+    pub gust_kt: Option<u16>,
+}
+
+/// One OSOLIX lake and coastal observation row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LakeObservation {
+    /// Printed station label.
+    pub station: String,
+    /// Printed wind direction.
+    pub wind_direction: Option<u16>,
+    /// Wind speed in miles per hour from the printed units note.
+    pub wind_speed_mph: Option<u16>,
+    /// Peak wind in miles per hour from the printed units note.
+    pub wind_peak_mph: Option<u16>,
+    /// Printed air temperature.
+    pub air_temperature: Option<i32>,
+    /// Printed dew point.
+    pub dew_point: Option<i32>,
+    /// Printed water temperature.
+    pub water_temperature: Option<i32>,
+    /// Printed water level.
+    pub water_level: Option<f64>,
+    /// Printed station pressure.
+    pub pressure: Option<f64>,
+    /// Printed one-hour precipitation.
+    pub one_hour_precipitation: Option<f64>,
+}
+
+/// One RRMEWX hourly report row.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HourlyReport {
+    /// Printed station label.
+    pub station: String,
+    /// Printed temperature.
+    pub temperature: Option<i32>,
+    /// Printed relative humidity.
+    pub relative_humidity: Option<u8>,
+    /// Printed wind direction.
+    pub wind_direction: Option<u16>,
+    /// Printed wind speed.
+    pub wind_speed: Option<u16>,
+    /// Printed hourly precipitation.
+    pub hourly_precipitation: Option<f64>,
+    /// Printed observation time when present.
+    pub time: Option<String>,
+}
+
+/// Returns whether an exact AFOS identifier carries the complete local observation header.
+pub(crate) fn looks_like(afos: &str, text: &str) -> bool {
+    match afos {
+        "OSOILM" => looks_like_ilm(text),
+        "OSOBOU" => looks_like_bou(text),
+        "OSOHFO" => looks_like_hfo(text),
+        "OSOLIX" => looks_like_lix(text),
+        "RRMEWX" => looks_like_rrmewx(text),
+        _ => false,
+    }
+}
+
+/// Parses a local observation bulletin after its complete header guard matched.
+pub(crate) fn parse(
+    afos: &str,
+    text: &str,
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<LocalObservations> {
+    // The AFOS and header pair select exactly one layout.
+    let sections = match afos {
+        "OSOILM" if looks_like_ilm(text) => parse_ilm(text, issues),
+        "OSOBOU" if looks_like_bou(text) => parse_bou(text, issues),
+        "OSOHFO" if looks_like_hfo(text) => parse_hfo(text, issues),
+        "OSOLIX" if looks_like_lix(text) => parse_lix(text, issues),
+        "RRMEWX" if looks_like_rrmewx(text) => parse_rrmewx(text, issues),
+        _ => return None,
+    };
+    finalize(sections, issues)
+}
+
+/// Keeps only decoded sections and reports a header with no usable rows.
+fn finalize(
+    sections: Vec<LocalObservationSection>,
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<LocalObservations> {
+    // Empty sections are rejected so the pipeline reports a malformed family.
+    if sections.is_empty() || !sections.iter().any(section_has_rows) {
+        if issues.is_empty() {
+            issues.push(ProductParseIssue::new(
+                "local_parse",
+                "missing_local_observation_rows",
+                "No local observation rows follow the printed headers.",
+                None,
+            ));
+        }
+        return None;
+    }
+    Some(LocalObservations { sections })
+}
+
+/// Returns whether one typed section contains at least one decoded row.
+fn section_has_rows(section: &LocalObservationSection) -> bool {
+    match section {
+        LocalObservationSection::SelectedCoastal { rows } => !rows.is_empty(),
+        LocalObservationSection::CountyMesonet { rows, .. } => !rows.is_empty(),
+        LocalObservationSection::MarineObservations { rows } => !rows.is_empty(),
+        LocalObservationSection::OceanWaterTemperatures { rows } => !rows.is_empty(),
+        LocalObservationSection::SoilTemperatures { rows, .. } => !rows.is_empty(),
+        LocalObservationSection::PressureReadings { stations } => !stations.is_empty(),
+        LocalObservationSection::HawaiiWinds { rows } => !rows.is_empty(),
+        LocalObservationSection::LakeObservations { rows, .. } => !rows.is_empty(),
+        LocalObservationSection::HourlyReports { rows, .. } => !rows.is_empty(),
+    }
+}
+
+/// Compares one line to an exact sequence of whitespace-separated header tokens.
+fn line_tokens(line: &str, expected: &[&str]) -> bool {
+    line.split_ascii_whitespace().eq(expected.iter().copied())
+}
+
+/// Finds two adjacent lines matching the expected header token sequences.
+fn adjacent_headers(lines: &[&str], first: &[&str], second: &[&str]) -> bool {
+    lines
+        .windows(2)
+        .any(|pair| line_tokens(pair[0], first) && line_tokens(pair[1], second))
+}
+
+/// Returns whether a line is one of the printed column header lines for OSOILM.
+fn is_ilm_header_line(line: &str) -> bool {
+    line_tokens(
+        line,
+        &["LOCATION", "TIME", "DIR", "SPD", "GST", "TEMP", "TEMP"],
+    ) || line_tokens(
+        line,
+        &[
+            "LOCATION", "TIME", "TEMP", "DEW", "RH", "DIR", "SPD", "GST", "PRESS", "1-HR", "DAILY",
+        ],
+    ) || line_tokens(line, &["LOCATION", "TIME", "WATER", "TEMP"])
+        || line_tokens(line, &["LOCATION", "TIME", "4", "12", "36"])
+        || line_tokens(line, &["INCHES", "DEPTH"])
+        || line_tokens(line, &["OBS", "---WIND", "MPH--", "AIR", "WATER"])
+        || line_tokens(line, &["OBS", "-WIND", "MPH-", "---RAIN----"])
+}
+
+/// Detects the complete OSOILM local mesonet header set.
+fn looks_like_ilm(text: &str) -> bool {
+    // All section headers are required; a partial table stays generic.
+    let lines: Vec<&str> = text.lines().collect();
+    // The title, selected coastal pair, county pair, water, and soil headers are mandatory.
+    lines
+        .iter()
+        .any(|line| line.trim() == "LOCAL MESONET OBSERVATIONS")
+        && adjacent_headers(
+            &lines,
+            &["OBS", "---WIND", "MPH--", "AIR", "WATER"],
+            &["LOCATION", "TIME", "DIR", "SPD", "GST", "TEMP", "TEMP"],
+        )
+        && adjacent_headers(
+            &lines,
+            &["OBS", "-WIND", "MPH-", "---RAIN----"],
+            &[
+                "LOCATION", "TIME", "TEMP", "DEW", "RH", "DIR", "SPD", "GST", "PRESS", "1-HR",
+                "DAILY",
+            ],
+        )
+        && lines
+            .iter()
+            .any(|line| line_tokens(line, &["LOCATION", "TIME", "WATER", "TEMP"]))
+        && adjacent_headers(
+            &lines,
+            &["INCHES", "DEPTH"],
+            &["LOCATION", "TIME", "4", "12", "36"],
+        )
+}
+
+/// Detects the complete OSOBOU pressure reading header set.
+fn looks_like_bou(text: &str) -> bool {
+    // Column units and row meanings are part of the format contract.
+    let lines: Vec<&str> = text.lines().collect();
+    // Exact title, unit pair, and three row labels prevent matching other pressure text.
+    lines
+        .iter()
+        .any(|line| line.trim() == "Pressure Readings around the Region")
+        && adjacent_headers(
+            &lines,
+            &[
+                "inches", "mb", "mm", "lb", "per", "atmos-", "kg", "per", "inches",
+            ],
+            &[
+                "mercury", "hPascals", "mercury", "sq", "in", "pheres", "sq", "cm", "water",
+            ],
+        )
+        && lines
+            .iter()
+            .any(|line| line.trim() == "1st row of numbers is station pressure")
+        && lines
+            .iter()
+            .any(|line| line.trim() == "2nd row of numbers is altimeter setting")
+        && lines
+            .iter()
+            .any(|line| line.trim() == "3rd row of numbers is mean sea-level pressure")
+        && lines
+            .iter()
+            .any(|line| line.trim_start().starts_with("-----"))
+}
+
+/// Detects the complete OSOHFO Hawaii wind header set.
+fn looks_like_hfo(text: &str) -> bool {
+    // The units line and all seven column labels are mandatory.
+    let lines: Vec<&str> = text.lines().collect();
+    // Exact title and complete header prevent partial wind tables from matching.
+    lines.iter().any(|line| line.trim() == "Hawaii Wind Data")
+        && lines.iter().any(|line| line_tokens(line, &["IN", "KNOTS"]))
+        && lines.iter().any(|line| {
+            line_tokens(
+                line,
+                &["ID", "Location", "Date", "Time", "DIR", "SPD", "GUST"],
+            )
+        })
+}
+
+/// Detects the complete OSOLIX lake and coastal header set.
+fn looks_like_lix(text: &str) -> bool {
+    // The wind units note and both header lines are mandatory.
+    let lines: Vec<&str> = text.lines().collect();
+    // Exact title and complete headers prevent partial lake tables from matching.
+    lines
+        .iter()
+        .any(|line| line.trim() == "Lake and Coastal Observations")
+        && adjacent_headers(
+            &lines,
+            &["WIND", "AIR", "DEW", "WTR", "WTR", "BARO", "1-HR"],
+            &[
+                "STATION", "DIR", "SPD", "PEAK", "TMP", "PT", "TMP", "LVL", "PRES", "PRECIP",
+            ],
+        )
+        && lines
+            .iter()
+            .any(|line| line.trim() == "Winds are reported in miles per hour.")
+}
+
+/// Detects the complete RRMEWX hourly report header set.
+fn looks_like_rrmewx(text: &str) -> bool {
+    // The title and complete two-line column header are mandatory.
+    let lines: Vec<&str> = text.lines().collect();
+    // Exact title and all columns keep other RRM products out of this layout.
+    lines
+        .iter()
+        .any(|line| line.trim() == "LCRA HOURLY REPORTS")
+        && adjacent_headers(
+            &lines,
+            &["WIND", "HRLY", "OBS"],
+            &["STATION", "TEMP", "RH", "DIR", "SPD", "PCPN", "TIME"],
+        )
+}
+
+/// Returns whether a token is a printed missing-value marker or blank field.
+fn missing(token: &str) -> bool {
+    matches!(token, "" | "M" | "MM" | "MMMM" | "MSG")
+}
+
+/// Reads one fixed-width field, clamped to the line length and trimmed.
+fn field(line: &str, start: usize, end: Option<usize>) -> &str {
+    // Short trailing lines leave omitted columns empty instead of failing the row.
+    let Some(rest) = line.get(start..) else {
+        return "";
+    };
+    // A missing end means the final field extends to the line end.
+    let Some(end) = end else {
+        return rest.trim();
+    };
+    // Width is measured from the requested field start.
+    let width = end.saturating_sub(start).min(rest.len());
+    if !rest.is_char_boundary(width) {
+        return "";
+    }
+    rest[..width].trim()
+}
+
+/// Converts a printed token into optional text.
+fn optional_text(token: &str) -> Option<String> {
+    // Missing markers become absence while printed values stay verbatim.
+    (!missing(token)).then(|| token.to_owned())
+}
+
+/// Parses an optional `i32`, rejecting non-numeric tokens.
+fn optional_i32(token: &str) -> Option<Option<i32>> {
+    // Printed missing markers become absence.
+    if missing(token) {
+        return Some(None);
+    }
+    // Present tokens must be valid signed integers.
+    token.parse::<i32>().ok().map(Some)
+}
+
+/// Parses an optional `u16`, rejecting non-numeric tokens.
+fn optional_u16(token: &str) -> Option<Option<u16>> {
+    // Printed missing markers become absence.
+    if missing(token) {
+        return Some(None);
+    }
+    // Present tokens must be valid unsigned integers.
+    token.parse::<u16>().ok().map(Some)
+}
+
+/// Parses an optional `u8`, rejecting non-numeric tokens.
+fn optional_u8(token: &str) -> Option<Option<u8>> {
+    // Printed missing markers become absence.
+    if missing(token) {
+        return Some(None);
+    }
+    // Present tokens must be valid unsigned integers.
+    token.parse::<u8>().ok().map(Some)
+}
+
+/// Parses an optional finite `f64`, rejecting non-numeric tokens.
+fn optional_f64(token: &str) -> Option<Option<f64>> {
+    // Printed missing markers become absence.
+    if missing(token) {
+        return Some(None);
+    }
+    // Non-finite numbers are not observations.
+    token
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+        .map(Some)
+}
+
+/// Records one rejected local observation row without losing neighboring rows.
+fn push_invalid_row(issues: &mut Vec<ProductParseIssue>, line: &str) {
+    // The source line anchors the diagnostic to the rejected row.
+    issues.push(ProductParseIssue::new(
+        "local_parse",
+        "invalid_local_observation_row",
+        "Expected a complete local observation row in the printed columns.",
+        Some(line.to_owned()),
+    ));
+}
+
+/// Skips blank lines starting at `index`.
+fn skip_blank_lines(lines: &[&str], mut index: usize) -> usize {
+    // Blank separators do not carry observations.
+    while index < lines.len() && lines[index].trim().is_empty() {
+        index += 1;
+    }
+    index
+}
+
+/// Returns whether a line begins a new dotted section heading.
+fn is_dotted_heading(line: &str) -> bool {
+    // Section headings start and end with periods.
+    let trimmed = line.trim();
+    trimmed.starts_with('.') && trimmed.ends_with("...")
+}
+
+/// Strips the surrounding periods from a dotted section heading.
+fn dotted_heading_name(line: &str) -> String {
+    // Only outer formatting periods are removed.
+    line.trim().trim_matches('.').trim().to_owned()
+}
+
+/// Parses one OSOILM selected coastal row from its fixed columns.
+fn parse_coastal_row(line: &str) -> Option<CoastalObservation> {
+    // The location occupies the leading fixed column.
+    let location = field(line, 0, Some(34));
+    if location.is_empty() {
+        return None;
+    }
+    Some(CoastalObservation {
+        location: location.to_owned(),
+        time: optional_text(field(line, 34, Some(41))),
+        wind_direction: optional_u16(field(line, 41, Some(46)))?,
+        wind_speed_mph: optional_u16(field(line, 46, Some(51)))?,
+        wind_gust_mph: optional_u16(field(line, 51, Some(56)))?,
+        air_temperature: optional_i32(field(line, 56, Some(61)))?,
+        water_temperature: optional_i32(field(line, 61, Some(66)))?,
+    })
+}
+
+/// Parses one OSOILM county mesonet row from its fixed columns.
+fn parse_meson_row(line: &str) -> Option<MesonetObservation> {
+    // The location occupies the leading fixed column.
+    let location = field(line, 0, Some(34));
+    if location.is_empty() {
+        return None;
+    }
+    Some(MesonetObservation {
+        location: location.to_owned(),
+        time: optional_text(field(line, 34, Some(39))),
+        air_temperature: optional_i32(field(line, 39, Some(44)))?,
+        dew_point: optional_i32(field(line, 44, Some(49)))?,
+        relative_humidity: optional_u8(field(line, 49, Some(54)))?,
+        wind_direction: optional_u16(field(line, 54, Some(59)))?,
+        wind_speed_mph: optional_u16(field(line, 59, Some(64)))?,
+        wind_gust_mph: optional_u16(field(line, 64, Some(69)))?,
+        pressure: optional_f64(field(line, 69, Some(77)))?,
+        one_hour_precipitation: optional_f64(field(line, 77, Some(84)))?,
+        daily_precipitation: optional_f64(field(line, 84, None))?,
+    })
+}
+
+/// Parses one OSOILM marine row using the shared station column layout.
+fn parse_marine_row(line: &str) -> Option<MarineObservation> {
+    // The location occupies the leading fixed column.
+    let location = field(line, 0, Some(34));
+    if location.is_empty() {
+        return None;
+    }
+    Some(MarineObservation {
+        location: location.to_owned(),
+        time: optional_text(field(line, 34, Some(39))),
+        air_temperature: optional_i32(field(line, 39, Some(44)))?,
+        dew_point: optional_i32(field(line, 44, Some(49)))?,
+        relative_humidity: optional_u8(field(line, 49, Some(54)))?,
+        wind_direction: optional_u16(field(line, 54, Some(59)))?,
+        wind_speed_mph: optional_u16(field(line, 59, Some(64)))?,
+        wind_gust_mph: optional_u16(field(line, 64, Some(69)))?,
+        pressure: optional_f64(field(line, 69, Some(77)))?,
+    })
+}
+
+/// Parses one OSOILM ocean water temperature row.
+fn parse_water_row(line: &str) -> Option<WaterTemperatureObservation> {
+    // The location occupies the leading fixed column.
+    let location = field(line, 0, Some(34));
+    if location.is_empty() {
+        return None;
+    }
+    Some(WaterTemperatureObservation {
+        location: location.to_owned(),
+        time: optional_text(field(line, 34, Some(40))),
+        water_temperature: optional_i32(field(line, 40, Some(50)))?,
+    })
+}
+
+/// Fixed column slices for the printed 4, 12, and 36 inch soil depths.
+const SOIL_COLUMN_SLICES: [(usize, usize); 3] = [(40, 45), (45, 50), (50, 55)];
+
+/// Parses one OSOILM soil temperature row aligned to the printed depths.
+fn parse_soil_row(line: &str, depth_count: usize) -> Option<SoilTemperatureObservation> {
+    // The location occupies the leading fixed column.
+    let location = field(line, 0, Some(34));
+    if location.is_empty() {
+        return None;
+    }
+    // Values remain aligned to the section depth columns.
+    let mut temperatures = Vec::with_capacity(depth_count);
+    for &(start, end) in SOIL_COLUMN_SLICES.iter().take(depth_count) {
+        // Each printed depth column is read from its fixed slice.
+        let token = field(line, start, Some(end));
+        temperatures.push(optional_i32(token)?);
+    }
+    Some(SoilTemperatureObservation {
+        location: location.to_owned(),
+        time: optional_text(field(line, 34, Some(40))),
+        temperatures,
+    })
+}
+
+/// Parses one OSOILM bulletin into its typed sections.
+fn parse_ilm(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObservationSection> {
+    // Lines are scanned once so each dotted heading owns its following rows.
+    let lines: Vec<&str> = text.lines().collect();
+    // Sections are preserved in source order.
+    let mut sections = Vec::new();
+    // The cursor advances through headings, headers, and rows.
+    let mut index = 0;
+    while index < lines.len() {
+        // Trailing terminator ends the bulletin.
+        let trimmed = lines[index].trim();
+        if trimmed.starts_with("$$") {
+            break;
+        }
+        // Only dotted headings open a typed section.
+        if !is_dotted_heading(lines[index]) {
+            index += 1;
+            continue;
+        }
+        // Heading text selects the section layout.
+        let heading = dotted_heading_name(lines[index]);
+        match heading.as_str() {
+            "SELECTED COASTAL OBSERVATIONS" => {
+                // The two printed header lines follow the heading.
+                let mut cursor = skip_blank_lines(&lines, index + 1);
+                if cursor < lines.len()
+                    && line_tokens(lines[cursor], &["OBS", "---WIND", "MPH--", "AIR", "WATER"])
+                {
+                    cursor += 1;
+                }
+                if cursor < lines.len()
+                    && line_tokens(
+                        lines[cursor],
+                        &["LOCATION", "TIME", "DIR", "SPD", "GST", "TEMP", "TEMP"],
+                    )
+                {
+                    cursor += 1;
+                }
+                // Rows run until a blank separator or the next heading.
+                let mut rows = Vec::new();
+                while cursor < lines.len()
+                    && !lines[cursor].trim().is_empty()
+                    && !lines[cursor].trim().starts_with("$$")
+                    && !is_dotted_heading(lines[cursor])
+                {
+                    let line = lines[cursor];
+                    if is_ilm_header_line(line) {
+                        cursor += 1;
+                        continue;
+                    }
+                    match parse_coastal_row(line) {
+                        Some(row) => rows.push(row),
+                        None => push_invalid_row(issues, line),
+                    }
+                    cursor += 1;
+                }
+                sections.push(LocalObservationSection::SelectedCoastal { rows });
+                index = cursor;
+            }
+            "MARINE OBSERVATIONS" => {
+                // Marine rows use the shared columns through station pressure.
+                let mut cursor = skip_blank_lines(&lines, index + 1);
+                let mut rows = Vec::new();
+                while cursor < lines.len()
+                    && !lines[cursor].trim().is_empty()
+                    && !lines[cursor].trim().starts_with("$$")
+                    && !is_dotted_heading(lines[cursor])
+                {
+                    let line = lines[cursor];
+                    if is_ilm_header_line(line) {
+                        cursor += 1;
+                        continue;
+                    }
+                    match parse_marine_row(line) {
+                        Some(row) => rows.push(row),
+                        None => push_invalid_row(issues, line),
+                    }
+                    cursor += 1;
+                }
+                sections.push(LocalObservationSection::MarineObservations { rows });
+                index = cursor;
+            }
+            "OCEAN WATER TEMPERATURES" => {
+                // The water table has one printed header line.
+                let mut cursor = skip_blank_lines(&lines, index + 1);
+                if cursor < lines.len()
+                    && line_tokens(lines[cursor], &["LOCATION", "TIME", "WATER", "TEMP"])
+                {
+                    cursor += 1;
+                }
+                let mut rows = Vec::new();
+                while cursor < lines.len()
+                    && !lines[cursor].trim().is_empty()
+                    && !lines[cursor].trim().starts_with("$$")
+                    && !is_dotted_heading(lines[cursor])
+                {
+                    let line = lines[cursor];
+                    if is_ilm_header_line(line) {
+                        cursor += 1;
+                        continue;
+                    }
+                    match parse_water_row(line) {
+                        Some(row) => rows.push(row),
+                        None => push_invalid_row(issues, line),
+                    }
+                    cursor += 1;
+                }
+                sections.push(LocalObservationSection::OceanWaterTemperatures { rows });
+                index = cursor;
+            }
+            "SOIL TEMPERATURES" => {
+                // Depth units and numeric depth headers precede the rows.
+                let mut cursor = skip_blank_lines(&lines, index + 1);
+                if cursor < lines.len() && line_tokens(lines[cursor], &["INCHES", "DEPTH"]) {
+                    cursor += 1;
+                }
+                let mut depths_inches = Vec::new();
+                if cursor < lines.len() {
+                    // Depth labels follow the fixed location and time columns.
+                    depths_inches = lines[cursor]
+                        .split_ascii_whitespace()
+                        .skip(2)
+                        .filter_map(|token| token.parse::<u16>().ok())
+                        .collect();
+                    if line_tokens(lines[cursor], &["LOCATION", "TIME", "4", "12", "36"]) {
+                        cursor += 1;
+                    }
+                }
+                let mut rows = Vec::new();
+                while cursor < lines.len()
+                    && !lines[cursor].trim().is_empty()
+                    && !lines[cursor].trim().starts_with("$$")
+                    && !is_dotted_heading(lines[cursor])
+                {
+                    let line = lines[cursor];
+                    if is_ilm_header_line(line) {
+                        cursor += 1;
+                        continue;
+                    }
+                    match parse_soil_row(line, depths_inches.len()) {
+                        Some(row) => rows.push(row),
+                        None => push_invalid_row(issues, line),
+                    }
+                    cursor += 1;
+                }
+                sections.push(LocalObservationSection::SoilTemperatures {
+                    depths_inches,
+                    rows,
+                });
+                index = cursor;
+            }
+            _ => {
+                // Remaining dotted headings are county mesonet sections.
+                let mut cursor = skip_blank_lines(&lines, index + 1);
+                let mut rows = Vec::new();
+                while cursor < lines.len()
+                    && !lines[cursor].trim().is_empty()
+                    && !lines[cursor].trim().starts_with("$$")
+                    && !is_dotted_heading(lines[cursor])
+                {
+                    let line = lines[cursor];
+                    if is_ilm_header_line(line) {
+                        cursor += 1;
+                        continue;
+                    }
+                    match parse_meson_row(line) {
+                        Some(row) => rows.push(row),
+                        None => push_invalid_row(issues, line),
+                    }
+                    cursor += 1;
+                }
+                sections.push(LocalObservationSection::CountyMesonet {
+                    county: heading,
+                    rows,
+                });
+                index = cursor;
+            }
+        }
+    }
+    sections
+}
+
+/// Parses seven printed pressure tokens into the typed column set.
+fn parse_pressure_values(tokens: &[&str]) -> Option<PressureValues> {
+    // Exactly seven pressure columns are printed per row.
+    if tokens.len() != 7 {
+        return None;
+    }
+    // Each slot remains optional when printed as missing.
+    let mut values = [None; 7];
+    for (slot, token) in values.iter_mut().zip(tokens) {
+        *slot = optional_f64(token)?;
+    }
+    Some(PressureValues {
+        inches_mercury: values[0],
+        mb_hpa: values[1],
+        millimeters_mercury: values[2],
+        pounds_per_square_inch: values[3],
+        atmospheres: values[4],
+        kilograms_per_square_centimeter: values[5],
+        inches_water: values[6],
+    })
+}
+
+/// Parses one grouped OSOBOU pressure station block.
+fn parse_pressure_block(block: &[&str]) -> Option<PressureStation> {
+    // A station block has the station row, elevation row, and optional third row.
+    if !(2..=3).contains(&block.len()) {
+        return None;
+    }
+    // Station tokens split from the right so names may contain spaces.
+    let tokens: Vec<&str> = block[0].split_ascii_whitespace().collect();
+    // At least one name token must precede the seven pressure columns.
+    let split = tokens.len().checked_sub(7)?;
+    if split == 0 {
+        return None;
+    }
+    // The printed station name keeps its words in source order.
+    let name = tokens[..split].join(" ");
+    // The first row is station pressure.
+    let station_pressure = parse_pressure_values(&tokens[split..])?;
+    // The second row begins with the printed elevation in both units.
+    let (elevation, second_values) = block[1].split_once(" ft")?;
+    // Meters and feet are separated by the printed unit markers.
+    let (meters, feet) = elevation.split_once(" m /")?;
+    // Elevation meters are a finite decimal.
+    let elevation_m = meters
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())?;
+    // Elevation feet are a printed integer.
+    let elevation_ft = feet.trim().parse::<i32>().ok()?;
+    // The second row holds the altimeter setting.
+    let second_tokens: Vec<&str> = second_values.split_ascii_whitespace().collect();
+    // Altimeter values must contain the same seven columns.
+    let altimeter_setting = parse_pressure_values(&second_tokens)?;
+    // The optional third row holds mean sea-level pressure.
+    let sea_level_pressure = if block.len() == 3 {
+        // Third rows carry only the seven pressure columns.
+        let third_tokens: Vec<&str> = block[2].split_ascii_whitespace().collect();
+        // Any third row must carry all seven columns.
+        Some(parse_pressure_values(&third_tokens)?)
+    } else {
+        None
+    };
+    Some(PressureStation {
+        name,
+        elevation_m: Some(elevation_m),
+        elevation_ft: Some(elevation_ft),
+        station_pressure: Some(station_pressure),
+        altimeter_setting: Some(altimeter_setting),
+        sea_level_pressure,
+    })
+}
+
+/// Parses one OSOBOU bulletin into one grouped pressure section.
+fn parse_bou(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObservationSection> {
+    // The header separator anchors the first data row.
+    let lines: Vec<&str> = text.lines().collect();
+    let Some(header_end) = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("-----"))
+    else {
+        return Vec::new();
+    };
+    // The repeated unit header marks the end of the data region.
+    let start = header_end + 1;
+    let end = lines[start..]
+        .iter()
+        .position(|line| line.trim_start().starts_with("-----"))
+        .map(|offset| start + offset)
+        .unwrap_or(lines.len());
+    // Stations are accumulated as blank lines close each group.
+    let mut stations = Vec::new();
+    let mut block: Vec<&str> = Vec::new();
+    for &line in &lines[start..end] {
+        // Blank lines separate station groups.
+        if line.trim().is_empty() {
+            if !block.is_empty() {
+                match parse_pressure_block(&block) {
+                    Some(station) => stations.push(station),
+                    None => push_invalid_row(issues, block[0]),
+                }
+                block.clear();
+            }
+            continue;
+        }
+        // Non-empty lines accumulate in the current station group.
+        block.push(line);
+    }
+    // Flush a final station group without a trailing blank line.
+    if !block.is_empty() {
+        match parse_pressure_block(&block) {
+            Some(station) => stations.push(station),
+            None => push_invalid_row(issues, block[0]),
+        }
+    }
+    vec![LocalObservationSection::PressureReadings { stations }]
+}
+
+/// Parses one OSOHFO Hawaii wind row from its fixed columns.
+fn parse_hawaii_row(line: &str) -> Option<HawaiiWindObservation> {
+    // The station identifier anchors the row.
+    let station_id = field(line, 0, Some(10));
+    // Location and island occupy separate fixed subcolumns.
+    let location = field(line, 11, Some(30));
+    let island = field(line, 30, Some(40));
+    if station_id.is_empty() || location.is_empty() || island.is_empty() {
+        return None;
+    }
+    Some(HawaiiWindObservation {
+        station_id: station_id.to_owned(),
+        location: location.to_owned(),
+        island: island.to_owned(),
+        date: optional_text(field(line, 40, Some(48))),
+        time: optional_text(field(line, 48, Some(58))),
+        direction: optional_u16(field(line, 58, Some(64)))?,
+        speed_kt: optional_u16(field(line, 64, Some(72)))?,
+        gust_kt: optional_u16(field(line, 72, None))?,
+    })
+}
+
+/// Parses one OSOHFO bulletin into one Hawaii wind section.
+fn parse_hfo(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObservationSection> {
+    // Rows begin after the dashed column underline.
+    let lines: Vec<&str> = text.lines().collect();
+    let header_index = lines.iter().position(|line| {
+        line_tokens(
+            line,
+            &["ID", "Location", "Date", "Time", "DIR", "SPD", "GUST"],
+        )
+    });
+    let Some(header_index) = header_index else {
+        return Vec::new();
+    };
+    // Start after the header and its underline when present.
+    let mut cursor = header_index + 1;
+    if cursor < lines.len() && lines[cursor].trim_start().starts_with("----") {
+        cursor += 1;
+    }
+    let mut rows = Vec::new();
+    while cursor < lines.len() {
+        // The terminator ends the rows while blank lines separate island groups.
+        let trimmed = lines[cursor].trim();
+        if trimmed.starts_with("$$") {
+            break;
+        }
+        if trimmed.is_empty() {
+            cursor += 1;
+            continue;
+        }
+        let line = lines[cursor];
+        match parse_hawaii_row(line) {
+            Some(row) => rows.push(row),
+            None => push_invalid_row(issues, line),
+        }
+        cursor += 1;
+    }
+    vec![LocalObservationSection::HawaiiWinds { rows }]
+}
+
+/// Parses one OSOLIX lake row from its fixed columns.
+fn parse_lake_row(line: &str) -> Option<LakeObservation> {
+    // The station label occupies the leading fixed column.
+    let station = field(line, 0, Some(17));
+    if station.is_empty() {
+        return None;
+    }
+    Some(LakeObservation {
+        station: station.to_owned(),
+        wind_direction: optional_u16(field(line, 17, Some(21)))?,
+        wind_speed_mph: optional_u16(field(line, 21, Some(25)))?,
+        wind_peak_mph: optional_u16(field(line, 25, Some(31)))?,
+        air_temperature: optional_i32(field(line, 31, Some(36)))?,
+        dew_point: optional_i32(field(line, 36, Some(41)))?,
+        water_temperature: optional_i32(field(line, 41, Some(45)))?,
+        water_level: optional_f64(field(line, 45, Some(54)))?,
+        pressure: optional_f64(field(line, 54, Some(61)))?,
+        one_hour_precipitation: optional_f64(field(line, 61, None))?,
+    })
+}
+
+/// Parses one OSOLIX bulletin into its named lake sections.
+fn parse_lix(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObservationSection> {
+    // Each lake section repeats the same two printed header lines.
+    let lines: Vec<&str> = text.lines().collect();
+    let mut sections = Vec::new();
+    let mut index = 0;
+    while index + 1 < lines.len() {
+        // A header pair begins a new lake section.
+        if !line_tokens(
+            lines[index],
+            &["WIND", "AIR", "DEW", "WTR", "WTR", "BARO", "1-HR"],
+        ) || !line_tokens(
+            lines[index + 1],
+            &[
+                "STATION", "DIR", "SPD", "PEAK", "TMP", "PT", "TMP", "LVL", "PRES", "PRECIP",
+            ],
+        ) {
+            index += 1;
+            continue;
+        }
+        // The nearest preceding non-empty line is the lake heading.
+        let mut heading_index = index;
+        while heading_index > 0 {
+            heading_index -= 1;
+            if !lines[heading_index].trim().is_empty() {
+                break;
+            }
+        }
+        // The printed heading names this lake section.
+        let name = lines
+            .get(heading_index)
+            .map(|line| line.trim().to_owned())
+            .unwrap_or_default();
+        // Rows start after the header pair and any blank separator.
+        let mut cursor = skip_blank_lines(&lines, index + 2);
+        let mut rows = Vec::new();
+        while cursor < lines.len()
+            && !lines[cursor].trim().is_empty()
+            && !lines[cursor].trim().starts_with("$$")
+        {
+            let line = lines[cursor];
+            match parse_lake_row(line) {
+                Some(row) => rows.push(row),
+                None => push_invalid_row(issues, line),
+            }
+            cursor += 1;
+        }
+        sections.push(LocalObservationSection::LakeObservations { name, rows });
+        index = cursor;
+    }
+    sections
+}
+
+/// Parses one RRMEWX hourly row from its printed value columns.
+fn parse_hourly_row(line: &str) -> Option<HourlyReport> {
+    // Tokens split from the right so station names may contain spaces.
+    let tokens: Vec<&str> = line.split_ascii_whitespace().collect();
+    // At least one station word, five values, and one time token are required.
+    if tokens.len() < 7 {
+        return None;
+    }
+    // Clock times occupy three tokens while a missing time is one token.
+    let time_start = if tokens
+        .last()
+        .is_some_and(|token| matches!(*token, "AM" | "PM"))
+    {
+        // A clock time needs weekday, hour, and meridiem tokens.
+        if tokens.len() < 9 {
+            return None;
+        }
+        tokens.len() - 3
+    } else {
+        tokens.len() - 1
+    };
+    // Values and station precede the printed time.
+    let body = &tokens[..time_start];
+    // One station token plus the five value tokens are required.
+    if body.len() < 6 {
+        return None;
+    }
+    // The trailing five body tokens are the printed measurement columns.
+    let values = &body[body.len() - 5..];
+    // The remaining leading tokens form the station label.
+    let station = body[..body.len() - 5].join(" ");
+    // The time tokens keep their printed spacing collapsed.
+    let time = tokens[time_start..].join(" ");
+    Some(HourlyReport {
+        station,
+        temperature: optional_i32(values[0])?,
+        relative_humidity: optional_u8(values[1])?,
+        wind_direction: optional_u16(values[2])?,
+        wind_speed: optional_u16(values[3])?,
+        hourly_precipitation: optional_f64(values[4])?,
+        time: optional_text(&time),
+    })
+}
+
+/// Parses one RRMEWX bulletin into its county sections.
+fn parse_rrmewx(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObservationSection> {
+    // County headings open each group of hourly rows.
+    let lines: Vec<&str> = text.lines().collect();
+    let mut sections = Vec::new();
+    // The active county name and its rows are emitted at the next heading.
+    let mut current: Option<(String, Vec<HourlyReport>)> = None;
+    for &line in &lines {
+        let trimmed = line.trim();
+        // Bulletin terminator ends parsing.
+        if trimmed.starts_with("$$") {
+            break;
+        }
+        // Dotted headings mark county groups.
+        if trimmed.starts_with("...") && trimmed.ends_with("...") && trimmed.len() > 6 {
+            if let Some((county, rows)) = current.take() {
+                sections.push(LocalObservationSection::HourlyReports { county, rows });
+            }
+            current = Some((dotted_heading_name(line), Vec::new()));
+            continue;
+        }
+        // Rows belong to the most recent county heading.
+        if let Some((_, rows)) = current.as_mut()
+            && !trimmed.is_empty()
+        {
+            match parse_hourly_row(line) {
+                Some(row) => rows.push(row),
+                None => push_invalid_row(issues, line),
+            }
+        }
+    }
+    if let Some((county, rows)) = current {
+        sections.push(LocalObservationSection::HourlyReports { county, rows });
+    }
+    sections
+}
+
+#[cfg(test)]
+mod tests {
+    // Contract: the public pipeline preserves typed local sections, rejects partial headers, and keeps valid rows beside diagnostics.
+    use super::{
+        HawaiiWindObservation, LakeObservation, LocalObservationSection, LocalObservations,
+        PressureValues, parse,
+    };
+    use crate::{ProductArtifact, ProductEnrichment, enrich_product};
+
+    const OSOILM: &str = "\
+SXUS52 KILM 281231
+OSOILM
+LOCAL MESONET OBSERVATIONS
+.SELECTED COASTAL OBSERVATIONS...
+                                  OBS    ---WIND MPH--  AIR  WATER
+LOCATION                          TIME   DIR  SPD  GST  TEMP TEMP
+WRIGHTSVILLE BCH-MERCER PIER      0718   280   18   30   44   56
+MASONBORO ISLAND-SOUTH END        0700   290   16   25   MM
+
+                                  OBS                    -WIND  MPH-             ---RAIN----
+LOCATION                          TIME TEMP  DEW   RH    DIR SPD  GST    PRESS   1-HR  DAILY
+.PENDER COUNTY NC...
+WATHA-HORSE BRANCH RD.            0715   43   38   84   270   11   16   29.73   0.00   0.00
+ATKINSON-5 MILES NE               MMMM   MM   MM   MM    MM   MM   MM      MM     MM     MM
+
+.MARINE OBSERVATIONS...
+BUOY 41024-2 MI S SUNSET BCH      0608   44   40   MM   250   29   36   29.80
+
+.OCEAN WATER TEMPERATURES...
+LOCATION                          TIME  WATER TEMP
+WRIGHTSVILLE BCH-MERCER PIER      0718   56
+BUOY 41037-29 MI SE WRTSVL B      MMMM   MM
+
+.SOIL TEMPERATURES...
+                                         INCHES DEPTH
+LOCATION                          TIME    4   12   36
+CASTLE HAYNE NCSU-ECONET          0644   50
+WILMINGTON-KINGS GRANT            0700   52   57   61
+$$
+
+";
+
+    const OSOBOU: &str = "\
+NZUS99 KBOU 281240
+OSOBOU
+Pressure Readings around the Region
+For each location:
+1st row of numbers is station pressure
+2nd row of numbers is altimeter setting
+3rd row of numbers is mean sea-level pressure
+
+                       inches     mb        mm    lb per atmos- kg per   inches
+                      mercury  hPascals  mercury   sq in pheres  sq cm    water
+-------------------------------------------------------------------------------
+Denver Int'l Airport   24.777   839.034  629.327  12.169  0.828  0.856  336.826
+1655.37 m /  5431 ft   30.250  1024.383  768.350  14.857  1.011  1.045  411.234
+                       30.307  1026.300  769.788  14.885  1.013  1.047  412.003
+
+Front Range Airport      M         M        M       M      M      M        M
+1680.06 m /  5512 ft     M         M        M       M      M      M        M
+-------------------------------------------------------------------------------
+";
+
+    const OSOHFO: &str = "\
+SXHW50 PHFO 281425
+OSOHFO
+Hawaii Wind Data
+                                                                   IN KNOTS
+ ID                Location              Date     Time     DIR    SPD   GUST
+--------   -------------------------    -------  -(HST)-  ----   ----   ----
+0000LLMH1  Lower Limahuli     Kauai     28Dec26   04:00    320      1      7
+0000POIH1  Poipu              Kauai                MSG    MSG    MSG    MSG
+0000MKPH1  Makapulapai        Molokai   28Dec26   04:15     90     18     27
+$$
+
+";
+
+    const OSOLIX: &str = "\
+SXUS54 KLIX 281406
+OSOLIX
+Lake and Coastal Observations
+Lake Pontchartrain and Lake Maurepas Observations
+
+                     WIND      AIR DEW   WTR   WTR    BARO    1-HR
+STATION          DIR SPD PEAK  TMP  PT   TMP   LVL    PRES   PRECIP
+
+West End                                      0.10
+New Canal         36  16  19    46        54  0.18
+Bayou Gauche                    45        53
+
+Lake Borgne Observations
+
+                     WIND      AIR DEW   WTR   WTR    BARO    1-HR
+STATION          DIR SPD PEAK  TMP  PT   TMP   LVL    PRES   PRECIP
+
+Chef Pass                                     0.20
+Shell Beach       27  14  16    46            1.13
+
+Winds are reported in miles per hour.
+$$
+
+";
+
+    const RRMEWX: &str = "\
+SRUS44 KEWX 281425
+RRMEWX
+LCRA Reports
+LCRA HOURLY REPORTS
+                                    WIND     HRLY  OBS
+  STATION               TEMP  RH  DIR  SPD   PCPN  TIME
+
+...MILLS COUNTY...
+MILLS 6W                 22    M     M   M   0.00    Mon 08 AM
+
+...COLORADO COUNTY...
+EAGLE LAKE                M    M     M   M    M      MM
+WEIMAR                   39    M     M   M   0.00    Mon 08 AM
+$$
+
+";
+
+    fn parse_body(afos: &str, body: &str) -> LocalObservations {
+        let mut issues = Vec::new();
+        let parsed = parse(afos, body, &mut issues).expect("local observations");
+        assert!(issues.is_empty(), "{issues:?}");
+        parsed
+    }
+
+    fn enrich(afos: &str, body: &str) -> ProductEnrichment {
+        // Public pipeline test input uses the normal AFOS envelope.
+        let source = format!("{body}\n");
+        enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn parses_archive_ilm_aligned_sections_and_missing_values() {
+        let parsed = parse_body("OSOILM", OSOILM);
+        assert_eq!(parsed.sections.len(), 5);
+        let LocalObservationSection::SelectedCoastal { rows } = &parsed.sections[0] else {
+            panic!("selected coastal section");
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].location, "WRIGHTSVILLE BCH-MERCER PIER");
+        assert_eq!(rows[0].time.as_deref(), Some("0718"));
+        assert_eq!(rows[0].wind_direction, Some(280));
+        assert_eq!(rows[0].wind_speed_mph, Some(18));
+        assert_eq!(rows[0].wind_gust_mph, Some(30));
+        assert_eq!(rows[0].air_temperature, Some(44));
+        assert_eq!(rows[0].water_temperature, Some(56));
+        assert_eq!(rows[1].air_temperature, None);
+        assert_eq!(rows[1].water_temperature, None);
+
+        let LocalObservationSection::CountyMesonet { county, rows } = &parsed.sections[1] else {
+            panic!("county section");
+        };
+        assert_eq!(county, "PENDER COUNTY NC");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].location, "WATHA-HORSE BRANCH RD.");
+        assert_eq!(rows[0].relative_humidity, Some(84));
+        assert_eq!(rows[0].pressure, Some(29.73));
+        assert_eq!(rows[0].daily_precipitation, Some(0.0));
+        assert_eq!(rows[1].time, None);
+        assert_eq!(rows[1].pressure, None);
+
+        let LocalObservationSection::MarineObservations { rows } = &parsed.sections[2] else {
+            panic!("marine section");
+        };
+        assert_eq!(rows[0].location, "BUOY 41024-2 MI S SUNSET BCH");
+        assert_eq!(rows[0].wind_speed_mph, Some(29));
+        assert_eq!(rows[0].pressure, Some(29.80));
+
+        let LocalObservationSection::OceanWaterTemperatures { rows } = &parsed.sections[3] else {
+            panic!("water section");
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].water_temperature, Some(56));
+        assert_eq!(rows[1].water_temperature, None);
+        assert_eq!(rows[1].time, None);
+
+        let LocalObservationSection::SoilTemperatures {
+            depths_inches,
+            rows,
+        } = &parsed.sections[4]
+        else {
+            panic!("soil section");
+        };
+        assert_eq!(depths_inches, &[4, 12, 36]);
+        assert_eq!(rows[0].temperatures, vec![Some(50), None, None]);
+        assert_eq!(rows[1].temperatures, vec![Some(52), Some(57), Some(61)]);
+    }
+
+    #[test]
+    fn parses_archive_bou_grouped_pressure_rows() {
+        let parsed = parse_body("OSOBOU", OSOBOU);
+        let LocalObservationSection::PressureReadings { stations } = &parsed.sections[0] else {
+            panic!("pressure section");
+        };
+        assert_eq!(stations.len(), 2);
+        let denver = &stations[0];
+        assert_eq!(denver.name, "Denver Int'l Airport");
+        assert_eq!(denver.elevation_m, Some(1655.37));
+        assert_eq!(denver.elevation_ft, Some(5431));
+        assert_eq!(
+            denver.station_pressure,
+            Some(PressureValues {
+                inches_mercury: Some(24.777),
+                mb_hpa: Some(839.034),
+                millimeters_mercury: Some(629.327),
+                pounds_per_square_inch: Some(12.169),
+                atmospheres: Some(0.828),
+                kilograms_per_square_centimeter: Some(0.856),
+                inches_water: Some(336.826),
+            })
+        );
+        assert_eq!(
+            denver
+                .altimeter_setting
+                .as_ref()
+                .and_then(|values| values.inches_mercury),
+            Some(30.250)
+        );
+        assert_eq!(
+            denver
+                .sea_level_pressure
+                .as_ref()
+                .and_then(|values| values.inches_water),
+            Some(412.003)
+        );
+        let front_range = &stations[1];
+        assert_eq!(front_range.elevation_ft, Some(5512));
+        assert_eq!(
+            front_range
+                .station_pressure
+                .as_ref()
+                .and_then(|values| values.inches_mercury),
+            None
+        );
+        assert!(front_range.altimeter_setting.is_some());
+        assert!(front_range.sea_level_pressure.is_none());
+    }
+
+    #[test]
+    fn parses_archive_hfo_and_lix_local_rows() {
+        let parsed = parse_body("OSOHFO", OSOHFO);
+        let LocalObservationSection::HawaiiWinds { rows } = &parsed.sections[0] else {
+            panic!("Hawaii wind section");
+        };
+        assert_eq!(
+            rows[0],
+            HawaiiWindObservation {
+                station_id: "0000LLMH1".to_string(),
+                location: "Lower Limahuli".to_string(),
+                island: "Kauai".to_string(),
+                date: Some("28Dec26".to_string()),
+                time: Some("04:00".to_string()),
+                direction: Some(320),
+                speed_kt: Some(1),
+                gust_kt: Some(7),
+            }
+        );
+        assert_eq!(rows[1].location, "Poipu");
+        assert_eq!(rows[1].date, None);
+        assert_eq!(rows[1].time, None);
+        assert_eq!(rows[1].direction, None);
+        assert_eq!(rows[2].island, "Molokai");
+
+        let lix = parse_body("OSOLIX", OSOLIX);
+        assert_eq!(lix.sections.len(), 2);
+        let LocalObservationSection::LakeObservations { name, rows } = &lix.sections[0] else {
+            panic!("lake section");
+        };
+        assert_eq!(name, "Lake Pontchartrain and Lake Maurepas Observations");
+        assert_eq!(
+            rows[1],
+            LakeObservation {
+                station: "New Canal".to_string(),
+                wind_direction: Some(36),
+                wind_speed_mph: Some(16),
+                wind_peak_mph: Some(19),
+                air_temperature: Some(46),
+                dew_point: None,
+                water_temperature: Some(54),
+                water_level: Some(0.18),
+                pressure: None,
+                one_hour_precipitation: None,
+            }
+        );
+        assert_eq!(rows[0].water_level, Some(0.10));
+        assert_eq!(rows[2].air_temperature, Some(45));
+        assert_eq!(rows[2].water_temperature, Some(53));
+        let LocalObservationSection::LakeObservations { name, rows } = &lix.sections[1] else {
+            panic!("second lake section");
+        };
+        assert_eq!(name, "Lake Borgne Observations");
+        assert_eq!(rows[1].wind_peak_mph, Some(16));
+        assert_eq!(rows[1].water_level, Some(1.13));
+    }
+
+    #[test]
+    fn parses_archive_rrmewx_hourly_counties() {
+        let parsed = parse_body("RRMEWX", RRMEWX);
+        assert_eq!(parsed.sections.len(), 2);
+        let LocalObservationSection::HourlyReports { county, rows } = &parsed.sections[0] else {
+            panic!("first county");
+        };
+        assert_eq!(county, "MILLS COUNTY");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].station, "MILLS 6W");
+        assert_eq!(rows[0].temperature, Some(22));
+        assert_eq!(rows[0].relative_humidity, None);
+        assert_eq!(rows[0].wind_speed, None);
+        assert_eq!(rows[0].hourly_precipitation, Some(0.0));
+        assert_eq!(rows[0].time.as_deref(), Some("Mon 08 AM"));
+
+        let LocalObservationSection::HourlyReports { county, rows } = &parsed.sections[1] else {
+            panic!("second county");
+        };
+        assert_eq!(county, "COLORADO COUNTY");
+        assert_eq!(rows[0].station, "EAGLE LAKE");
+        assert_eq!(rows[0].temperature, None);
+        assert_eq!(rows[0].hourly_precipitation, None);
+        assert_eq!(rows[0].time, None);
+        assert_eq!(rows[1].relative_humidity, None);
+        assert_eq!(rows[1].temperature, Some(39));
+    }
+
+    #[test]
+    fn routes_only_complete_exact_headers_through_public_pipeline() {
+        // Each exact AFOS and complete header reaches the typed artifact.
+        for (afos, body, sections) in [
+            ("OSOILM", OSOILM, 5),
+            ("OSOBOU", OSOBOU, 1),
+            ("OSOHFO", OSOHFO, 1),
+            ("OSOLIX", OSOLIX, 2),
+            ("RRMEWX", RRMEWX, 2),
+        ] {
+            // Public enrichment owns family, pil, and parsed artifact assembly.
+            let product = enrich(afos, body);
+            assert_eq!(
+                product.family,
+                Some("local_observations_bulletin"),
+                "{afos}"
+            );
+            assert!(product.issues.is_empty(), "{afos}: {:?}", product.issues);
+            let artifact = product
+                .parsed
+                .as_ref()
+                .and_then(ProductArtifact::as_local_observations)
+                .expect("local observations artifact");
+            assert_eq!(artifact.sections.len(), sections, "{afos}");
+            assert_eq!(
+                product.parsed.as_ref().map(ProductArtifact::kind),
+                Some("local_observations")
+            );
+        }
+
+        // A wrong AFOS or an incomplete header keeps the generic fallback.
+        let wrong = enrich_product(
+            "OSOLIX.TXT",
+            b"SXUS54 KAKQ 281406\nOSOAKQ\nLake and Coastal Observations\n\n                     WIND      AIR DEW   WTR   WTR    BARO    1-HR\nSTATION          DIR SPD PEAK  TMP  PT   TMP   LVL    PRES   PRECIP\nNew Canal         36  16  19    46        54  0.18\nWinds are reported in miles per hour.\n",
+        );
+        assert_eq!(wrong.family, Some("nws_text_product"));
+        assert!(wrong.parsed.is_none());
+
+        // Missing the printed units note prevents claiming miles-per-hour readings.
+        let partial = enrich_product(
+            "OSOLIX.TXT",
+            b"SXUS54 KLIX 281406\nOSOLIX\nLake and Coastal Observations\n\n                     WIND      AIR DEW   WTR   WTR    BARO    1-HR\nSTATION          DIR SPD PEAK  TMP  PT   TMP   LVL    PRES   PRECIP\nNew Canal         36  16  19    46        54  0.18\n",
+        );
+        assert_eq!(partial.family, Some("nws_text_product"));
+        assert!(partial.parsed.is_none());
+
+        // Missing one county header line keeps RRMEWX out of the typed layout.
+        let partial_rrm = enrich_product(
+            "RRMEWX.TXT",
+            b"SRUS44 KEWX 281425\nRRMEWX\nLCRA Reports\nLCRA HOURLY REPORTS\n  STATION               TEMP  RH  DIR  SPD   PCPN  TIME\n...MILLS COUNTY...\nMILLS 6W                 22    M     M   M   0.00    Mon 08 AM\n",
+        );
+        assert_eq!(partial_rrm.family, Some("nws_text_product"));
+        assert!(partial_rrm.parsed.is_none());
+    }
+
+    #[test]
+    fn rejected_row_keeps_valid_neighbors_and_reports_issue() {
+        // One damaged selected coastal row must not erase its valid neighbor.
+        let damaged = OSOILM.replace(
+            "WRIGHTSVILLE BCH-MERCER PIER      0718   280   18   30   44   56",
+            "WRIGHTSVILLE BCH-MERCER PIER      0718   280   18   30   44   56\nBROKEN ROW                        0718   XXX   18   30   44   56",
+        );
+        let product = enrich("OSOILM", &damaged);
+        assert_eq!(product.family, Some("local_observations_bulletin"));
+        assert_eq!(product.issues.len(), 1);
+        assert_eq!(product.issues[0].code, "invalid_local_observation_row");
+        let artifact = product
+            .parsed
+            .as_ref()
+            .and_then(ProductArtifact::as_local_observations)
+            .expect("local observations artifact");
+        let LocalObservationSection::SelectedCoastal { rows } = &artifact.sections[0] else {
+            panic!("selected coastal section");
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].location, "WRIGHTSVILLE BCH-MERCER PIER");
+        assert_eq!(rows[1].location, "MASONBORO ISLAND-SOUTH END");
+    }
+}

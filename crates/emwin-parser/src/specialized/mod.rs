@@ -9,6 +9,13 @@ pub use hrr::{HrrBulletin, HrrStation, HrrTemperatures};
 /// Decode regional rainfall totals.
 pub mod rainfall;
 pub use rainfall::{RainfallAmount, RainfallBulletin, RainfallStation};
+/// Decode typed local observation tables.
+pub mod local;
+pub use local::{
+    CoastalObservation, HawaiiWindObservation, HourlyReport, LakeObservation,
+    LocalObservationSection, LocalObservations, MarineObservation, MesonetObservation,
+    PressureStation, PressureValues, SoilTemperatureObservation, WaterTemperatureObservation,
+};
 pub mod cf6;
 pub mod cli;
 pub mod cwa;

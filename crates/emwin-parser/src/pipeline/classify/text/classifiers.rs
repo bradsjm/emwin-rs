@@ -13,6 +13,7 @@ use crate::specialized::dsm::parse_dsm_bulletin;
 use crate::specialized::ero::parse_ero_bulletin;
 use crate::specialized::fd::parse_fd_bulletin;
 use crate::specialized::hml::parse_hml_bulletin_with_issues;
+use crate::specialized::local::{looks_like as looks_like_local, parse as parse_local};
 use crate::specialized::lsr::parse_lsr_bulletin;
 use crate::specialized::mcd::parse_mcd_bulletin;
 use crate::specialized::metar::parse_metar_with_header;
@@ -36,8 +37,9 @@ use super::super::context::TextClassificationContext;
 use super::guards::*;
 use super::specs::{
     CF6_TEXT_SPEC, CWA_TEXT_SPEC, DSM_TEXT_SPEC, ERO_TEXT_SPEC, FD_TEXT_SPEC, HML_TEXT_SPEC,
-    LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC, RWR_TEXT_SPEC,
-    SHEF_TEXT_SPEC, SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC, WWP_TEXT_SPEC,
+    LOCAL_TEXT_SPEC, LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC,
+    RWR_TEXT_SPEC, SHEF_TEXT_SPEC, SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC,
+    WWP_TEXT_SPEC,
 };
 
 pub(crate) fn classify_text_fd(
@@ -672,6 +674,11 @@ fn table_candidate(
                 "invalid_vft_bulletin",
                 "No valid TAF verification records.",
             ),
+            "local_observations_bulletin" => (
+                LOCAL_TEXT_SPEC.issue_kind,
+                LOCAL_TEXT_SPEC.invalid_code,
+                LOCAL_TEXT_SPEC.invalid_message,
+            ),
             _ => (
                 RWR_TEXT_SPEC.issue_kind,
                 RWR_TEXT_SPEC.invalid_code,
@@ -811,6 +818,29 @@ pub(crate) fn classify_text_rwr(
         RWR_TEXT_SPEC.family,
         title,
         bulletin.map(crate::ProductArtifact::Rwr),
+        issues,
+    ))
+}
+
+/// Routes exact local observation headers into typed table parsing.
+pub(crate) fn classify_text_local(
+    context: &TextClassificationContext<'_>,
+) -> Option<ClassificationCandidate> {
+    // Exact AFOS and complete headers keep other OSO and RRM layouts out of this artifact.
+    if !looks_like_local(&context.header.afos, context.body_text) {
+        return None;
+    }
+    // Preserve per-row diagnostics while decoding each typed section.
+    let mut issues = Vec::new();
+    // Decode only after the complete header guard matched.
+    let parsed = parse_local(&context.header.afos, context.body_text, &mut issues);
+    // Prefer the catalog title when available.
+    let title = context.title.unwrap_or(LOCAL_TEXT_SPEC.title);
+    Some(table_candidate(
+        context,
+        LOCAL_TEXT_SPEC.family,
+        title,
+        parsed.map(crate::ProductArtifact::LocalObservations),
         issues,
     ))
 }
