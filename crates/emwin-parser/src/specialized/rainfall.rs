@@ -30,12 +30,8 @@ pub struct RainfallBulletin {
     pub stations: Vec<RainfallStation>,
 }
 
-/// Recognize the Washington summary layout by its full set of duration columns.
+/// Recognize a regional precipitation summary by its full set of duration columns.
 pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<ProductParseIssue>)> {
-    // The same products also carry unrelated narrative reports.
-    if !text.contains("Precipitation amounts in ") {
-        return None;
-    }
     // Collect consecutive regions in one bulletin.
     let mut stations = Vec::new();
     // Keep damaged rows visible without losing other stations.
@@ -55,10 +51,21 @@ pub(crate) fn parse(text: &str) -> Option<(Option<RainfallBulletin>, Vec<Product
         if line.starts_with("Notice...") || line.starts_with("$$") {
             break;
         }
-        // Regional headings such as `North Highlands...` carry no station totals.
-        if line.is_empty()
-            || matches!(line, "Highlands" | "Puget Sound / Cascades and South")
-            || line.ends_with("...")
+        // A regional name can contain digits. Look for a trailing amount or multiple data cells.
+        let is_cell = |word: &str| {
+            matches!(word, "T" | "M" | "MSG" | "MM")
+                || word
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'/' | b'-'))
+        };
+        if line.ends_with("...")
+            || !(fields.last().is_some_and(|word| is_cell(word))
+                || fields
+                    .iter()
+                    .skip(1)
+                    .filter(|word| is_cell(word))
+                    .nth(1)
+                    .is_some())
         {
             continue;
         }
@@ -136,14 +143,17 @@ Precipitation amounts in Western Washington
   North Highlands...
 Nooksack River          M    MSG   0.00      T   0.12   0.15   0.18
 Broken M MSG 0
-  Highlands
+  Western Foothills / River Basins
+  Zone 3 Summary
+Damaged MM MM //// //// MM //// MM
 Bellingham            0.00   M    T     0.00   0.02   0.03   0.04
 Notice...This report contains provisional data from automated gauges.
 Ignored 1 1 1 1 1 1 1
 ";
         let (bulletin, issues) = parse(text).expect("rainfall bulletin");
         let bulletin = bulletin.expect("parsed stations");
-        assert_eq!(issues.len(), 1);
+        assert_eq!(issues.len(), 2);
+        assert!(issues[1].line.as_deref().unwrap().starts_with("Damaged "));
         assert_eq!(issues[0].code, "invalid_rainfall_row");
         assert_eq!(bulletin.stations.len(), 2);
         assert_eq!(bulletin.stations[0].station, "Nooksack River");

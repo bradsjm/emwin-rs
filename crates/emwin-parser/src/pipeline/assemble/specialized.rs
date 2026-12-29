@@ -160,7 +160,16 @@ pub(super) fn assemble_from_cli(candidate: CliCandidate, filename: &str) -> Prod
     })
 }
 
-pub(super) fn assemble_from_cwa(candidate: CwaCandidate, filename: &str) -> ProductEnrichment {
+/// Surface incomplete geometry for both WMO and AFOS advisories.
+pub(super) fn assemble_from_cwa(mut candidate: CwaCandidate, filename: &str) -> ProductEnrichment {
+    if !candidate.bulletin.is_cancelled && candidate.bulletin.geometry.is_none() {
+        candidate.issues.push(crate::ProductParseIssue::new(
+            "cwa_parse",
+            "unresolved_cwa_geometry",
+            "Cannot resolve the advisory boundary; omitted geometry.",
+            None,
+        ));
+    }
     assemble_specialized_enrichment(SpecializedAssemblyInput {
         source: if candidate.header.is_some() {
             ProductEnrichmentSource::TextHeader

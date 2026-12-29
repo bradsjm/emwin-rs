@@ -1,9 +1,7 @@
 //! Parsing for daily climate report (CLI) products.
 
 use chrono::NaiveDate;
-use regex::Regex;
 use serde::Serialize;
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CliBulletin {
@@ -56,144 +54,231 @@ pub struct CliReport {
     pub raw: String,
 }
 
+/// Split at the start of each climate headline and the explicit report terminator.
 pub(crate) fn parse_cli_bulletin(text: &str) -> Option<CliBulletin> {
+    // Keep the original lines for the report alongside the extracted observations.
     let normalized = text.replace('\r', "");
-    let reports = split_sections(&normalized)
-        .into_iter()
-        .filter_map(|section| parse_cli_section(&section))
-        .collect::<Vec<_>>();
+    // Each headline can span multiple lines.
+    let mut reports = Vec::new();
+    // Identify complete sections without discarding wrapped headline lines.
+    let mut section = String::new();
+    for line in normalized.lines().chain(["&&"]) {
+        if line.trim() == "&&" || line.trim_start().starts_with("...THE ") {
+            if let Some(report) = parse_cli_section(&section) {
+                reports.push(report);
+            }
+            section.clear();
+        }
+        if line.trim() != "&&" {
+            section.push_str(line.trim_end());
+            section.push('\n');
+        }
+    }
     (!reports.is_empty()).then_some(CliBulletin { reports })
 }
 
-fn split_sections(text: &str) -> Vec<String> {
-    let mut sections = Vec::new();
-    let mut current = Vec::new();
-    for line in text.lines() {
-        let trimmed = line.trim_end();
-        if trimmed == "&&" {
-            if !current.is_empty() {
-                sections.push(current.join("\n"));
-                current.clear();
-            }
-            continue;
-        }
-        if headline_re().is_match(trimmed) && !current.is_empty() {
-            sections.push(current.join("\n"));
-            current.clear();
-        }
-        current.push(trimmed.to_string());
-    }
-    if !current.is_empty() {
-        sections.push(current.join("\n"));
-    }
-    sections
-}
-
+/// Read a nested or flat CLI report, keeping observations separate from climate normals.
 fn parse_cli_section(section: &str) -> Option<CliReport> {
-    let headline = headline_re().captures(section)?;
-    let station = headline.name("station")?.as_str().trim().replace("  ", " ");
-    let valid_date = parse_headline_date(headline.name("date")?.as_str());
-
-    Some(CliReport {
-        station,
+    // Recognize the bulletin heading before considering any measurements.
+    let headline = section
+        .trim()
+        .strip_prefix("...THE ")?
+        .split_once("...")?
+        .0
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    // Both FOR and FROM occur before the observation date.
+    let (station, tail) = headline.split_once(" CLIMATE SUMMARY ")?;
+    // Ignore trailing corrections and time qualifiers after the calendar date.
+    let mut words = tail.split_whitespace();
+    if station.is_empty() || !matches!(words.next()?, "FOR" | "FROM") {
+        return None;
+    }
+    // Drop punctuation between day and year.
+    let date = words.take(3).collect::<Vec<_>>().join(" ").replace(',', "");
+    // Accept full month names and abbreviations.
+    let valid_date = NaiveDate::parse_from_str(&date, "%B %d %Y")
+        .or_else(|_| NaiveDate::parse_from_str(&date, "%b %d %Y"))
+        .ok()
+        .map(|d| d.to_string());
+    // A missing observation must not fall through to a record, normal or year column.
+    let mut report = CliReport {
+        station: station.to_owned(),
         valid_date,
-        temperature_maximum: parse_integer_metric(section, "MAXIMUM TEMPERATURE"),
-        temperature_minimum: parse_integer_metric(section, "MINIMUM TEMPERATURE"),
-        temperature_maximum_time: parse_time_metric(section, "MAXIMUM TEMPERATURE"),
-        temperature_minimum_time: parse_time_metric(section, "MINIMUM TEMPERATURE"),
-        precip_today_inches: parse_float_metric(section, "PRECIPITATION", &["TODAY", "YESTERDAY"]),
-        precip_month_inches: parse_float_metric(section, "PRECIPITATION", &["MONTH TO DATE"]),
-        precip_year_inches: parse_float_metric(section, "PRECIPITATION", &["SINCE JANUARY 1ST"]),
-        snow_today_inches: parse_float_metric(section, "SNOWFALL", &["TODAY", "YESTERDAY"]),
-        snow_month_inches: parse_float_metric(section, "SNOWFALL", &["MONTH TO DATE"]),
-        snow_season_inches: parse_float_metric(section, "SNOWFALL", &["SINCE JULY 1ST"]),
-        snow_depth_inches: parse_float_metric(section, "SNOW DEPTH", &[]),
-        average_sky_cover: parse_float_metric(section, "AVERAGE SKY COVER", &[]),
-        average_wind_speed_mph: parse_float_metric(section, "AVERAGE WIND SPEED", &[]),
-        resultant_wind_speed_mph: parse_float_metric(section, "RESULTANT WIND SPEED", &[]),
-        resultant_wind_direction_degrees: parse_integer_metric(section, "RESULTANT WIND DIRECTION")
-            .map(|value| value as u16),
-        highest_wind_speed_mph: parse_float_metric(section, "HIGHEST WIND SPEED", &[]),
-        highest_wind_direction_degrees: parse_integer_metric(section, "HIGHEST WIND DIRECTION")
-            .map(|value| value as u16),
-        highest_gust_speed_mph: parse_float_metric(section, "HIGHEST GUST SPEED", &[]),
-        highest_gust_direction_degrees: parse_integer_metric(section, "HIGHEST GUST DIRECTION")
-            .map(|value| value as u16),
-        raw: section.trim().to_string(),
-    })
+        temperature_maximum: None,
+        temperature_minimum: None,
+        temperature_maximum_time: None,
+        temperature_minimum_time: None,
+        precip_today_inches: None,
+        precip_month_inches: None,
+        precip_year_inches: None,
+        snow_today_inches: None,
+        snow_month_inches: None,
+        snow_season_inches: None,
+        snow_depth_inches: None,
+        average_sky_cover: None,
+        average_wind_speed_mph: None,
+        resultant_wind_speed_mph: None,
+        resultant_wind_direction_degrees: None,
+        highest_wind_speed_mph: None,
+        highest_wind_direction_degrees: None,
+        highest_gust_speed_mph: None,
+        highest_gust_direction_degrees: None,
+        raw: section.trim().to_owned(),
+    };
+    // The same time labels recur under precipitation, snowfall and degree days.
+    let mut group = "";
+    for line in section.lines() {
+        // Parentheses delimit units, directions and flat period qualifiers.
+        let fields = line
+            .split(|c: char| c.is_ascii_whitespace() || matches!(c, '(' | ')'))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>();
+        match fields.as_slice() {
+            ["THE", ..] if fields.contains(&"NORMALS") => break,
+            ["TEMPERATURE", ..] => group = "TEMPERATURE",
+            ["DEGREE", ..]
+            | ["HEATING", ..]
+            | ["COOLING", ..]
+            | ["WIND", ..]
+            | ["RELATIVE", ..] => group = "",
+            ["MAXIMUM" | "MINIMUM", "TEMPERATURE", "F", values @ ..]
+            | ["MAXIMUM" | "MINIMUM", "TEMPERATURE", values @ ..] => {
+                temperature(&mut report, fields[0], values)
+            }
+            ["MAXIMUM" | "MINIMUM", values @ ..] if group == "TEMPERATURE" => {
+                temperature(&mut report, fields[0], values)
+            }
+            ["SNOW", "DEPTH", "IN", value, ..] | ["SNOW", "DEPTH", value, ..] => {
+                report.snow_depth_inches = amount(value)
+            }
+            [.., "AVERAGE", "SKY", "COVER", value] | ["AVERAGE", "SKY", "COVER", value, ..] => {
+                report.average_sky_cover = amount(value)
+            }
+            ["AVERAGE", "WIND", "SPEED", value, ..] => {
+                report.average_wind_speed_mph = amount(value)
+            }
+            [
+                kind @ ("HIGHEST" | "RESULTANT"),
+                wind @ ("WIND" | "GUST"),
+                ..,
+            ] => {
+                // Speeds and compass bearings may share a row.
+                let (speed, direction) = match (*kind, *wind) {
+                    ("HIGHEST", "WIND") => (
+                        &mut report.highest_wind_speed_mph,
+                        &mut report.highest_wind_direction_degrees,
+                    ),
+                    ("HIGHEST", "GUST") => (
+                        &mut report.highest_gust_speed_mph,
+                        &mut report.highest_gust_direction_degrees,
+                    ),
+                    _ => (
+                        &mut report.resultant_wind_speed_mph,
+                        &mut report.resultant_wind_direction_degrees,
+                    ),
+                };
+                if let [_, _, "SPEED", v, ..] = fields.as_slice() {
+                    *speed = amount(v);
+                }
+                if let Some(index) = fields.iter().position(|s| *s == "DIRECTION") {
+                    *direction = fields[index + 1..]
+                        .iter()
+                        .take(2)
+                        .find_map(|v| v.parse::<u16>().ok())
+                        .filter(|n| *n <= 360);
+                }
+            }
+            _ => {
+                // A flattened row repeats its group label immediately before the period.
+                let row = match fields.as_slice() {
+                    [label @ ("PRECIPITATION" | "SNOWFALL"), rest @ ..] => {
+                        group = label;
+                        rest
+                    }
+                    other => other,
+                };
+                match (group, row) {
+                    ("PRECIPITATION", ["TODAY" | "YESTERDAY", v, ..]) => {
+                        report.precip_today_inches = amount(v)
+                    }
+                    ("SNOWFALL", ["TODAY" | "YESTERDAY", v, ..]) => {
+                        report.snow_today_inches = amount(v)
+                    }
+                    ("PRECIPITATION", ["MONTH", "TO", "DATE", v, ..]) => {
+                        report.precip_month_inches = amount(v)
+                    }
+                    ("SNOWFALL", ["MONTH", "TO", "DATE", v, ..]) => {
+                        report.snow_month_inches = amount(v)
+                    }
+                    (
+                        "PRECIPITATION",
+                        ["SINCE", "JAN" | "JANUARY", "1" | "1ST", v, ..]
+                        | ["SINCE", "1", "JAN", v, ..],
+                    ) => report.precip_year_inches = amount(v),
+                    (
+                        "SNOWFALL",
+                        ["SINCE", "JUL" | "JULY", "1" | "1ST", v, ..]
+                        | ["SINCE", "1", "JUL", v, ..],
+                    ) => report.snow_season_inches = amount(v),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Some(report)
 }
 
-fn parse_headline_date(text: &str) -> Option<String> {
-    let cleaned = text.trim().replace(',', "");
-    let date = NaiveDate::parse_from_str(&cleaned, "%B %d %Y")
-        .or_else(|_| NaiveDate::parse_from_str(&cleaned, "%b %d %Y"))
-        .ok()?;
-    Some(date.format("%Y-%m-%d").to_string())
-}
-
-fn parse_integer_metric(section: &str, label: &str) -> Option<i16> {
-    metric_line(section, label, &[])
-        .and_then(find_numeric_token)
-        .and_then(|value| value.parse::<i16>().ok())
-}
-
-fn parse_time_metric(section: &str, label: &str) -> Option<String> {
-    let line = metric_line(section, label, &[])?;
-    time_re()
-        .captures(line)
-        .and_then(|captures| captures.name("time"))
-        .map(|value| value.as_str().to_string())
-}
-
-fn parse_float_metric(section: &str, label: &str, qualifiers: &[&str]) -> Option<f32> {
-    metric_line(section, label, qualifiers)
-        .and_then(find_numeric_token)
-        .and_then(parse_float_token)
-}
-
-fn metric_line<'a>(section: &'a str, label: &str, qualifiers: &[&str]) -> Option<&'a str> {
-    section.lines().map(str::trim).find(|line| {
-        let upper = line.to_ascii_uppercase();
-        upper.starts_with(label)
-            && (qualifiers.is_empty()
-                || qualifiers.iter().any(|qualifier| upper.contains(qualifier)))
-    })
-}
-
-fn find_numeric_token(line: &str) -> Option<&str> {
-    line.split_whitespace().find(|token| {
-        token
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+'))
-    })
-}
-
-fn parse_float_token(token: &str) -> Option<f32> {
-    match token {
-        "M" | "MM" => None,
-        "T" => Some(0.0),
-        other => other.parse::<f32>().ok(),
+/// Read an extreme and its adjacent observation time, never a later record year.
+fn temperature(report: &mut CliReport, label: &str, values: &[&str]) {
+    // The daily extreme can carry a record indicator.
+    let Some(value) = values
+        .first()
+        .and_then(|v| v.trim_end_matches('R').parse().ok())
+    else {
+        return;
+    };
+    // A separate indicator may intervene before the clock.
+    let time = match values[1..].strip_prefix(&["R"]).unwrap_or(&values[1..]) {
+        [clock, half @ ("AM" | "PM"), ..] => Some(format!("{clock} {half}")),
+        [clock, ..] if clock.ends_with("AM") || clock.ends_with("PM") => Some((*clock).to_owned()),
+        _ => None,
+    };
+    if label == "MAXIMUM" {
+        report.temperature_maximum = Some(value);
+        report.temperature_maximum_time = time;
+    } else {
+        report.temperature_minimum = Some(value);
+        report.temperature_minimum_time = time;
     }
 }
 
-fn headline_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"\.\.\.THE (?P<station>[A-Z0-9\.\-()/,\s]+?) CLIMATE SUMMARY (?:FOR|FROM)\s+(?P<date>[A-Z][A-Z]+\s+\d{1,2}\s+\d{4})",
-        )
-        .expect("valid cli headline regex")
-    })
-}
-
-fn time_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"(?P<time>\d{1,2}:\d{2}\s*[AP]M)").expect("valid cli time regex"))
+/// Treat trace as zero at the precision supported by the report.
+fn amount(token: &str) -> Option<f32> {
+    match token.trim_end_matches('R') {
+        "T" => Some(0.),
+        value => value.parse::<f32>().ok().filter(|v| v.is_finite()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::parse_cli_bulletin;
+
+    #[test]
+    fn observes_combined_rows_and_declared_units() {
+        let text = "...THE BETHEL CLIMATE SUMMARY FOR MARCH 10 2026...\n\nWEATHER ITEM   OBSERVED TIME LAST\nMAXIMUM TEMPERATURE (F) 15  135 PM\nSNOW DEPTH (IN) 3 9\nPOSSIBLE SUNSHINE MM  AVERAGE SKY COVER 0.4";
+        let report = &parse_cli_bulletin(text).unwrap().reports[0];
+        assert_eq!(
+            (
+                report.temperature_maximum,
+                report.snow_depth_inches,
+                report.average_sky_cover
+            ),
+            (Some(15), Some(3.), Some(0.4))
+        );
+    }
 
     #[test]
     fn parses_basic_cli_section() {

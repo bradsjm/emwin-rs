@@ -5,7 +5,12 @@ use emwin_parser::{ProductArtifact, ShefFormat, ShefValue, enrich_product};
 
 #[test]
 fn empty_water_reports_require_a_complete_comment_envelope() {
-    for (id, heading) in [("RRMJAX", "6 MINUTE DEP"), ("RRMTAE", "ONE HOUR USGS")] {
+    for (id, heading) in [
+        ("RRMJAX", "6 MINUTE DEP"),
+        ("RRMTAE", "ONE HOUR USGS"),
+        ("RRMXYZ", "15 MINUTE COASTAL"),
+        ("RRMABC", "WATER RESOURCES 15 MINUTE"),
+    ] {
         let prefix = format!(
             "SRUS42 K{} 281232\n{id}\n:SHEF ENCODED {heading} WATER LEVEL DATA (NAVD88 DATUM)\n:SOURCE - USGS\n",
             &id[3..]

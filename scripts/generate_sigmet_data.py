@@ -1,4 +1,4 @@
-"""Regenerate the domestic convective SIGMET fix table from the FAA NAVAID system."""
+"""Regenerate the shared SIGMET and CWA navigation aid table."""
 import hashlib
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ VORS_SHA256 = "1030bd27c3b8842e56b0f3d28381f5ef369386f3952511ad5e643f493c3e628f"
 
 
 def main():
-    """Keep distinct domestic VOR, DME and TACAN identifiers for the contiguous US."""
+    """Include US navigation aids and historical US and Canadian references."""
     # Use the radio aid, never the airport carrying a similar identifier.
     fixes = {}
     for index, digest in enumerate(DIGESTS):
@@ -31,8 +31,6 @@ def main():
             if row["COUNTRY"] != "UNITED STATES" or row["TYPE_CODE"] not in (5, 6, 7, 8, 9):
                 continue
             point = feature["geometry"]
-            if not (-126 <= point["x"] <= -65 and 24 <= point["y"] <= 50):
-                continue
             code = row["IDENT"]
             if code in fixes:
                 raise ValueError(f"Ambiguous FAA identifier: {code}")
@@ -48,7 +46,7 @@ def main():
             continue
         code, *_, country, lat, lon, elevation, priority = line.split()
         point = [int(lat) / 100, int(lon) / 100]
-        if (country == "US" or (country, code) == ("CN", "YSJ")) and 24 <= point[0] <= 50 and -126 <= point[1] <= -65:
+        if country in ("US", "CN"):
             if code in historical:
                 raise ValueError(f"Ambiguous historical identifier: {code}")
             historical[code] = point

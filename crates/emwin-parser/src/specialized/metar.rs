@@ -1,5 +1,6 @@
 //! Structured METAR bulletin parsing for WMO collectives without AFOS PIL lines.
 
+use super::aviation_wind as parse_wind;
 use super::taf::{TafReport, parse_taf_bulletin};
 use crate::ProductParseIssue;
 use serde::Serialize;
@@ -691,33 +692,6 @@ fn find_metar_start<'a>(
     None
 }
 
-fn parse_wind(token: &str) -> Option<MetarWind> {
-    if !token.ends_with("KT") || !token.is_ascii() {
-        return None;
-    }
-    let core = token.strip_suffix("KT")?;
-    let (direction, remainder, is_variable) = if let Some(rest) = core.strip_prefix("VRB") {
-        (None, rest, true)
-    } else {
-        if core.len() < 5 {
-            return None;
-        }
-        let (direction, rest) = core.split_at(3);
-        (Some(direction.parse::<u16>().ok()?), rest, false)
-    };
-    let (speed, gust_kt) = if let Some((speed, gust)) = remainder.split_once('G') {
-        (speed.parse::<u16>().ok()?, Some(gust.parse::<u16>().ok()?))
-    } else {
-        (remainder.parse::<u16>().ok()?, None)
-    };
-    Some(MetarWind {
-        direction_degrees: direction,
-        speed_kt: speed,
-        gust_kt,
-        is_variable,
-    })
-}
-
 fn is_weather_token(token: &str) -> bool {
     let token = token.trim_matches('+').trim_matches('-');
     token.len() >= 2
@@ -1105,6 +1079,17 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
         assert_eq!(quality.metar_matched_reports, 1526);
         assert_eq!(quality.metar_missing_reports, 0);
         assert_eq!(quality.outcome, crate::ExtractionOutcome::Parsed);
+    }
+
+    #[test]
+    fn audit_metric_surface_winds() {
+        let wind = super::parse_wind("12005G10MPS").unwrap();
+        assert_eq!(
+            (wind.direction_degrees, wind.speed_kt, wind.gust_kt),
+            (Some(120), 10, Some(19))
+        );
+        assert!(super::parse_wind("12005G9999MPS").is_none());
+        assert!(super::parse_wind("99005KT").is_none());
     }
 
     #[test]

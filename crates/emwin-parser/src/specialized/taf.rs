@@ -682,55 +682,39 @@ fn is_group_marker(token: &str) -> bool {
         || token == "TEMPO"
         || token == "BECMG"
         || token == "INTER"
-        || token.starts_with("PROB30")
-        || token.starts_with("PROB40")
+        || token
+            .strip_prefix("PROB")
+            .is_some_and(|digits| digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Project the common wind fields into the forecast artifact.
 fn parse_wind(token: &str) -> Option<TafWind> {
-    if !token.ends_with("KT") || !token.is_ascii() {
-        return None;
-    }
-    let core = token.strip_suffix("KT")?;
-    let (direction, remainder, is_variable) = if let Some(rest) = core.strip_prefix("VRB") {
-        (None, rest, true)
-    } else {
-        if core.len() < 5 {
-            return None;
-        }
-        let (direction, rest) = core.split_at(3);
-        if !direction.chars().all(|ch| ch.is_ascii_digit()) {
-            return None;
-        }
-        (Some(direction.parse::<u16>().ok()?), rest, false)
-    };
-    let (speed, gust_kt) = if let Some((speed, gust)) = remainder.split_once('G') {
-        (speed.parse::<u16>().ok()?, Some(gust.parse::<u16>().ok()?))
-    } else {
-        (remainder.parse::<u16>().ok()?, None)
-    };
+    // Both products use the same coded wind group.
+    let wind = super::aviation_wind(token)?;
     Some(TafWind {
-        direction_degrees: direction,
-        speed_kt: speed,
-        gust_kt,
-        is_variable,
+        direction_degrees: wind.direction_degrees,
+        speed_kt: wind.speed_kt,
+        gust_kt: wind.gust_kt,
+        is_variable: wind.is_variable,
     })
 }
 
+/// Decode winds at a specified height with the same unit conversion as surface winds.
 fn parse_wind_shear(token: &str) -> Option<TafWindShear> {
-    let core = token.strip_prefix("WS")?;
-    let (height, wind) = core.split_once('/')?;
-    if height.len() != 3 {
+    // Height is given in hundreds of feet above ground.
+    let (height, group) = token.strip_prefix("WS")?.split_once('/')?;
+    if height.len() != 3 || !height.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let height_ft_agl = height.parse::<u32>().ok()?.saturating_mul(100);
-    let wind = wind.strip_suffix("KT")?;
-    if wind.len() != 5 || !wind.is_ascii() {
+    // Shear requires a direction and a sustained speed, not a gust.
+    let wind = super::aviation_wind(group)?;
+    if wind.gust_kt.is_some() {
         return None;
     }
     Some(TafWindShear {
-        height_ft_agl,
-        direction_degrees: wind[..3].parse::<u16>().ok()?,
-        speed_kt: wind[3..].parse::<u16>().ok()?,
+        height_ft_agl: height.parse::<u32>().ok()? * 100,
+        direction_degrees: wind.direction_degrees?,
+        speed_kt: wind.speed_kt,
     })
 }
 
@@ -1029,6 +1013,26 @@ mod tests {
         assert_eq!(issues[0].kind, "taf_parse");
         assert_eq!(issues[0].code, "invalid_taf_report");
         assert_eq!(issues[0].line.as_deref(), Some("TAF BAD"));
+    }
+
+    #[test]
+    fn audit_forecast_winds_and_probability_markers() {
+        let wind = super::parse_wind("VRB37KMH").unwrap();
+        assert!(wind.is_variable);
+        assert_eq!(wind.speed_kt, 20);
+        let shear = super::parse_wind_shear("WS020/12010MPS").unwrap();
+        assert_eq!(
+            (shear.height_ft_agl, shear.direction_degrees, shear.speed_kt),
+            (2000, 120, 19)
+        );
+        assert_eq!(
+            super::parse_wind_shear("WS015/36037KMH").unwrap().speed_kt,
+            20
+        );
+        assert!(super::parse_wind_shear("WS020/12010G19MPS").is_none());
+        assert!(super::parse_wind_shear("WS020/VRB10KT").is_none());
+        assert!(super::is_group_marker("PROB20"));
+        assert!(!super::is_group_marker("PROB30X"));
     }
 
     #[test]

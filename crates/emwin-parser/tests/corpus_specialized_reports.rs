@@ -120,6 +120,38 @@ fn lsr_corpus_routes_to_structured_bulletins() {
 }
 
 #[test]
+fn storm_reports_preserve_coordinates_with_variable_spacing() {
+    let text = include_str!("fixtures/products/specialized/lsr/LSR-LSRFWD.txt");
+    for separator in [" ", "  ", "\t", "    "] {
+        let sample = text.replace("N  96.30W", &format!("N{separator}96.30W"));
+        let product = emwin_parser::enrich_product("LSRFWD.TXT", sample.as_bytes());
+        let report = &product.parsed.as_ref().unwrap().as_lsr().unwrap().reports[0];
+        assert!(product.issues.is_empty());
+        assert_eq!((report.latitude, report.longitude), (32.02, -96.30));
+        assert_eq!(report.city, "EUREKA");
+    }
+}
+
+#[test]
+fn observed_columns_precede_normals() {
+    let text = include_str!("fixtures/products/specialized/cli/CLI-CLIDSM.txt");
+    let product = emwin_parser::enrich_product("CLIDSM.TXT", text.as_bytes());
+    let report = &product.parsed.as_ref().unwrap().as_cli().unwrap().reports[0];
+    assert_eq!(
+        (report.temperature_maximum, report.temperature_minimum),
+        (Some(89), Some(63))
+    );
+    assert_eq!(report.precip_year_inches, Some(22.56));
+    assert_eq!(report.highest_gust_direction_degrees, Some(240));
+    assert!(report.temperature_maximum_time.is_some());
+    let missing = text.replace("89    309", "MM    309").replace("22.56", "T");
+    let product = emwin_parser::enrich_product("CLIDSM.TXT", missing.as_bytes());
+    let report = &product.parsed.as_ref().unwrap().as_cli().unwrap().reports[0];
+    assert!(report.temperature_maximum.is_none() && report.temperature_maximum_time.is_none());
+    assert_eq!(report.precip_year_inches, Some(0.));
+}
+
+#[test]
 fn cli_corpus_routes_to_structured_bulletins() {
     for case in fixture_cases("specialized", "cli") {
         let enrichment = enrich(&case);

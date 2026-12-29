@@ -67,10 +67,10 @@ fn source_comparison_detects_absorbed_and_repeated_reports_even_with_equal_count
 }
 
 #[test]
-fn local_tide_groups_are_not_missing_counties() {
+fn unresolved_county_identifiers_count_even_in_tide_bulletins() {
     for (afos, areas, total, unknown) in [
-        ("TIDMLB", "FLC996-997-999", 3, 0),
-        ("TIDKEY", "FLC998-999", 2, 0),
+        ("TIDMLB", "FLC996-997-999", 3, 3),
+        ("TIDKEY", "FLC998-999", 2, 2),
         ("TIDMLB", "FLC998", 1, 1),
         ("TIDKEY", "GAC999", 1, 1),
         ("TIDKEY", "FLZ999", 1, 1),

@@ -1,8 +1,6 @@
 //! Parsing for SPC watch probability products.
 
-use regex::Regex;
 use serde::Serialize;
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,66 +28,102 @@ pub struct WwpBulletin {
     pub is_pds: bool,
 }
 
+/// Read a single watch's named fields, independent of row order and padding.
 pub(crate) fn parse_wwp_bulletin(text: &str) -> Option<WwpBulletin> {
-    let normalized = text.replace('\r', "");
-    let header = header_re().captures(&normalized)?;
-    let prob = prob_re().captures(&normalized)?;
-    let attr = attr_re().captures(&normalized)?;
+    // Keep test and correction markers outside the typed heading.
+    let mut lines = text.lines();
+    // Pair the watch code with its matching type and four-digit number.
+    let (watch_type, watch_number) = lines.find_map(|line| {
+        // Ellipses delimit annotations on both sides of a heading.
+        line.split("...").find_map(|part| {
+            // Collapse variable spacing between the heading tokens.
+            let words = part.split_ascii_whitespace().collect::<Vec<_>>();
+            // Reject contradictory designators.
+            let (kind, number) = match words.as_slice() {
+                ["TORNADO", "WATCH", "PROBABILITIES", "FOR", "WT", n] => {
+                    (SpcWatchType::Tornado, *n)
+                }
+                [
+                    "SEVERE",
+                    "THUNDERSTORM",
+                    "WATCH",
+                    "PROBABILITIES",
+                    "FOR",
+                    "WS",
+                    n,
+                ] => (SpcWatchType::SevereThunderstorm, *n),
+                _ => return None,
+            };
+            (number.len() == 4 && number.bytes().all(|b| b.is_ascii_digit()))
+                .then_some((kind, number.parse().ok()?))
+        })
+    })?;
+    // One table may contain percentage thresholds as well as physical measurements.
+    let mut fields = std::collections::BTreeMap::new();
+    for line in lines.take_while(|line| line.trim() != "$$") {
+        // Ignore section labels and narrative outside the table.
+        let Some((label, value)) = line.split_once(':') else {
+            continue;
+        };
+        if value.trim().is_empty() {
+            continue;
+        }
+        // Normalize spacing, preserving the units and the threshold in each key.
+        let label = label.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+        if fields.insert(label, value.trim()).is_some() {
+            return None;
+        }
+    }
+    // The existing output records the threshold, not its comparison operator.
+    let probability = |label: &str| {
+        // Accept at most one bound and require an explicit percent unit.
+        let value = fields.get(label)?.strip_suffix('%')?;
+        // Only the remaining digits describe the threshold.
+        let digits = value.strip_prefix(['<', '>']).unwrap_or(value);
+        digits
+            .parse::<u8>()
+            .ok()
+            .filter(|n| *n <= 100 && digits.bytes().all(|b| b.is_ascii_digit()))
+    };
+    // Motion is a packed three-digit bearing and two-digit speed.
+    let motion = fields.get("MEAN STORM MOTION VECTOR /DEGREES AND KNOTS/")?;
+    if motion.len() != 5 || !motion.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
     Some(WwpBulletin {
-        watch_type: if header.name("typ")?.as_str() == "TORNADO" {
-            SpcWatchType::Tornado
-        } else {
-            SpcWatchType::SevereThunderstorm
+        watch_type,
+        watch_number,
+        prob_tornadoes_2_or_more: probability("PROB OF 2 OR MORE TORNADOES")?,
+        prob_tornadoes_1_or_more_strong: probability(
+            "PROB OF 1 OR MORE STRONG /EF2-EF5/ TORNADOES",
+        )
+        .or_else(|| probability("PROB OF 1 OR MORE STRONG /F2-F5/ TORNADOES"))?,
+        prob_severe_wind_10_or_more: probability("PROB OF 10 OR MORE SEVERE WIND EVENTS")?,
+        prob_wind_1_or_more_65kt: probability("PROB OF 1 OR MORE WIND EVENTS >= 65 KNOTS")?,
+        prob_severe_hail_10_or_more: probability("PROB OF 10 OR MORE SEVERE HAIL EVENTS")?,
+        prob_hail_1_or_more_2inch: probability("PROB OF 1 OR MORE HAIL EVENTS >= 2 INCHES")?,
+        prob_combined_hail_wind_6_or_more: probability(
+            "PROB OF 6 OR MORE COMBINED SEVERE HAIL/WIND EVENTS",
+        )?,
+        max_hail_inches: fields
+            .get("MAX HAIL /INCHES/")?
+            .parse::<f32>()
+            .ok()
+            .filter(|n| n.is_finite() && *n >= 0.)?,
+        max_wind_gust_knots: fields.get("MAX WIND GUSTS SURFACE /KNOTS/")?.parse().ok()?,
+        max_tops_feet: fields
+            .get("MAX TOPS /X 100 FEET/")?
+            .parse::<u32>()
+            .ok()?
+            .checked_mul(100)?,
+        storm_motion_degrees: motion[..3].parse().ok().filter(|n| *n <= 360)?,
+        storm_motion_knots: motion[3..].parse().ok()?,
+        is_pds: match *fields.get("PARTICULARLY DANGEROUS SITUATION")? {
+            "YES" => true,
+            "NO" => false,
+            _ => return None,
         },
-        watch_number: header.name("num")?.as_str().parse().ok()?,
-        prob_tornadoes_2_or_more: parse_prob(prob.name("t2")?.as_str())?,
-        prob_tornadoes_1_or_more_strong: parse_prob(prob.name("t1s")?.as_str())?,
-        prob_severe_wind_10_or_more: parse_prob(prob.name("w10")?.as_str())?,
-        prob_wind_1_or_more_65kt: parse_prob(prob.name("w1")?.as_str())?,
-        prob_severe_hail_10_or_more: parse_prob(prob.name("h10")?.as_str())?,
-        prob_hail_1_or_more_2inch: parse_prob(prob.name("h1")?.as_str())?,
-        prob_combined_hail_wind_6_or_more: parse_prob(prob.name("hw6")?.as_str())?,
-        max_hail_inches: attr.name("hail")?.as_str().parse().ok()?,
-        max_wind_gust_knots: attr.name("wind")?.as_str().parse().ok()?,
-        max_tops_feet: attr.name("tops")?.as_str().parse::<u32>().ok()? * 100,
-        storm_motion_degrees: attr.name("dir")?.as_str().parse().ok()?,
-        storm_motion_knots: attr.name("spd")?.as_str().parse().ok()?,
-        is_pds: attr.name("pds")?.as_str() == "YES",
     })
-}
-
-fn header_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"(?m)^(?P<typ>TORNADO|SEVERE THUNDERSTORM) WATCH PROBABILITIES FOR W[TS] (?P<num>\d{4})$",
-        )
-        .expect("valid WWP header regex")
-    })
-}
-
-fn prob_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"PROB OF 2 OR MORE TORNADOES\s+:\s+(?P<t2>[<>\d]+)%\s+PROB OF 1 OR MORE STRONG /EF2-EF5/ TORNADOES\s+:\s+(?P<t1s>[<>\d]+)%\s+PROB OF 10 OR MORE SEVERE WIND EVENTS\s+:\s+(?P<w10>[<>\d]+)%\s+PROB OF 1 OR MORE WIND EVENTS >= 65 KNOTS\s+:\s+(?P<w1>[<>\d]+)%\s+PROB OF 10 OR MORE SEVERE HAIL EVENTS\s+:\s+(?P<h10>[<>\d]+)%\s+PROB OF 1 OR MORE HAIL EVENTS >= 2 INCHES\s+:\s+(?P<h1>[<>\d]+)%\s+PROB OF 6 OR MORE COMBINED SEVERE HAIL/WIND EVENTS\s+:\s+(?P<hw6>[<>\d]+)%",
-        )
-        .expect("valid WWP probability regex")
-    })
-}
-
-fn attr_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"MAX HAIL /INCHES/\s+:\s+(?P<hail>[\d.]+)\s+MAX WIND GUSTS SURFACE /KNOTS/\s+:\s+(?P<wind>\d+)\s+MAX TOPS /X 100 FEET/\s+:\s+(?P<tops>\d+)\s+MEAN STORM MOTION VECTOR /DEGREES AND KNOTS/\s+:\s+(?P<dir>\d{3})(?P<spd>\d{2})\s+PARTICULARLY DANGEROUS SITUATION\s+:\s+(?P<pds>YES|NO)",
-        )
-        .expect("valid WWP attr regex")
-    })
-}
-
-fn parse_prob(value: &str) -> Option<u8> {
-    value.trim_matches(&['<', '>'][..]).parse().ok()
 }
 
 #[cfg(test)]
@@ -118,6 +152,8 @@ PARTICULARLY DANGEROUS SITUATION : NO";
         assert_eq!(bulletin.watch_type, SpcWatchType::Tornado);
         assert_eq!(bulletin.watch_number, 31);
         assert_eq!(bulletin.prob_combined_hail_wind_6_or_more, 95);
+        assert!(parse_wwp_bulletin(&text.replace(": 500", ": 50000000")).is_none());
+        assert!(parse_wwp_bulletin(&text.replace(": 20%", ": 101%")).is_none());
     }
 
     #[test]

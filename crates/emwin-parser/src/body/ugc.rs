@@ -286,9 +286,23 @@ fn collect_ugc_candidate<'a, I>(
 where
     I: Iterator<Item = &'a str>,
 {
+    // A purge code can touch the first location name when a line break is absent.
     let mut combined = compact_ugc_text(first_line);
 
-    while !has_ugc_expiration_suffix(&combined) {
+    // Resume at the first incomplete delimiter.
+    let mut search_from = 0;
+    loop {
+        // Search only the newly appended text, including a purge code split across lines.
+        if let Some(end) = combined
+            .as_bytes()
+            .windows(8)
+            .skip(search_from)
+            .position(|w| w[0] == b'-' && w[7] == b'-' && w[1..7].iter().all(u8::is_ascii_digit))
+        {
+            combined.truncate(search_from + end + 8);
+            break;
+        }
+        search_from = combined.len().saturating_sub(7);
         // An advisory reference can wrap and ends with a period instead of a purge time.
         if let Some(list) = combined.strip_suffix('.')
             && expand_ugc_block(list).is_some()
@@ -1022,6 +1036,15 @@ IAC001-\n\
             sections[0].expires,
             Utc.with_ymd_and_hms(2025, 3, 5, 11, 0, 0).unwrap()
         );
+    }
+
+    #[test]
+    fn audit_purge_time_delimits_glued_location_names() {
+        let sections = super::parse_ugc_sections(
+            "SCZ058-292100-Central Horry-\nIncluding Conway",
+            chrono::Utc::now(),
+        );
+        assert_eq!(sections.len(), 1);
     }
 
     #[test]

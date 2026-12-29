@@ -57,7 +57,12 @@ pub(super) struct MarineLayout<'a> {
 
 impl<'a> MarineLayout<'a> {
     /// Match optional columns without shifting adjacent values into a blank column.
-    pub(super) fn new(afos: &str, header: &'a str, detail: &str, units: &str) -> Option<Self> {
+    pub(super) fn new(
+        header: &'a str,
+        detail: &str,
+        units: &str,
+        rows: impl Iterator<Item = &'a str> + Clone,
+    ) -> Option<Self> {
         // Some coastal tables publish only water temperatures, including stations without readings.
         if header.split_whitespace().eq(["STATION/POSITION", "TEMP"])
             && detail.trim() == "SEA"
@@ -91,6 +96,7 @@ impl<'a> MarineLayout<'a> {
                     "PRES" => "(MB)",
                     "VSBY" => "(MI)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/PER/DIR") => "(FT/S/D)",
+                    "SWELL" if detail.get(start..)?.starts_with("HT/DIR/PER") => "(FT/D/S)",
                     "SWELL" if detail.get(start..)?.starts_with("HT/DIR") => "(FT/D)",
                     "WAVE" | "WND WV" | "SWELL"
                         if detail.get(start..)?.split_whitespace().next() == Some("HT/PER") =>
@@ -108,11 +114,8 @@ impl<'a> MarineLayout<'a> {
                 }
                 // Select the row decoder only after checking the published units.
                 let decoder = match unit {
-                    // CHS and ILM publish bearing before period despite the printed heading.
-                    "(FT/S/D)" if matches!(afos, "RWRCHS" | "RWRILM" | "OSOCHS" | "BOYEKA") => {
-                        "HT/DIR/PER"
-                    }
-                    "(FT/S/D)" => "HT/PER/DIR",
+                    "(FT/D/S)" => "HT/DIR/PER",
+                    "(FT/S/D)" => swell_layout(start, rows.clone()),
                     "(FT/D)" => "HT/DIR",
                     "(FT)" => "HEIGHT",
                     _ => key,
@@ -132,6 +135,22 @@ impl<'a> MarineLayout<'a> {
             return None;
         }
         Some(Self { columns, timed })
+    }
+
+    /// Flag unresolved dimensions without discarding the station's other observations.
+    pub(super) fn uncertain_swell(&self, line: &str) -> bool {
+        self.columns.iter().any(|&(key, start)| {
+            if key != "AMBIGUOUS" {
+                return false;
+            }
+            // A separate wave column disambiguates two-part buoy groups.
+            let Some(value) = line.get(start..).map(str::trim) else {
+                return false;
+            };
+            !is_missing_token(value)
+                && !(value.matches('/').count() == 1
+                    && self.columns.iter().any(|(k, _)| *k == "WND WV"))
+        })
     }
 
     /// Read only the fields present in this edition of the table.
@@ -195,13 +214,15 @@ impl<'a> MarineLayout<'a> {
                             Some(value.parse().map_err(|_| "Invalid wind wave height")?)
                     }
                     "SWELL" => [row.swell_height_ft, row.swell_period_s] = group(value)?,
-                    "HT/DIR" if !value.contains('/') => {
+                    "HT/DIR" | "HT/DIR/PER" | "HT/PER/DIR" | "AMBIGUOUS"
+                        if !value.contains('/') =>
+                    {
                         row.swell_height_ft =
                             Some(value.parse().map_err(|_| "Invalid swell height")?)
                     }
                     "HT/DIR" => [row.swell_height_ft, row.swell_direction_degrees] = group(value)?,
                     // A two-part buoy swell omits the bearing.
-                    "HT/DIR/PER"
+                    "HT/DIR/PER" | "HT/PER/DIR" | "AMBIGUOUS"
                         if self.columns.iter().any(|(k, _)| *k == "WND WV")
                             && value.matches('/').count() == 1 =>
                     {
@@ -213,6 +234,9 @@ impl<'a> MarineLayout<'a> {
                             row.swell_direction_degrees,
                             row.swell_period_s,
                         ] = group(value)?
+                    }
+                    "AMBIGUOUS" => {
+                        row.swell_height_ft = group::<3>(value)?[0];
                     }
                     "HT/PER/DIR" => {
                         [
@@ -248,6 +272,42 @@ impl RwrMarineObservation {
         [self.wave_height_ft, self.wave_period_s] = group(value)?;
         Ok(())
     }
+}
+
+/// Some tables reverse the last two labels. A bearing occupies three characters and a period two.
+fn swell_layout<'a>(start: usize, rows: impl Iterator<Item = &'a str>) -> &'static str {
+    // Infer order only from complete, consistently padded triples in this table.
+    let mut order = None;
+    for line in rows {
+        if line.trim_start().starts_with("$$")
+            || super::is_table_header(line.trim())
+            || super::looks_like_ugc_header(line)
+        {
+            break;
+        }
+        // Do not trim away meaningful left padding or infer order from an empty member.
+        let Some((_, pair)) = line.get(start..).and_then(|v| v.trim_end().split_once('/')) else {
+            continue;
+        };
+        // Both fields must contain numbers before their widths carry information.
+        let Some((a, b)) = pair.split_once('/') else {
+            continue;
+        };
+        if a.trim().parse::<u16>().is_err() || b.trim().parse::<u16>().is_err() {
+            continue;
+        }
+        // Inconsistent widths provide no safe basis for assigning dimensions.
+        let layout = match (a.len(), b.len()) {
+            (3, 2) => "HT/DIR/PER",
+            (2, 3) => "HT/PER/DIR",
+            _ => continue,
+        };
+        if order.is_some_and(|prior| prior != layout) {
+            return "AMBIGUOUS";
+        }
+        order = Some(layout);
+    }
+    order.unwrap_or("AMBIGUOUS")
 }
 
 /// Preserve the position of missing members, including absent gusts.

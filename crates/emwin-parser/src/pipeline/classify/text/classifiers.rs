@@ -13,7 +13,7 @@ use crate::specialized::dsm::parse_dsm_bulletin;
 use crate::specialized::ero::parse_ero_bulletin;
 use crate::specialized::fd::parse_fd_bulletin;
 use crate::specialized::hml::parse_hml_bulletin_with_issues;
-use crate::specialized::local::{looks_like as looks_like_local, parse as parse_local};
+use crate::specialized::local::parse as parse_local;
 use crate::specialized::lsr::parse_lsr_bulletin;
 use crate::specialized::mcd::parse_mcd_bulletin;
 use crate::specialized::metar::parse_metar_with_header;
@@ -513,12 +513,8 @@ pub(crate) fn classify_text_mcd(
         |context| {
             let reference_time = require_reference_time(context.reference_time)?;
             parsed(
-                parse_mcd_bulletin(
-                    context.body_text,
-                    Some(context.header.afos.as_str()),
-                    reference_time,
-                )
-                .ok_or(SupportedFamilyFailure::ParseFailure)?,
+                parse_mcd_bulletin(context.body_text, &context.header.afos, reference_time)
+                    .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
         |parts, bulletin, _issues| {
@@ -812,7 +808,8 @@ pub(crate) fn classify_text_rwr(
         return None;
     }
     let title = context.title.unwrap_or(RWR_TEXT_SPEC.title);
-    let (bulletin, issues) = parse_rwr_bulletin(&context.header.afos, context.body_text);
+    // Infer each marine layout from its published columns and observations.
+    let (bulletin, issues) = parse_rwr_bulletin(context.body_text);
     Some(table_candidate(
         context,
         RWR_TEXT_SPEC.family,
@@ -826,14 +823,10 @@ pub(crate) fn classify_text_rwr(
 pub(crate) fn classify_text_local(
     context: &TextClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
-    // Exact AFOS and complete headers keep other OSO and RRM layouts out of this artifact.
-    if !looks_like_local(&context.header.afos, context.body_text) {
-        return None;
-    }
-    // Preserve per-row diagnostics while decoding each typed section.
+    // Keep matched layouts with broken rows distinct from unrelated reports.
     let mut issues = Vec::new();
-    // Decode only after the complete header guard matched.
-    let parsed = parse_local(&context.header.afos, context.body_text, &mut issues);
+    // Use the same layout decision to select and decode the table.
+    let parsed = parse_local(&context.header.afos, context.body_text, &mut issues)?;
     // Prefer the catalog title when available.
     let title = context.title.unwrap_or(LOCAL_TEXT_SPEC.title);
     Some(table_candidate(

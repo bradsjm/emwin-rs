@@ -130,10 +130,7 @@ pub struct RwrWind {
 }
 
 /// Parses a roundup body and retains non-fatal row and timestamp issues.
-pub(crate) fn parse_rwr_bulletin(
-    afos: &str,
-    text: &str,
-) -> (Option<RwrBulletin>, Vec<ProductParseIssue>) {
+pub(crate) fn parse_rwr_bulletin(text: &str) -> (Option<RwrBulletin>, Vec<ProductParseIssue>) {
     let normalized = text.replace('\r', "");
     let mut issues = Vec::new();
     let mut bulletin = RwrBulletin {
@@ -229,9 +226,7 @@ pub(crate) fn parse_rwr_bulletin(
             continue;
         }
         // Match legend delimiters without suppressing stations such as KEY WEST.
-        if trimmed.trim_matches(['_', '.']).trim() == "KEY"
-            || trimmed.starts_with("SKY/WX REPORTED AS FAIR MEANS ")
-        {
+        if trimmed.trim_matches(['_', '.']).trim() == "KEY" || trimmed.starts_with("SKY/WX ") {
             in_note = true;
             table = None;
             pending_name = None;
@@ -239,17 +234,18 @@ pub(crate) fn parse_rwr_bulletin(
         }
         // Legends and non-observation footers close the preceding table.
         if trimmed.starts_with(">>>") && trimmed.contains("KEY")
-            || trimmed.starts_with("***** THE ABOVE OBSERVATIONS")
+            || trimmed.starts_with("*****") && !trimmed.ends_with("*****")
             || trimmed.starts_with("NOTE:")
+            || trimmed.len() >= 3 && trimmed.bytes().all(|c| c == b'-')
+            || terminal && trimmed.trim_end_matches(char::is_control).ends_with("...")
             || trimmed.starts_with("...") && trimmed.ends_with("...")
         {
             table = None;
             pending_name = None;
         }
         if let Some(Table::City(CityLayout::Alaska)) = table {
-            if trimmed.starts_with("Station ")
-                && trimmed.ends_with(" not found in any database list")
-            {
+            // Station status messages do not begin with the four-character site ID.
+            if trimmed.starts_with("Station ") {
                 continue;
             }
             // Alaska prints only one heading above all of its geographic groups.
@@ -280,7 +276,9 @@ pub(crate) fn parse_rwr_bulletin(
                 let Some(layout) = lines
                     .next_if(|l| l.contains("DIR/SP/G") || l.trim() == "SEA")
                     .zip(lines.next_if(|l| l.contains("(DEG/") || l.trim() == "(F)"))
-                    .and_then(|(sub, units)| MarineLayout::new(afos, raw_line, sub, units))
+                    .and_then(|(sub, units)| {
+                        MarineLayout::new(raw_line, sub, units, lines.clone())
+                    })
                 else {
                     issues.push(ProductParseIssue::new(
                         "rwr_parse",
@@ -363,6 +361,13 @@ pub(crate) fn parse_rwr_bulletin(
                     section.observations.push(row);
                 }),
                 Table::Marine(layout) => layout.parse(raw_line).map(|mut row| {
+                    if layout.uncertain_swell(raw_line) {
+                        issues.push(ProductParseIssue::new(
+                            "rwr_parse", "invalid_rwr_row",
+                            "Cannot determine swell direction and period order; left both fields unset.",
+                            Some(raw_line.trim().to_string()),
+                        ));
+                    }
                     if let Some(line) = lines.next_if(|l| l.trim_start().starts_with("WVE H/P"))
                         && let Err(message) = row.add_waves(line.trim())
                     {
@@ -1026,13 +1031,31 @@ mod tests {
         include_str!("../../tests/fixtures/products/generic/regional_weather_roundup/RWRMTMT.TXT");
 
     #[test]
+    fn table_rules_close_observations_before_unrelated_text() {
+        let header = "CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS";
+        let row = "KEY WEST       CLEAR     50  34  54 NW6       30.28R";
+        let (out, issues) = parse_rwr_bulletin(&format!(
+            "{header}\n{row}\n-------\nRegional station notes.\n-------\n{header}\n{row}\nEND..."
+        ));
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(
+            out.unwrap()
+                .sections
+                .iter()
+                .map(|s| s.observations.len())
+                .sum::<usize>(),
+            2
+        );
+    }
+
+    #[test]
     fn station_summaries_preserve_trace_zero_and_row_ownership() {
         let header = "CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS";
         let row = "KEY WEST       CLEAR     50  34  54 NW6       30.28R";
         let text = format!(
             "{header}\n{row}\n6HR MIN TEMP: -2; 6HR MAX TEMP:  58; 6HR PCP: TRACE;\n{row}\n6HR PCP: 0.00;\n{row}\n6HR PCP: 0.11;\n6HR MIN T\nBROKEN\n6HR MIN TEMP: 3;\n{row}\n{header}\n6HR PCP: 1.22;\nSKY/WX REPORTED AS FAIR MEANS FEW OR NO CLOUDS BELOW\n12 THOUSAND FEET.\n$$\n_____VERMONT_____\n{header}\n{row}\n_____LAKE CHAMPLAIN_____\n{header}\n{row}\n______KEY______\nVSB  - VISIBILITY IN MILES"
         );
-        let (bulletin, issues) = parse_rwr_bulletin("RWRBTV", &text);
+        let (bulletin, issues) = parse_rwr_bulletin(&text);
         assert_eq!(issues.len(), 4, "{issues:?}");
         let sections = bulletin.unwrap().sections;
         let rows = &sections[0].observations;
@@ -1082,7 +1105,7 @@ WVE H/P(F/S)=  2/ 3
 WVE H/P(F/S)=  9/ 7
 NEXT             0150   59 59  360/ 12/ 14 1025.0R
 WVE H/P(F/S)=  x/ 7";
-        let (bulletin, issues) = parse_rwr_bulletin("RWRIN", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert_eq!(issues.len(), 3, "{issues:?}");
         assert!(issues.iter().all(|issue| issue.code == "invalid_rwr_row"));
         let rows = &bulletin.unwrap().sections[0].marine_observations;
@@ -1110,7 +1133,7 @@ STATION/POSITION TIME  TEMP    WIND        PRES    WAVE
                  (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S)
 KEWAUNEE LAKESH0 2324   29      CALM  /  3 1024.6
 KEWAUNEE LAKESH0 2324   29      CALM  /  ? 1024.6";
-        let (bulletin, issues) = parse_rwr_bulletin("RWRLIX", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert_eq!(issues.len(), 1, "{issues:?}");
         let rows = &bulletin.unwrap().sections[0].marine_observations;
         assert_eq!(
@@ -1134,7 +1157,7 @@ KEWAUNEE LAKESH0 2324   29      CALM  /  ? 1024.6";
 
     #[test]
     fn parses_real_rwralyny_fixture() {
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", RWRALYNY);
+        let (bulletin, issues) = parse_rwr_bulletin(RWRALYNY);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(
@@ -1183,7 +1206,7 @@ KEWAUNEE LAKESH0 2324   29      CALM  /  ? 1024.6";
 
     #[test]
     fn parses_real_rwrmtmt_fixture() {
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", RWRMTMT);
+        let (bulletin, issues) = parse_rwr_bulletin(RWRMTMT);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(
@@ -1246,7 +1269,6 @@ KEWAUNEE LAKESH0 2324   29      CALM  /  ? 1024.6";
     #[test]
     fn mixed_tables_keep_units_times_and_wrapped_regions() {
         let (bulletin, issues) = parse_rwr_bulletin(
-            "RWR",
             "200 PM EST SUN DEC 27 2026
 FLZ001>003-
 005-272000-
@@ -1303,7 +1325,7 @@ BILLINGS       MOSUNNY   41  22  46 W13       30.12F",
 64 E VA BEACH    1856   58 59                N/A     3/ 9   2/11
 BROKEN ROW
 DUCK PIER        1848   57      90/ 15/ 16 1021.2";
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", &format!("{header}{rows}"));
+        let (bulletin, issues) = parse_rwr_bulletin(&format!("{header}{rows}"));
         assert_eq!(issues.len(), 1);
         let sections = bulletin.unwrap().sections;
         let marine = &sections[0].marine_observations;
@@ -1315,9 +1337,9 @@ DUCK PIER        1848   57      90/ 15/ 16 1021.2";
             (Some(2), Some(11))
         );
         assert_eq!(marine[1].sea_f, None);
-        assert!(parse_rwr_bulletin("RWR", header).0.is_none());
+        assert!(parse_rwr_bulletin(header).0.is_none());
         assert!(
-            parse_rwr_bulletin("RWR", &format!("{}{rows}", header.replace("(F)", "(C)")))
+            parse_rwr_bulletin(&format!("{}{rows}", header.replace("(F)", "(C)")))
                 .0
                 .is_none()
         );
@@ -1326,7 +1348,6 @@ DUCK PIER        1848   57      90/ 15/ 16 1021.2";
     #[test]
     fn marine_fields_keep_visibility_tendency_and_missing_gusts() {
         let (bulletin, issues) = parse_rwr_bulletin(
-            "RWR",
             "STATION/POSITION TEMP    WIND        PRES    VSBY  WAVE   SWELL
                  AIR SEA DIR/SP/G                  HT/PER HT/PER
                  (F)     (DEG/KT/KT) (MB)    (MI)  (FT/S) (FT/S)
@@ -1352,7 +1373,7 @@ Apalach East Bay 1800   53      20/  9     1019.0",
     #[test]
     fn regional_layouts_retain_values_units_and_wildcards() {
         let text = "ANZALL-DEZALL-\nMDZ001-272110-\nCITY            SKY/WX      TMP DP  RH  WIND    PRES   REMARKS\n#CLE ELUM HS    N/A         33  31  92  CALM    30.18S\nSTATION/POSITION";
-        let (bulletin, issues) = parse_rwr_bulletin("RWRPDT", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert!(issues.is_empty(), "{issues:?}");
         let s = &bulletin.unwrap().sections[0];
         assert_eq!(s.ugc_codes, ["ANZALL", "DEZALL", "MDZ001"]);
@@ -1370,7 +1391,7 @@ Apalach East Bay 1800   53      20/  9     1019.0",
         let gust = super::parse_wind("CALM / 3").unwrap();
         assert_eq!((gust.speed_mph, gust.gust_mph), (Some(0), Some(3)));
         let text = "ID   City             Weather         Temp  Rh   Wind     Press  Chill  Vis\nN.SLOPE/NORTHWEST\nStation PATC not found in any database list\nPAKP Anaktuvuk        Cloudy           -14  78  NE03      29.19   -24    10\nPACD Cold Bay         Fog/Snow          29  92  SE23G31   29.14    14   3/4";
-        let (bulletin, issues) = parse_rwr_bulletin("RWRAK", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert!(issues.is_empty(), "{issues:?}");
         let rows = &bulletin.unwrap().sections[0].observations;
         assert_eq!(rows[0].station_id.as_deref(), Some("PAKP"));
@@ -1384,39 +1405,53 @@ Apalach East Bay 1800   53      20/  9     1019.0",
     }
 
     #[test]
+    fn swell_order_is_local_to_each_header() {
+        let header = "STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   SWELL\n                       AIR SEA DIR/SP/G            HT/PER HT/PER/DIR\n                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) (FT/S/D)";
+        let row = "BUOY 51002       1950   76 77   70/ 23/ 29 1021.3R  11/16  ";
+        let text = format!(
+            "{header}\n{row}2/30/11\n{header}\n{row}2/ 30/11\n{row}2/11/ 30\n{header}\n{row}2/11/ 30"
+        );
+        let (bulletin, issues) = parse_rwr_bulletin(&text);
+        assert_eq!(issues.len(), 3, "{issues:?}");
+        let rows = &bulletin.unwrap().sections[0].marine_observations;
+        for row in &rows[..3] {
+            assert_eq!(
+                (
+                    row.swell_height_ft,
+                    row.swell_period_s,
+                    row.swell_direction_degrees
+                ),
+                (Some(2), None, None)
+            );
+        }
+        assert_eq!(rows[3].swell_direction_degrees, Some(30));
+        let (bulletin, issues) = parse_rwr_bulletin(&format!("{header}\n{row}3\n{row}3/12\n{row}"));
+        let rows = &bulletin.unwrap().sections[0].marine_observations;
+        assert_eq!(rows.len(), 3);
+        assert_eq!(issues.len(), 2);
+        for r in &rows[..2] {
+            assert_eq!(
+                (r.swell_height_ft, r.swell_period_s, r.pressure_mb),
+                (Some(3), None, Some(1021.3))
+            );
+        }
+    }
+
+    #[test]
     fn directional_swell_is_not_a_period() {
-        for (afos, detail, unit, value, period, dir) in [
-            ("RWRHI", "HT/DIR", "(FT/D)", "10/340", None, Some(340)),
-            ("RWRHI", "HT/DIR", "(FT/D)", "10", None, None),
-            (
-                "RWRCHS",
-                "HT/PER/DIR",
-                "(FT/S/D)",
-                "2/ 90/11",
-                Some(11),
-                Some(90),
-            ),
-            (
-                "RWRILM",
-                "HT/PER/DIR",
-                "(FT/S/D)",
-                "2/ 30/11",
-                Some(11),
-                Some(30),
-            ),
-            (
-                "RWR",
-                "HT/PER/DIR",
-                "(FT/S/D)",
-                "2/11/ 90",
-                Some(11),
-                Some(90),
-            ),
+        for (detail, unit, value, period, dir) in [
+            ("HT/DIR", "(FT/D)", "10/340", None, Some(340)),
+            ("HT/DIR", "(FT/D)", "10", None, None),
+            ("HT/PER/DIR", "(FT/S/D)", "2/ 90/11", Some(11), Some(90)),
+            ("HT/PER/DIR", "(FT/S/D)", "2/ 30/11", Some(11), Some(30)),
+            ("HT/PER/DIR", "(FT/S/D)", "2/11/ 90", Some(11), Some(90)),
+            ("HT/PER/DIR", "(FT/S/D)", "8/290/13", Some(13), Some(290)),
+            ("HT/DIR/PER", "(FT/D/S)", "2/30/11", Some(11), Some(30)),
         ] {
             let text = format!(
                 "KAHOOLAWE-\nSTATION/POSITION TIME  TEMP    WIND        PRES    WAVE   SWELL\n                       AIR SEA DIR/SP/G            HT/PER {detail}\n                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT/S) {unit}\nBUOY 51002       1950   76 77   70/ 23/ 29 1021.3R  11/16  {value}"
             );
-            let (bulletin, issues) = parse_rwr_bulletin(afos, &text);
+            let (bulletin, issues) = parse_rwr_bulletin(&text);
             assert!(issues.is_empty(), "{issues:?}");
             let row = &bulletin.unwrap().sections[0].marine_observations[0];
             assert_eq!(
@@ -1444,7 +1479,7 @@ Good           SUNNY     40  20  50 W10        30.10F
 BROKEN ROW
 Other          CLOUDY    35  25  65 CALM       30.00S
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert_eq!(bulletin.sections[0].observations.len(), 2);
         assert!(issues.iter().any(|issue| issue.code == "invalid_rwr_row"));
@@ -1475,7 +1510,7 @@ Note Summary
 CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
 Last           SUNNY     50  20  30 W5         30.05F
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(issues.is_empty(), "unexpected issues: {issues:?}");
         assert_eq!(bulletin.sections.len(), 3);
@@ -1494,7 +1529,7 @@ National Weather Service Test
 CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS
 Good           SUNNY     40  20  50 W10        30.10F
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         let bulletin = bulletin.expect("RWR bulletin");
         assert!(bulletin.issued_at.is_none());
         assert_eq!(
@@ -1542,7 +1577,7 @@ $$";
         ];
         for (source, station, sky, temp, dew, rh, wind) in cases {
             let text = format!("{header}\n{source}");
-            let (bulletin, issues) = parse_rwr_bulletin("RWR", &text);
+            let (bulletin, issues) = parse_rwr_bulletin(&text);
             assert_eq!(issues.len(), 1, "{source}: {issues:?}");
             assert_eq!(issues[0].code, "truncated_rwr_row");
             let row = &bulletin.expect("truncated bulletin").sections[0].observations[0];
@@ -1560,12 +1595,12 @@ $$";
             assert_eq!(row.pressure_inhg, None);
             assert_eq!(row.remarks, None);
         }
-        let (empty, issues) = parse_rwr_bulletin("RWR", &format!("{header}\nPORT ISA"));
+        let (empty, issues) = parse_rwr_bulletin(&format!("{header}\nPORT ISA"));
         assert!(empty.is_none());
         assert_eq!(issues[0].code, "truncated_rwr_row");
         let partial_row = "STAMFORD         N/A     33  23  68 W2";
         let split_text = format!("{header}\n{}", &partial_row[..26]);
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", &split_text);
+        let (bulletin, issues) = parse_rwr_bulletin(&split_text);
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert_eq!(issues[0].code, "truncated_rwr_row");
         assert!(bulletin.is_none());
@@ -1581,7 +1616,7 @@ $$
 SUPPLEMENTAL OBSERVATIONS (NWS NORMAN AREA)
 
 CITY";
-        let (bulletin, issues) = parse_rwr_bulletin("RWR", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert_eq!(issues[0].code, "truncated_rwr_product");
         let observations = &bulletin.expect("truncated bulletin").sections[0].observations;
@@ -1604,7 +1639,7 @@ GRAYS REEF
 LONG KEY          69
 20E CANAVERAL     65     320/ 21/ 25   5/12   3/12
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin("RWRBOY", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert!(issues.is_empty(), "{issues:?}");
         let rows = &bulletin.expect("RWRBOY bulletin").sections[0].marine_observations;
         assert_eq!(rows.len(), 5);
@@ -1644,7 +1679,7 @@ STATION/POSITION TIME  TEMP    WIND        PRES    WAVE   WND WV SWELL
 46246 OS Papa    0456      45                N/A    13/20   8/10  11// 20
 LJPC1 La Jolla   0520          110/  3/  8   N/A     3/12          3/ 6
 $$";
-        let (bulletin, issues) = parse_rwr_bulletin("BOYEKA", text);
+        let (bulletin, issues) = parse_rwr_bulletin(text);
         assert!(issues.is_empty(), "{issues:?}");
         let rows = &bulletin.expect("BOYEKA bulletin").sections[0].marine_observations;
         assert_eq!(rows.len(), 4);

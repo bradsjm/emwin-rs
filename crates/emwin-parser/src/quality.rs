@@ -278,11 +278,7 @@ impl ProductEnrichment {
                         .as_ref()
                         .is_some_and(|polygons| !polygons.is_empty());
                     if let Some(sections) = &body.ugc {
-                        count_ugc_sections(
-                            sections,
-                            self.header.as_ref().map(|h| h.afos.as_str()),
-                            &mut quality,
-                        );
+                        count_ugc_sections(sections, &mut quality);
                     }
                 }
             }
@@ -413,7 +409,7 @@ fn is_unsupported_family(family: &str) -> bool {
 fn count_vtec_body_quality(body: &VtecEventBody, quality: &mut ExtractionQuality) {
     for segment in &body.segments {
         count_segment_geometry(segment, quality);
-        count_ugc_sections(&segment.ugc_sections, None, quality);
+        count_ugc_sections(&segment.ugc_sections, quality);
         for code in &segment.hvtec {
             // NWS VTEC uses 00000 when a flood product has no forecast point.
             if code.nwslid != "00000" && code.location.is_none() {
@@ -439,36 +435,23 @@ fn count_segment_geometry(segment: &VtecEventSegment, quality: &mut ExtractionQu
 }
 
 /// Counts UGC identifiers and catalog enrichment gaps across typed sections.
-fn count_ugc_sections(
-    sections: &[UgcSection],
-    afos: Option<&str>,
-    quality: &mut ExtractionQuality,
-) {
+fn count_ugc_sections(sections: &[UgcSection], quality: &mut ExtractionQuality) {
     for section in sections {
-        count_ugc_groups(&section.counties, afos, quality);
-        count_ugc_groups(&section.dispatch_areas, None, quality);
-        count_ugc_groups(&section.zones, None, quality);
-        count_ugc_groups(&section.fire_zones, None, quality);
-        count_ugc_groups(&section.marine_zones, None, quality);
+        count_ugc_groups(&section.counties, quality);
+        count_ugc_groups(&section.dispatch_areas, quality);
+        count_ugc_groups(&section.zones, quality);
+        count_ugc_groups(&section.fire_zones, quality);
+        count_ugc_groups(&section.marine_zones, quality);
     }
 }
 
 /// Counts UGC identifiers in one class/state map and records unknown entries.
-fn count_ugc_groups(
-    groups: &BTreeMap<String, Vec<UgcArea>>,
-    county_product: Option<&str>,
-    quality: &mut ExtractionQuality,
-) {
-    for (state, areas) in groups {
+fn count_ugc_groups(groups: &BTreeMap<String, Vec<UgcArea>>, quality: &mut ExtractionQuality) {
+    for areas in groups.values() {
         for area in areas {
             quality.ugc_identifiers += 1;
-            // These local tide groups do not name Florida counties. Keep the transmitted codes only.
-            let tide_group = state == "FL"
-                && matches!(
-                    (county_product, area.id),
-                    (Some("TIDMLB"), 996 | 997 | 999) | (Some("TIDKEY"), 998 | 999)
-                );
-            if area.name.is_none() && !tide_group {
+            // Report unresolved identifiers uniformly, without guessing their local meaning.
+            if area.name.is_none() {
                 quality.unknown_ugc_identifiers += 1;
             }
         }

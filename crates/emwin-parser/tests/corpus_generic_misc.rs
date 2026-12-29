@@ -128,7 +128,7 @@ fn labeled_guidance_preserves_years_and_recovers_after_a_damaged_period() {
 
 #[test]
 fn hourly_temperature_tables_recover_at_next_station_without_stealing_its_elevation() {
-    let body = "NZUS99 KBOU 280100\nHRRBOU\nTemperature/Moisture Readings around the Region\nAir Wet Dew Wind Heat WetBlb RHH2O Wind\nTemp Bulb Point Chill Index Globe Ice mph\nDAMAGED\nDenver Int'l Airport   39.9F  29.1F   8.1F  30.8F    M      M    26.3%   WNW\n1655.37 m /  5431 ft    4.4C  -1.6C -13.3C  -0.7C    M      M           18.4\nSteamboat Springs      25.9F  22.6F  16.7F  25.9F    M      M    67.8%  CALM\n2096.41 m /  6878 ft   -3.4C  -5.2C  -8.5C  -3.4C    M      M    64.5%";
+    let body = "NZUS99 KBOU 280100\nHRRBOU\nCurrent Regional Observations\nAir Wet Dew Wind Heat WetBlb RHH2O Wind\nTemp Bulb Point Chill Index Globe Ice mph\nDAMAGED\nDenver Int'l Airport   39.9F  29.1F   8.1F  30.8F    M      M    26.3%   WNW\n1655.37 m /  5431 ft    4.4C  -1.6C -13.3C  -0.7C    M      M           18.4\nSteamboat Springs      25.9F  22.6F  16.7F  25.9F    M      M    67.8%  CALM\n2096.41 m /  6878 ft   -3.4C  -5.2C  -8.5C  -3.4C    M      M    64.5%";
     let p = emwin_parser::enrich_product("HRRBOU.TXT", body.as_bytes());
     assert_eq!(p.family, Some("hrr_bulletin"));
     assert_eq!(p.issues.len(), 1);

@@ -309,8 +309,12 @@ fn condition_text(input: &str) -> Result<String, ParserError> {
     Ok(conditioned)
 }
 
-fn parse_timestamp_fields(ddhhmm: &str, reference_time: DateTime<Utc>) -> Option<DateTime<Utc>> {
-    if ddhhmm.len() != 6 {
+/// Validate the six ASCII digits before slicing an issue or expiration time.
+pub(crate) fn parse_timestamp_fields(
+    ddhhmm: &str,
+    reference_time: DateTime<Utc>,
+) -> Option<DateTime<Utc>> {
+    if ddhhmm.len() != 6 || !ddhhmm.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
 

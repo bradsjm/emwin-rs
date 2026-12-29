@@ -434,12 +434,7 @@ fn fd_corpus_routes_to_wmo_bulletins() {
 #[test]
 fn dcp_corpus_routes_to_wmo_bulletins() {
     for case in fixture_cases("wmo", "dcp_telemetry_bulletin") {
-        let filename = if case.name == "SXMS50.TXT" {
-            "MISDCPSV.TXT"
-        } else {
-            &case.name
-        };
-        let enrichment = enrich_product(filename, &case.bytes);
+        let enrichment = enrich_product(&case.name, &case.bytes);
         let artifact = assert_wmo(&enrichment, "dcp_telemetry_bulletin", &case, &[]);
         let bulletin = artifact
             .as_dcp()

@@ -288,18 +288,24 @@ fn classify_text_envelope(envelope: &ParsedEnvelope) -> ClassificationCandidate 
 
 /// Recognizes complete water-level envelopes without measurements or damaged statements.
 fn empty_water_report(afos: &str, body: &str) -> bool {
-    if !matches!(afos, "RRMJAX" | "RRMTAE") {
+    if !afos.starts_with("RRM") {
         return false;
     }
     // Blank lines separate the source notes from the required terminator.
     let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
-    matches!(
-        lines.next(),
-        Some(
-            ":SHEF ENCODED ONE HOUR USGS WATER LEVEL DATA (NAVD88 DATUM)"
-                | ":SHEF ENCODED 6 MINUTE DEP WATER LEVEL DATA (NAVD88 DATUM)"
-        )
-    ) && lines.next_back() == Some("$$")
+    // Source, interval and vertical datum vary between water-level networks.
+    let mut heading = lines
+        .next()
+        .and_then(|line| line.strip_prefix(':'))
+        .unwrap_or_default()
+        .split_whitespace();
+    heading.next() == Some("SHEF")
+        && heading.next() == Some("ENCODED")
+        && heading
+            .collect::<Vec<_>>()
+            .windows(3)
+            .any(|words| words == ["WATER", "LEVEL", "DATA"])
+        && lines.next_back() == Some("$$")
         && lines.all(|line| line.starts_with(':'))
 }
 

@@ -62,14 +62,20 @@ pub(crate) fn parse_fd_bulletin(
 ) -> Option<FdBulletin> {
     let lines = iter_nonempty_fd_lines(text).collect::<Vec<_>>();
     let header = parse_fd_header(&lines, reference_time)?;
-    let levels = parse_levels(lines[header.level_index])?;
+    // Keep the printed column ends to locate missing groups in padded rows.
+    let (levels, ends): (Vec<_>, Vec<_>) = super::table_fields(lines[header.level_index])
+        .skip(1)
+        .map(|(token, end)| Some((token.parse::<u32>().ok()?, end)))
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .unzip();
     if levels.is_empty() {
         return None;
     }
 
     let mut forecasts = Vec::new();
     for line in &lines[header.level_index + 1..] {
-        let Some(forecast) = parse_fd_station_line(line, &levels, routing_code) else {
+        let Some(forecast) = parse_fd_station_line(line, &levels, &ends, routing_code) else {
             continue;
         };
         if !forecast.groups.is_empty() {
@@ -91,7 +97,9 @@ pub(crate) fn parse_fd_bulletin(
 
 /// Iterates over non-empty FD lines after stripping control characters.
 fn iter_nonempty_fd_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().map(str::trim).filter(|line| !line.is_empty())
+    text.lines()
+        .map(|line| line.trim_matches(|ch: char| ch.is_ascii_control() || ch.is_whitespace()))
+        .filter(|line| !line.is_empty())
 }
 
 /// Extracts the required FD header fields and the `FT` level row location.
@@ -130,7 +138,7 @@ fn parse_fd_header<'a>(
 }
 
 fn parse_ddhhmmz(reference_time: DateTime<Utc>, value: &str) -> Option<DateTime<Utc>> {
-    if value.len() != 7 || !value.ends_with('Z') {
+    if value.len() != 7 || !value.ends_with('Z') || !value.is_ascii() {
         return None;
     }
     let day: u32 = value[0..2].parse().ok()?;
@@ -145,34 +153,42 @@ fn parse_ddhhmmz(reference_time: DateTime<Utc>, value: &str) -> Option<DateTime<
         .then_some(resolved)
 }
 
-fn parse_levels(line: &str) -> Option<Vec<u32>> {
-    let mut tokens = line.split_whitespace();
-    (tokens.next()? == "FT").then_some(())?;
-    tokens
-        .map(|token| token.parse::<u32>().ok())
-        .collect::<Option<Vec<u32>>>()
-}
-
 /// Parses a single station forecast line.
 fn parse_fd_station_line(
     line: &str,
     levels: &[u32],
+    ends: &[usize],
     routing_code: Option<&str>,
 ) -> Option<FdForecast> {
-    let mut tokens = line.split_whitespace();
-    let station = normalize_station(tokens.next()?, routing_code);
+    // Token boundaries distinguish omitted altitudes from compact, unpadded reports.
+    let mut tokens = super::table_fields(line);
+    // Retain the station from the first field.
+    let station = normalize_station(tokens.next()?.0, routing_code);
+    // Keep unparseable groups in place.
     let encoded = tokens.collect::<Vec<_>>();
-    let take_count = encoded.len().min(levels.len());
-    if take_count == 0 {
+    if encoded.is_empty() || encoded.len() > levels.len() {
         return None;
     }
-
-    let start = levels.len() - take_count;
-    let mut groups = Vec::with_capacity(take_count);
-    for (level, token) in levels[start..].iter().zip(encoded.iter()) {
-        let decoded = decode_group(token)?;
+    // Compact reports omit low-altitude groups and have no positional padding.
+    let start = levels.len() - encoded.len();
+    // Prefer column positions only when every token matches a printed column.
+    let positions = encoded
+        .iter()
+        .map(|(_, end)| ends.binary_search(end).ok())
+        .collect::<Option<Vec<_>>>();
+    // Invalid groups do not change the column of a later measurement.
+    let mut groups = Vec::with_capacity(encoded.len());
+    for (index, (token, _)) in encoded.iter().enumerate() {
+        // Unpadded groups align with the highest reported levels.
+        let level = levels[positions
+            .as_ref()
+            .map_or(start + index, |columns| columns[index])];
+        // A missing or damaged group still occupies its altitude column.
+        let Some(decoded) = decode_group(token) else {
+            continue;
+        };
         groups.push(FdLevelForecast {
-            altitude_hundreds_ft: *level,
+            altitude_hundreds_ft: level,
             wind_direction_degrees: decoded.wind_direction_degrees,
             wind_speed_kt: decoded.wind_speed_kt,
             temperature_c: decoded.temperature_c,
@@ -187,15 +203,17 @@ fn normalize_station(raw: &str, routing_code: Option<&str>) -> String {
         return raw.to_string();
     }
 
-    let country = routing_code
-        .and_then(|value| value.get(3..5))
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-
-    let prefix = match country.as_str() {
-        "US" => "K",
-        "CN" => "C",
-        _ => "P",
+    // AFOS inserts a forecast cycle before the area; WMO filenames omit it.
+    let area = routing_code
+        .and_then(|value| value.strip_prefix("FD"))
+        .map(|suffix| suffix.trim_start_matches(|ch: char| ch.is_ascii_digit() || ch == 'I'))
+        .and_then(|suffix| suffix.get(..2));
+    // Retain the transmitted identifier when its region is not established.
+    let prefix = match area {
+        Some("US") => "K",
+        Some("CN") => "C",
+        Some("HW" | "AK") => "P",
+        _ => return raw.to_owned(),
     };
     format!("{prefix}{raw}")
 }
@@ -322,6 +340,34 @@ mod tests {
             )
             .is_some()
         );
+    }
+
+    #[test]
+    fn audit_fd_retains_station_and_level_positions() {
+        let text =
+            "\u{1e}DATA BASED ON 090000Z\nVALID 090600Z\nFT 3000 6000 9000\nBOS 9900 //// 2812";
+        let time = chrono::Utc.with_ymd_and_hms(2026, 3, 9, 0, 0, 0).unwrap();
+        let bulletin = parse_fd_bulletin(text, Some("FDUS80"), time).unwrap();
+        let station = &bulletin.forecasts[0];
+        assert_eq!(station.station, "KBOS");
+        assert_eq!(station.groups.len(), 2);
+        assert_eq!(station.groups[1].altitude_hundreds_ft, 9000);
+        assert_eq!(super::normalize_station("XYZ", Some("FDZZ99")), "XYZ");
+        let sparse = "DATA BASED ON 090000Z\nVALID 090600Z\nFT  3000    6000    9000\nBOS 9900         2812-07";
+        let parsed = parse_fd_bulletin(sparse, Some("FD1US1"), time).unwrap();
+        let groups = &parsed.forecasts[0].groups;
+        assert_eq!(
+            (
+                groups[0].altitude_hundreds_ft,
+                groups[1].altitude_hundreds_ft
+            ),
+            (3000, 9000)
+        );
+    }
+
+    #[test]
+    fn audit_rejects_non_ascii_fd_time() {
+        assert!(super::parse_ddhhmmz(chrono::Utc::now(), "€€Z").is_none());
     }
 
     #[test]

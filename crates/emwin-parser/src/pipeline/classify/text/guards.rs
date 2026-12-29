@@ -17,39 +17,31 @@ pub(crate) fn matches_routed_text_family(
 /// Detects whether a generic-routed weather roundup carries an observation table.
 pub(crate) fn looks_like_rwr_text_product(afos: &str, body_text: &str) -> bool {
     // Some OSO reports repeat a city roundup. Other mesonet layouts use different units.
-    if afos.starts_with("HRR") {
-        return body_text.lines().any(|line| {
+    if afos.starts_with("HRR") || afos.starts_with("OSO") {
+        // The city table is shared across offices; unrelated wind layouts lack these columns.
+        if body_text.lines().any(|line| {
             line.split_ascii_whitespace()
                 .take(7)
                 .eq(["CITY", "SKY/WX", "TMP", "DP", "RH", "WIND", "PRES"])
-        });
+        }) {
+            return true;
+        }
+        // Sea-only reports need an adjacent label and temperature unit.
+        return afos.starts_with("OSO")
+            && body_text
+                .lines()
+                .collect::<Vec<_>>()
+                .windows(3)
+                .any(|rows| {
+                    rows[0].split_whitespace().eq(["STATION/POSITION", "TEMP"])
+                        && rows[1].trim() == "SEA"
+                        && rows[2].trim() == "(F)"
+                });
     }
     if afos.starts_with("BOY") {
         return body_text.contains("STATION/POSITION")
             && body_text.contains("DIR/SP/G")
             && body_text.contains("(DEG/KT/KT)");
-    }
-    if afos.starts_with("OSO") {
-        if body_text
-            .lines()
-            .any(|line| line.split_whitespace().eq(["STATION/POSITION", "TEMP"]))
-        {
-            return body_text.lines().any(|line| line.trim() == "SEA")
-                && body_text.lines().any(|line| line.trim() == "(F)");
-        }
-        if matches!(afos, "OSOCHS" | "OSOJAX") {
-            return body_text.lines().any(|line| {
-                line.split_ascii_whitespace()
-                    .take(7)
-                    .eq(["CITY", "SKY/WX", "TMP", "DP", "RH", "WIND", "PRES"])
-            });
-        }
-        return body_text.to_ascii_uppercase().contains("WEATHER ROUNDUP")
-            && body_text.lines().any(|line| {
-                line.trim_start().starts_with("CITY ")
-                    && line.contains("SKY/WX")
-                    && line.contains("TMP")
-            });
     }
     (afos.starts_with("RWR") || afos == "MAROBS")
         && ((body_text.contains("STATION/POSITION") && body_text.contains("DIR/SP/G"))

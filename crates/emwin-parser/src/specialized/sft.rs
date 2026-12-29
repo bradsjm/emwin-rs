@@ -301,9 +301,24 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
         }
     }
     // Only the explicit units legend declares a fifth station row.
-    let daily_inches = lines[..data_start]
-        .iter()
-        .any(|line| line.eq_ignore_ascii_case("Quantitative precipitation - inches - 12AM-12AM"));
+    let daily_inches = lines[..data_start].iter().any(|line| {
+        // Require an explicit amount unit and a complete midnight-to-midnight interval.
+        let mut fields = line.split('-').map(str::trim);
+        fields.next().is_some_and(|label| {
+            label
+                .split_ascii_whitespace()
+                .any(|word| word.eq_ignore_ascii_case("precipitation"))
+        }) && fields
+            .next()
+            .is_some_and(|unit| unit.eq_ignore_ascii_case("inches"))
+            && fields
+                .next()
+                .is_some_and(|start| start.eq_ignore_ascii_case("12AM"))
+            && fields
+                .next()
+                .is_some_and(|end| end.eq_ignore_ascii_case("12AM"))
+            && fields.next().is_none()
+    });
     // Keep the top header rows so exact repeats between sections are skipped.
     let header_lines = &lines[data_start - 3..data_start];
     // Stations are grouped under the most recent dotted heading.
@@ -315,8 +330,21 @@ pub(crate) fn parse(text: &str, issues: &mut Vec<ProductParseIssue>) -> Option<S
     // A bulletin needs at least one decoded station.
     let mut station_count = 0usize;
     while index < lines.len() {
-        // Sacramento lists references to other products after the final station.
-        if lines[index] == "ADDITIONAL CITIES MAY BE FOUND IN THE FOLLOWING LOCAL TABULAR PRODUCTS"
+        // A trailing cross-reference contains WMO product identifiers, not station data.
+        if station_count > 0
+            && lines.get(index + 1).is_some_and(|line| {
+                line.split('-').all(|item| {
+                    // Each reference pairs a six-character designator and a forecasting office.
+                    let mut words = item.split_ascii_whitespace();
+                    words.next().is_some_and(|id| {
+                        id.len() == 6
+                            && id.as_bytes()[..4].iter().all(u8::is_ascii_uppercase)
+                            && id.as_bytes()[4..].iter().all(u8::is_ascii_digit)
+                    }) && words.next().is_some_and(|office| {
+                        office.len() == 4 && office.bytes().all(|b| b.is_ascii_uppercase())
+                    }) && words.next().is_none()
+                })
+            })
         {
             break;
         }
@@ -468,7 +496,7 @@ Inyokern
 Ptcldy Ptcldy
 /55 33/55
 /10 40/10
-ADDITIONAL CITIES MAY BE FOUND IN THE FOLLOWING LOCAL TABULAR PRODUCTS
+FOR MORE FORECASTS SEE
 FPUS66 KEKA - FPUS66 KHNX";
         assert!(super::looks_like(input));
         let mut issues = Vec::new();
@@ -693,6 +721,15 @@ Sunny Sunny Sunny Sunny Sunny Sunny Rain
         assert_eq!(forecasts[0].precip_inches, Some(0.0));
         assert_eq!(forecasts[1].precip_inches, None);
         assert_eq!(forecasts[6].precip_inches, Some(0.45));
+        let revised = input.replace(
+            "Quantitative precipitation - inches",
+            "Daily Precipitation - Inches",
+        );
+        assert_eq!(
+            super::parse(&revised, &mut issues).unwrap().sections[0].stations[0].forecasts[6]
+                .precip_inches,
+            Some(0.45)
+        );
         let damaged = input.replace("0.00 MM", "OTHER\nSunny Sunny Sunny Sunny Sunny Sunny Rain\n/44 30/46 28/45 30/45 29/43 25/37 23/38\n/00 00/00 00/00 00/00 00/10 10/20 30/10\n0.00 MM");
         let recovered = super::parse(&damaged, &mut issues).unwrap();
         assert_eq!(issues[0].code, "missing_sft_precipitation");

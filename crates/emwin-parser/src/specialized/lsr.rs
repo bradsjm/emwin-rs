@@ -309,11 +309,14 @@ fn parse_first_lsr_line(line: &str) -> Option<ParsedLsrFirstLine> {
         cursor += 1;
     }
 
-    let payload = line.get(cursor..)?;
-    let mut tail = payload.rsplitn(3, char::is_whitespace);
-    let lon_token = tail.next()?.trim().to_string();
-    let lat_token = tail.next()?.trim().to_string();
-    let middle = tail.next()?.trim_end();
+    // Longitude and latitude are right-aligned, so their padding varies with longitude.
+    let (before_lon, lon) = line.get(cursor..)?.rsplit_once(char::is_whitespace)?;
+    // Preserve fixed-width spacing in the event and location columns.
+    let (middle, lat) = before_lon.trim_end().rsplit_once(char::is_whitespace)?;
+    // Remove only the padding after the city name.
+    let middle = middle.trim_end();
+    // Retain the original coordinate tokens until range validation.
+    let (lat_token, lon_token) = (lat.to_owned(), lon.to_owned());
 
     if !is_lsr_lat_token(&lat_token) || !is_lsr_lon_token(&lon_token) {
         return None;

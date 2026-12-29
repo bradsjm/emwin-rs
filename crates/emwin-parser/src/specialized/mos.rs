@@ -1,10 +1,8 @@
 //! Parsing for MOS guidance bulletins.
 
-use chrono::{DateTime, Datelike, NaiveDate, TimeDelta, Timelike, Utc};
-use regex::Regex;
+use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MosBulletin {
@@ -70,37 +68,71 @@ fn parse_section(section: &str) -> Option<MosSection> {
     } else if model == "NBM" {
         model = mos_name.clone();
     }
+    // Keep the initialization minutes for models with half-hour cycles.
     let runtime = format!(
-        "{}-{:02}-{:02}T{}:00:00Z",
+        "{}-{:02}-{:02}T{}:{}:00Z",
         header.year,
         header.month,
         header.day,
-        &header.hhmm[..2]
+        &header.hhmm[..2],
+        &header.hhmm[2..]
     );
+    // Resolve each station's axis against its own initialization time.
     let init = DateTime::parse_from_rfc3339(&runtime)
         .ok()?
         .with_timezone(&Utc);
-    let (times, data_lines) = parse_hour_axis(&lines, &model, init)?;
+    // Pair the valid times with the printed column ends.
+    let (times, data_lines) = parse_hour_axis(&lines, init)?;
     let mut forecasts: Vec<MosForecastRow> = times
         .iter()
-        .map(|ts: &DateTime<Utc>| MosForecastRow {
+        .map(|(ts, _)| MosForecastRow {
             valid: ts.to_rfc3339(),
             values: BTreeMap::new(),
         })
         .collect::<Vec<_>>();
     for line in data_lines.iter().copied() {
-        if line.len() < 3 {
+        if line.len() < 3 || !line.is_ascii() {
             continue;
         }
+        // Calendar and auxiliary clock rows are not forecast variables.
         let name = remap_var(line[..3].trim().replace('/', "_"));
-        if name.is_empty() {
+        if name.is_empty() || name == "UTC" || line.ends_with("CLIMO") {
             continue;
         }
-        let values = line[3..].split_whitespace().collect::<Vec<_>>();
-        for (idx, value) in values.iter().enumerate() {
-            if let Some(forecast) = forecasts.get_mut(idx) {
-                forecast.values.insert(name.clone(), (*value).to_string());
+        // A paired thunderstorm probability spans two columns, ending at the second time.
+        if matches!(name.as_str(), "T06" | "T12") && line.contains('/') {
+            for (index, pair) in times.windows(2).enumerate() {
+                // The slash occupies the first byte of the second cell.
+                let column = pair[0].1;
+                if line.as_bytes().get(column) != Some(&b'/') {
+                    continue;
+                }
+                // Read the two adjacent percentage fields without shifting either to another hour.
+                let start = if index == 0 { 3 } else { times[index - 1].1 };
+                let Some(left) = line.get(start..column) else {
+                    continue;
+                };
+                let Some(right) = line.get(column + 1..pair[1].1) else {
+                    continue;
+                };
+                forecasts[index + 1]
+                    .values
+                    .insert(name.clone(), format!("{}/{}", left.trim(), right.trim()));
             }
+            continue;
+        }
+        // Blank cells must not move later values into earlier forecasts.
+        let mut start = 3;
+        for ((_, end), forecast) in times.iter().zip(&mut forecasts) {
+            // Each field is right-aligned and bars mark day boundaries.
+            let value = line
+                .get(start..(*end).min(line.len()))
+                .unwrap_or_default()
+                .trim_matches([' ', '|']);
+            if !value.is_empty() {
+                forecast.values.insert(name.clone(), value.to_owned());
+            }
+            start = *end;
         }
     }
     Some(MosSection {
@@ -111,33 +143,57 @@ fn parse_section(section: &str) -> Option<MosSection> {
     })
 }
 
+/// Read the SHEF date controls and ordered maximum/minimum columns of an FTP forecast.
 fn parse_ftp_bulletin(text: &str, reference_time: DateTime<Utc>) -> Option<MosBulletin> {
-    let lines = text.lines().collect::<Vec<_>>();
-    let header_end = lines.iter().position(|line| {
-        let trimmed = line.trim();
-        !trimmed.is_empty() && !trimmed.starts_with(".B")
-    })?;
-    let header_lines = &lines[..header_end];
-    let data_lines = &lines[header_end..];
-    let header_text = header_lines
-        .iter()
-        .map(|line| line.trim())
-        .collect::<Vec<_>>()
-        .join("");
-    let header = ftp_header_re().captures(&header_text)?;
-    let model = header.name("model")?.as_str().to_string();
-    let runtime = format!(
-        "{:04}-{:02}-{:02}T{:02}:00:00Z",
-        reference_time.year(),
-        header.name("dc_month")?.as_str().parse::<u8>().ok()?,
-        header.name("dc_day")?.as_str().parse::<u8>().ok()?,
-        header.name("dc_hour")?.as_str().parse::<u8>().ok()?,
-    );
-    let base_date = NaiveDate::from_ymd_opt(
-        reference_time.year(),
-        header.name("base_month")?.as_str().parse::<u32>().ok()?,
-        header.name("base_day")?.as_str().parse::<u32>().ok()?,
-    )?;
+    // Keep station rows separate from numbered continuations of the header.
+    let mut data_lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .peekable();
+    // Only the initial statement supplies a model and base date.
+    let mut header = data_lines.next()?.strip_prefix(".B ")?.split_whitespace();
+    // Preserve native model names.
+    let model = header.next()?.to_owned();
+    // Resolve across year boundaries instead of forcing the current calendar year.
+    let date = super::shef::parse_date_token(header.next()?, reference_time)?;
+    // Header continuations repeat only the designator, not the base time.
+    let mut controls = header.collect::<String>();
+    while data_lines.peek().is_some_and(|line| line.starts_with(".B")) {
+        // Only numbered continuation lines belong to this table.
+        let (tag, tail) = data_lines.next()?.split_once(char::is_whitespace)?;
+        tag.strip_prefix(".B")?.parse::<u32>().ok()?;
+        controls.push_str(tail.trim());
+    }
+    // DH indicates the forecast clock, while DC identifies model creation.
+    let mut fields = controls.split('/');
+    // Use the same clock grammar as the station product decoder.
+    let (hour, minute, second) =
+        super::shef::parse_clock(fields.next()?.strip_prefix("DH")?).ok()?;
+    // Apply each DRD independently relative to this first forecast.
+    let base_date = date.and_hms_opt(hour, minute, second)?.and_utc();
+    // The creation date precedes an hour or hour and minute.
+    let (created, time) = fields.next()?.strip_prefix("DC")?.split_at_checked(4)?;
+    // A truncated control must not silently default to midnight.
+    let (hour, minute, second) = super::shef::parse_clock(time).ok()?;
+    // Preserve the printed minutes.
+    let runtime = super::shef::parse_date_token(created, reference_time)?
+        .and_hms_opt(hour, minute, second)?
+        .and_utc()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    // When the table declares columns, require complete pairs rather than inventing an order.
+    let mut days = Vec::new();
+    // The first pair belongs to the base date.
+    let mut offset = 0;
+    while let Some(field) = fields.next() {
+        if let Some(value) = field.strip_prefix("DRD") {
+            offset = value.parse::<i64>().ok()?;
+        } else if field == "TAIFBX" && fields.next()? == "TAIFBN" {
+            days.push(offset);
+        } else {
+            return None;
+        }
+    }
     let mut sections = Vec::new();
     for line in data_lines {
         let trimmed = line.trim();
@@ -153,15 +209,19 @@ fn parse_ftp_bulletin(text: &str, reference_time: DateTime<Utc>) -> Option<MosBu
         };
         let station = station.to_string();
         let values = value_text.split('/').collect::<Vec<_>>();
-        if values.len() < 2 || values.len() % 2 != 0 {
+        if values.len() < 2
+            || values.len() % 2 != 0
+            || (!days.is_empty() && values.len() / 2 > days.len())
+        {
             continue;
         }
         let mut forecasts = Vec::new();
         for (idx, pair) in values.chunks(2).enumerate() {
+            // Short headers without parameter declarations imply consecutive daily pairs.
+            let offset = days.get(idx).copied().unwrap_or(idx as i64);
+            // Skip unrepresentable durations instead of overflowing.
             let valid = base_date
-                .checked_add_signed(TimeDelta::days(idx as i64))?
-                .and_hms_opt(0, 0, 0)?
-                .and_utc()
+                .checked_add_signed(TimeDelta::try_days(offset)?)?
                 .to_rfc3339();
             let mut map = BTreeMap::new();
             map.insert("TAIFBX".to_string(), pair[0].to_string());
@@ -178,43 +238,55 @@ fn parse_ftp_bulletin(text: &str, reference_time: DateTime<Utc>) -> Option<MosBu
     (!sections.is_empty()).then_some(MosBulletin { sections })
 }
 
+/// Each forecast time is paired with its printed right column.
+type HourAxis = Vec<(DateTime<Utc>, usize)>;
+
+/// Resolve the hour represented by each right-aligned data column.
 fn parse_hour_axis<'a>(
     lines: &'a [&'a str],
-    model: &str,
     init: DateTime<Utc>,
-) -> Option<(Vec<DateTime<Utc>>, Vec<&'a str>)> {
-    let axis = ["FHR", "HR", "UTC"].into_iter().find_map(|label| {
+) -> Option<(HourAxis, &'a [&'a str])> {
+    // Explicit lead times take precedence over the auxiliary UTC row.
+    let (label, index) = ["FHR", "HR", "UTC"].into_iter().find_map(|label| {
         lines
             .iter()
-            .position(|line| line.trim_start().starts_with(label))
+            .position(|line| line.split_whitespace().next() == Some(label))
             .map(|index| (label, index))
     })?;
-    let hours = lines[axis.1]
-        .split(|ch: char| ch.is_ascii_whitespace() || ch == '|')
+    // Preserve byte offsets across whitespace and day boundaries.
+    let axis = lines[index];
+    // Each nonempty field after the label is a decimal hour.
+    let hours = super::table_fields(axis)
         .skip(1)
-        .map(str::to_string)
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-    let mut times: Vec<DateTime<Utc>> = Vec::new();
-    for (idx, hour) in hours.iter().enumerate() {
-        let ts = if axis.0 != "UTC"
-            && (model == "LAV" || matches!(model, "MEX" | "NBE" | "NBS" | "NBX"))
-        {
-            init + TimeDelta::hours(i64::from(hour.parse::<u32>().ok()?))
-        } else if hour == "00" && idx > 0 {
-            let prev: DateTime<Utc> = *times.last()?;
-            prev + TimeDelta::hours(i64::from((24 - prev.hour()) % 24))
+        .map(|(field, end)| Some((field.parse::<u32>().ok()?, end)))
+        .collect::<Option<Vec<_>>>()?;
+    // Extended HR tables count lead hours, while clock tables wrap at midnight.
+    let elapsed = label == "FHR" || (label == "HR" && hours.iter().any(|(hour, _)| *hour >= 24));
+    // Compact HR tables lack the padding of a three-character variable name.
+    let shift = usize::from(hours.first()?.1 == 5 && label == "HR");
+    // Advance from the last clock rather than continually restarting at day one.
+    let mut previous = init;
+    // Forecast grid times fall on the hour even for a half-hour initialization.
+    let base = init.with_minute(0)?;
+    // Preserve positions along with the resolved times.
+    let mut times = Vec::with_capacity(hours.len());
+    for (hour, end) in hours {
+        // Calendar overflow or invalid clock hours invalidate this axis.
+        let time = if elapsed {
+            base.checked_add_signed(TimeDelta::hours(i64::from(hour)))?
         } else {
-            let mut ts = init;
-            ts = ts.with_hour(hour.parse::<u32>().ok()?)?;
-            if !times.is_empty() && ts <= *times.last()? {
-                ts += TimeDelta::days(1);
+            // The first time may be initialization itself.
+            let clock = previous.with_minute(0)?.with_hour(hour)?;
+            if clock < previous || (!times.is_empty() && clock == previous) {
+                clock.checked_add_signed(TimeDelta::days(1))?
+            } else {
+                clock
             }
-            ts
         };
-        times.push(ts);
+        times.push((time, end + shift));
+        previous = time;
     }
-    Some((times, lines[axis.1 + 1..].to_vec()))
+    Some((times, &lines[index + 1..]))
 }
 
 fn strip_control_chars(text: &str) -> String {
@@ -264,7 +336,10 @@ fn parse_section_header(line: &str) -> Option<SectionHeader> {
     }
     let date = *tokens.get(mos_index + 2)?;
     let hhmm = tokens.get(mos_index + 3)?.to_string();
-    if tokens.get(mos_index + 4).copied() != Some("UTC") || hhmm.len() != 4 {
+    if tokens.get(mos_index + 4).copied() != Some("UTC")
+        || hhmm.len() != 4
+        || !hhmm.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let (month, day, year) = date
@@ -292,16 +367,6 @@ fn parse_section_header(line: &str) -> Option<SectionHeader> {
     })
 }
 
-fn ftp_header_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"^\.B\s+(?P<model>[A-Z0-9]{3,5})\s+(?P<base_month>\d{2})(?P<base_day>\d{2})\s+DH\d{2}/DC(?P<dc_month>\d{2})(?P<dc_day>\d{2})(?P<dc_hour>\d{2})(?:\d{2})?",
-        )
-        .expect("valid FTP MOS header regex")
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -322,6 +387,24 @@ WND 05 06 07";
         assert_eq!(bulletin.sections[0].station, "KBCK");
         assert!(bulletin.sections[0].forecasts[0].values.contains_key("TMP"));
         assert!(bulletin.sections[0].forecasts[0].values.contains_key("WSP"));
+    }
+
+    #[test]
+    fn audit_ftp_dates_and_paired_thunderstorm_columns() {
+        let reference = "2026-12-31T22:00:00Z".parse().unwrap();
+        let ftp =
+            ".B NMC 0101 DH12/DC12312130/TAIFBX/TAIFBN\n.B1 /DRD+2/TAIFBX/TAIFBN\nAHP 37/30/38/31";
+        let guidance = parse_mos_bulletin(ftp, reference).unwrap();
+        let section = &guidance.sections[0];
+        assert_eq!(section.runtime, "2026-12-31T21:30:00Z");
+        assert_eq!(section.forecasts[0].valid, "2027-01-01T12:00:00+00:00");
+        assert_eq!(section.forecasts[1].valid, "2027-01-03T12:00:00+00:00");
+        let input =
+            "KFOZ NAM MOS GUIDANCE 08/12/2017 1200 UTC\nHR   18 21 00 03 06\nT06      3/ 0 14/ 2";
+        let rows = parse_section(input).unwrap().forecasts;
+        assert!(!rows[1].values.contains_key("T06"));
+        assert_eq!(rows[2].values["T06"], "3/0");
+        assert_eq!(rows[4].values["T06"], "14/2");
     }
 
     #[test]
@@ -350,7 +433,7 @@ WND 05 06 07";
         let sections = split_sections(&normalized).expect("mexafg sections");
         let lines = sections[0].lines().collect::<Vec<_>>();
         let header = parse_section_header(lines[0]).expect("mexafg header");
-        let (_, data_lines) = parse_hour_axis(&lines, "MEX", Utc::now()).expect("mexafg axis");
+        let (_, data_lines) = parse_hour_axis(&lines, Utc::now()).expect("mexafg axis");
         let section = parse_section(&sections[0]).expect("mexafg section");
         let bulletin = parse_mos_bulletin(text, Utc::now()).expect("mexafg bulletin");
 
@@ -361,6 +444,30 @@ WND 05 06 07";
         assert_eq!(bulletin.sections[0].station, "PAOR");
         assert_eq!(bulletin.sections[0].model, "MEX");
         assert!(!bulletin.sections[0].forecasts.is_empty());
+    }
+
+    #[test]
+    fn audit_mos_axes_and_damaged_rows() {
+        let sparse = parse_section(
+            "KBCK NAM MET GUIDANCE 03/10/2026 1800 UTC\nFHR  06| 12  18\nN/X    | 30  42",
+        )
+        .unwrap();
+        assert!(!sparse.forecasts[0].values.contains_key("N_X"));
+        assert_eq!(sparse.forecasts[1].values["N_X"], "30");
+        let input = "KBCK NAM MET GUIDANCE 03/10/2026 1800 UTC\nFHR 06 30\nTMP 22 24";
+        let section = parse_section(input).unwrap();
+        assert_eq!(section.forecasts[1].valid, "2026-03-12T00:00:00+00:00");
+        let input = input
+            .replace("FHR 06 30", "HR 21 00 12 00")
+            .replace("TMP", "abé 3\nTMP");
+        let section = parse_section(&input).unwrap();
+        assert_eq!(section.forecasts[3].valid, "2026-03-12T00:00:00+00:00");
+        assert_eq!(section.forecasts[0].values["TMP"], "22");
+    }
+
+    #[test]
+    fn audit_rejects_bad_mos_clock() {
+        assert!(parse_section_header("KBCK NAM MET GUIDANCE 03/10/2026 1€ UTC").is_none());
     }
 
     #[test]

@@ -1,6 +1,43 @@
 use super::{ClassificationCandidate, NormalizedInput, ParsedEnvelope, classify};
 
 #[test]
+fn communications_grammar_requires_an_explicit_test_and_origin() {
+    for (message, expected) in [
+        (
+            "NTXX98 PHEB 271300\nPTWC  PRIMARY-SIDE TEST FROM SITE9",
+            true,
+        ),
+        ("NTXX98 PHEB 271300\nPTWC  PRIMARY-SIDE TEST FROM", false),
+        (
+            "NTXX98 PHEB 271300\nPTWC  PRIMARY-SIDE TEST FROM SITE9 CANCELLED",
+            false,
+        ),
+        (
+            "NTXX98 PHFO 271300\nPTWC  PRIMARY-SIDE TEST FROM SITE9",
+            false,
+        ),
+        (
+            "WOUS99 KNCF 271300\n@pil\nTHIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE NCF",
+            true,
+        ),
+        (
+            "WOUS99 KNCF 271300\n@pil\nTHIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE",
+            false,
+        ),
+    ] {
+        let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
+            "notice.txt",
+            message.as_bytes(),
+        ));
+        assert_eq!(
+            matches!(classify(&envelope), ClassificationCandidate::WmoTest(_)),
+            expected,
+            "{message}"
+        );
+    }
+}
+
+#[test]
 fn wmo_metar_strategy_returns_metar_candidate() {
     let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
         "SAGL31.TXT",

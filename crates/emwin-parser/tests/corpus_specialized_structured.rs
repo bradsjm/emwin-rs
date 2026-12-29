@@ -7,6 +7,24 @@ use common::{assert_specialized, assert_supported_family, enrich, fixture_cases}
 use emwin_parser::SpcOutlookFormat;
 
 #[test]
+fn numeric_month_and_sparse_rows_keep_their_column_positions() {
+    let sea = emwin_parser::enrich_product(
+        "CF6SEA.TXT",
+        include_bytes!("fixtures/products/specialized/cf6/CF6-CF6SEA.txt"),
+    );
+    assert_eq!(sea.parsed.as_ref().unwrap().as_cf6().unwrap().month, 2);
+    let wys = emwin_parser::enrich_product(
+        "CF6WYS.TXT",
+        include_bytes!("fixtures/products/specialized/cf6/CF6-CF6WYS.txt"),
+    );
+    let bulletin = wys.parsed.as_ref().unwrap().as_cf6().unwrap();
+    assert_eq!(bulletin.rows.len(), 24);
+    let day = &bulletin.rows[23];
+    assert_eq!((day.day, day.avg_wind_mph), (24, Some(0.)));
+    assert!(day.max_temp_f.is_none() && day.weather_codes.is_none());
+}
+
+#[test]
 fn cf6_corpus_routes_to_structured_bulletins() {
     for case in fixture_cases("specialized", "cf6") {
         let enrichment = enrich(&case);

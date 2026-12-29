@@ -274,7 +274,7 @@ fn parse_convective_section(raw: &str) -> Option<SigmetSection> {
 const METRES_PER_NM: f64 = 1852.0;
 
 /// Resolve a radio navigation aid or a compass offset, never a same-named airport.
-fn fix_point(expression: &str) -> Option<Point> {
+pub(super) fn fix_point(expression: &str) -> Option<Point> {
     // Read the generated, versioned FAA table only for domestic notices.
     static FIXES: OnceLock<HashMap<String, (f64, f64)>> = OnceLock::new();
     // Parsing an unknown entry must not join the neighboring vertices across a gap.
@@ -549,7 +549,7 @@ fn parse_combined_coordinate(token: &str) -> Option<(f64, f64)> {
 }
 
 /// Parses a standalone hemisphere-prefixed latitude token.
-fn parse_sigmet_latitude(token: &str) -> Option<f64> {
+pub(super) fn parse_sigmet_latitude(token: &str) -> Option<f64> {
     let first = *token.as_bytes().first()?;
     let sign = match first {
         b'N' => 1.0,
@@ -560,7 +560,7 @@ fn parse_sigmet_latitude(token: &str) -> Option<f64> {
 }
 
 /// Parses a standalone hemisphere-prefixed longitude token.
-fn parse_sigmet_longitude(token: &str) -> Option<f64> {
+pub(super) fn parse_sigmet_longitude(token: &str) -> Option<f64> {
     let first = *token.as_bytes().first()?;
     let sign = match first {
         b'E' => 1.0,

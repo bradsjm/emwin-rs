@@ -51,16 +51,13 @@ pub struct McdBulletin {
 
 pub(crate) fn parse_mcd_bulletin(
     text: &str,
-    afos: Option<&str>,
+    afos: &str,
     reference_time: DateTime<Utc>,
 ) -> Option<McdBulletin> {
     let normalized = text.replace('\r', "");
     let compact = normalized.trim().to_string();
-    let center = if afos == Some("FFGMPD")
-        || compact
-            .to_ascii_uppercase()
-            .contains("WEATHER PREDICTION CENTER")
-    {
+    // The issuing product determines the center, not agencies cited in the discussion.
+    let center = if afos == "FFGMPD" {
         McdCenter::Wpc
     } else {
         McdCenter::Spc
@@ -243,6 +240,8 @@ NWS STORM PREDICTION CENTER NORMAN OK
 
 AREAS AFFECTED...PORTIONS OF NRN WI AND THE UPPER PENINSULA OF MI
 
+COORDINATED WITH THE WEATHER PREDICTION CENTER.
+
 CONCERNING...SEVERE THUNDERSTORM WATCH 446...
 
 VALID 260208Z - 260415Z
@@ -251,8 +250,7 @@ ATTN...WFO...MQT...GRB...DLH...
 
 LAT...LON 44738786 45378992 45829078 46369061 46638962 46338801
  45868698 44738786";
-        let bulletin =
-            parse_mcd_bulletin(text, Some("SWOMCD"), reference_time()).expect("mcd bulletin");
+        let bulletin = parse_mcd_bulletin(text, "SWOMCD", reference_time()).expect("mcd bulletin");
         assert_eq!(bulletin.center, McdCenter::Spc);
         assert_eq!(bulletin.discussion_number, 1525);
         assert_eq!(bulletin.attn_wfo, vec!["MQT", "GRB", "DLH"]);
@@ -271,8 +269,7 @@ VALID 070200Z - 070500Z
 MOST PROBABLE PEAK TORNADO INTENSITY...85-115 MPH
 MOST PROBABLE PEAK HAIL SIZE...1.00-1.75 INCHES
 MOST PROBABLE PEAK WIND GUST...55-70 MPH";
-        let bulletin =
-            parse_mcd_bulletin(text, Some("SWOMCD"), reference_time()).expect("mcd bulletin");
+        let bulletin = parse_mcd_bulletin(text, "SWOMCD", reference_time()).expect("mcd bulletin");
         assert_eq!(
             bulletin.most_probable.tornado.as_deref(),
             Some("85-115 MPH")

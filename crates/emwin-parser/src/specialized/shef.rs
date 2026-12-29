@@ -235,14 +235,33 @@ pub(crate) fn parse_shef_bulletin(
                 index += 1;
             }
             FormatParse::Supported(format @ (ShefFormat::A | ShefFormat::Ar)) => {
+                index += 1;
+                // Only the final station on a joined line can own a continuation.
+                let mut statement = trimmed;
+                // A decimal point in a value is not a statement designator.
+                let mut kind = format;
+                while let Some((head, tail, next_kind)) = next_station(statement) {
+                    parse_a_statement(
+                        head,
+                        kind,
+                        &[],
+                        &mut index,
+                        reference_time,
+                        &mut observations,
+                        &mut issues,
+                    );
+                    statement = tail;
+                    kind = next_kind;
+                }
                 parse_a_statement(
-                    trimmed,
-                    format,
+                    statement,
+                    kind,
+                    &lines,
+                    &mut index,
                     reference_time,
                     &mut observations,
                     &mut issues,
                 );
-                index += 1;
             }
             FormatParse::Supported(format @ (ShefFormat::E | ShefFormat::Er)) => {
                 index += 1;
@@ -370,10 +389,32 @@ fn parse_format(line: &str) -> FormatParse {
     FormatParse::Supported(format)
 }
 
+/// Locate a new single-station designator before the comment portion of a joined line.
+fn next_station(line: &str) -> Option<(&str, &str, ShefFormat)> {
+    // A statement after a comment marker is prose, not data.
+    let data = line.split(':').next()?;
+    for (index, _) in data.match_indices('.').skip(1) {
+        // Avoid scanning the rest of the line for every decimal point.
+        let token = split_token(&data[index..]).0;
+        if token.eq_ignore_ascii_case(".A") || token.eq_ignore_ascii_case(".AR") {
+            // Keep the revised status of the new station separate from its predecessor.
+            let kind = if token.len() == 2 {
+                ShefFormat::A
+            } else {
+                ShefFormat::Ar
+            };
+            return Some((&line[..index], &line[index..], kind));
+        }
+    }
+    None
+}
+
 /// Parses original and revised single-station observations.
 fn parse_a_statement(
     line: &str,
     format: ShefFormat,
+    lines: &[&str],
+    index: &mut usize,
     reference_time: DateTime<Utc>,
     observations: &mut Vec<ShefObservation>,
     issues: &mut Vec<ProductParseIssue>,
@@ -430,61 +471,91 @@ fn parse_a_statement(
         ));
         return;
     }
-    for element in data_string.split('/') {
-        let element = element.trim();
-        if element.is_empty() {
-            continue;
-        }
-        if is_control_element(element) {
-            match apply_control(&element.to_ascii_uppercase(), &mut state, reference_time) {
-                Ok(_) => {}
-                Err(message) => {
-                    issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
+    // Continuations share the previous date, station, controls and qualifiers.
+    let mut source = raw_line;
+    // Maintain the physical line for every observation and error.
+    let mut data = data_string;
+    // Nonconsecutive designators are diagnosed by the outer parser.
+    let mut next = 1usize;
+    loop {
+        for element in data.split('/') {
+            // Use the actual continuation as source evidence.
+            let raw_line = source;
+            // Slashes delimit elements regardless of whitespace padding.
+            let element = element.trim();
+            if element.is_empty() {
+                continue;
+            }
+            if is_control_element(element) {
+                match apply_control(&element.to_ascii_uppercase(), &mut state, reference_time) {
+                    Ok(_) => {}
+                    Err(message) => {
+                        issues.push(shef_issue("invalid_shef_time_element", message, raw_line))
+                    }
                 }
+                continue;
             }
-            continue;
-        }
-        let mut parts = element.split_whitespace();
-        let Some(parameter_token) = parts.next() else {
-            continue;
-        };
-        let parameter = parameter_token.to_ascii_uppercase();
-        let Some(raw_value) = parts.next() else {
-            issues.push(shef_issue(
-                "invalid_shef_value",
-                format!("SHEF parameter `{parameter}` is missing a value"),
-                raw_line,
-            ));
-            continue;
-        };
-        if parts.next().is_some() {
-            issues.push(shef_issue(
-                "invalid_shef_value",
-                format!("SHEF parameter `{parameter}` has an unsupported value token"),
-                raw_line,
-            ));
-            continue;
-        }
-        if !is_parameter_code(&parameter) {
-            issues.push(shef_issue(
-                "invalid_shef_statement",
-                format!("SHEF `.A` element `{element}` is not a parameter and value pair"),
-                raw_line,
-            ));
-            continue;
-        }
-        match parse_shef_value(raw_value, &parameter, state.qualifier.as_deref()) {
-            Ok((value, raw_value, qualifier)) => {
-                observations.push(build_observation(
-                    &station, format, &state, &parameter, value, raw_value, qualifier, raw_line,
+            // A data element contains one parameter code and a value.
+            let mut parts = element.split_whitespace();
+            // Skip empty elements between consecutive separators.
+            let Some(parameter_token) = parts.next() else {
+                continue;
+            };
+            // Normalize the code without rewriting the reported value.
+            let parameter = parameter_token.to_ascii_uppercase();
+            // Missing observations require an explicit SHEF marker.
+            let Some(raw_value) = parts.next() else {
+                issues.push(shef_issue(
+                    "invalid_shef_value",
+                    format!("SHEF parameter `{parameter}` is missing a value"),
+                    raw_line,
                 ));
+                continue;
+            };
+            if parts.next().is_some() {
+                issues.push(shef_issue(
+                    "invalid_shef_value",
+                    format!("SHEF parameter `{parameter}` has an unsupported value token"),
+                    raw_line,
+                ));
+                continue;
             }
-            Err(message) => issues.push(shef_issue(
-                "invalid_shef_value",
-                format!("SHEF parameter `{parameter}` has an invalid value: {message}"),
-                raw_line,
-            )),
+            if !is_parameter_code(&parameter) {
+                issues.push(shef_issue(
+                    "invalid_shef_statement",
+                    format!("SHEF `.A` element `{element}` is not a parameter and value pair"),
+                    raw_line,
+                ));
+                continue;
+            }
+            match parse_shef_value(raw_value, &parameter, state.qualifier.as_deref()) {
+                Ok((value, raw_value, qualifier)) => {
+                    observations.push(build_observation(
+                        &station, format, &state, &parameter, value, raw_value, qualifier, raw_line,
+                    ));
+                }
+                Err(message) => issues.push(shef_issue(
+                    "invalid_shef_value",
+                    format!("SHEF parameter `{parameter}` has an invalid value: {message}"),
+                    raw_line,
+                )),
+            }
         }
+        let Some(line) = lines.get(*index) else {
+            break;
+        };
+        // Split the control prefix from the continued observations.
+        let (tag, tail) = split_token(line.trim());
+        if !tag.eq_ignore_ascii_case(&format!(".A{next}")) {
+            break;
+        }
+        source = line.trim();
+        data = tail.split(':').next().unwrap_or_default().trim();
+        if data.is_empty() {
+            break;
+        }
+        next += 1;
+        *index += 1;
     }
 }
 
@@ -871,25 +942,6 @@ fn parse_b_group(
         }
     }
     if rest.is_empty() {
-        // A station with an explicit unavailability notice has no transmitted values.
-        if group == station_token
-            && !raw_line.contains(',')
-            && raw_line.to_ascii_lowercase().contains("see note at bottom")
-        {
-            for parameter in parameters {
-                observations.push(build_observation(
-                    &station,
-                    ShefFormat::B,
-                    &parameter.state,
-                    &parameter.code,
-                    ShefValue::Missing,
-                    "",
-                    None,
-                    raw_line,
-                ));
-            }
-            return Ok(());
-        }
         return Err("SHEF `.B` row is missing data values".to_string());
     }
     let mut tokens: Vec<&str> = rest.split('/').map(str::trim).collect();
@@ -1018,33 +1070,7 @@ fn apply_control(
             state.raw_date = token.to_string();
             Ok(None)
         }
-        'M' => {
-            if rest.len() == 2 {
-                let month = parse_digits(rest, 2)?;
-                let date = state
-                    .date
-                    .ok_or_else(|| "SHEF month element has no base date".to_string())?;
-                state.date = Some(
-                    NaiveDate::from_ymd_opt(date.year(), month, date.day())
-                        .ok_or_else(|| format!("invalid SHEF month `{token}`"))?,
-                );
-            } else if rest.len() == 4 {
-                let month = parse_digits(rest.get(..2).unwrap_or(""), 2)?;
-                let day = parse_digits(rest.get(2..).unwrap_or(""), 2)?;
-                let year = state
-                    .date
-                    .map(|date| date.year())
-                    .unwrap_or_else(|| reference_time.year());
-                let next = nearest_date_for_year(year, month, day, reference_time)
-                    .ok_or_else(|| format!("invalid SHEF month and day `{token}`"))?;
-                state.date = Some(next);
-            } else {
-                return Err(format!("invalid SHEF month element `{token}`"));
-            }
-            state.raw_date = token.to_string();
-            Ok(None)
-        }
-        'Y' | 'T' => {
+        'M' | 'Y' | 'T' => {
             apply_date_control(token, rest, kind, state, reference_time)?;
             Ok(None)
         }
@@ -1080,7 +1106,7 @@ fn apply_control(
     Ok(result)
 }
 
-/// Resolve DY and DT controls without changing the previous time on failure.
+/// Resolve DM, DY and DT controls without changing the previous time on failure.
 fn apply_date_control(
     token: &str,
     digits: &str,
@@ -1090,7 +1116,7 @@ fn apply_date_control(
 ) -> Result<(), String> {
     // DY permits a month without a day. DT requires both or neither.
     let allowed = match kind {
-        'Y' => matches!(digits.len(), 2 | 4 | 6 | 8 | 10),
+        'M' | 'Y' => matches!(digits.len(), 2 | 4 | 6 | 8 | 10),
         _ => matches!(digits.len(), 2 | 4 | 8 | 10 | 12),
     };
     if !allowed || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -1098,12 +1124,22 @@ fn apply_date_control(
     }
     // Inherit any omitted calendar components from the current observation.
     let base = state.date.unwrap_or_else(|| reference_time.date_naive());
-    // A complete date has six digits in DY and eight in DT.
-    let width = if kind == 'Y' { 6 } else { 8 };
+    // A complete date has four digits in DM, six in DY and eight in DT.
+    let width = match kind {
+        'M' => 4,
+        'Y' => 6,
+        _ => 8,
+    };
     // Separate the optional clock only after validating ASCII and length.
     let (date, clock) = digits.split_at(width.min(digits.len()));
     // Resolve short dates against the base instead of assuming January 1.
     let resolved = match (kind, date.len()) {
+        ('M', 2) => NaiveDate::from_ymd_opt(base.year(), parse_digits(date, 2)?, base.day()),
+        ('M', 4) => NaiveDate::from_ymd_opt(
+            base.year(),
+            parse_digits(&date[..2], 2)?,
+            parse_digits(&date[2..], 2)?,
+        ),
         ('Y', 6) => parse_yymmdd(date, reference_time),
         ('Y', _) => {
             // The optional month replaces the current month.
@@ -1426,7 +1462,7 @@ fn is_parameter_code(token: &str) -> bool {
 }
 
 /// Resolves a SHEF date token into a calendar date.
-fn parse_date_token(token: &str, reference_time: DateTime<Utc>) -> Option<NaiveDate> {
+pub(super) fn parse_date_token(token: &str, reference_time: DateTime<Utc>) -> Option<NaiveDate> {
     if !token.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
@@ -1581,16 +1617,6 @@ fn parse_ccyymmdd(token: &str) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year, month, day)
 }
 
-/// Builds a date for an explicit year while preserving day validity.
-fn nearest_date_for_year(
-    year: i32,
-    month: u32,
-    day: u32,
-    _reference_time: DateTime<Utc>,
-) -> Option<NaiveDate> {
-    NaiveDate::from_ymd_opt(year, month, day)
-}
-
 /// Parses a fixed-width unsigned component from a control element.
 fn parse_digits(text: &str, expected_len: usize) -> Result<u32, String> {
     if text.len() != expected_len || !text.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -1601,7 +1627,7 @@ fn parse_digits(text: &str, expected_len: usize) -> Result<u32, String> {
 }
 
 /// Parses `hh`, `hhmm`, or `hhmmss` clock digits.
-fn parse_clock(rest: &str) -> Result<(u32, u32, u32), String> {
+pub(super) fn parse_clock(rest: &str) -> Result<(u32, u32, u32), String> {
     match rest.len() {
         2 => Ok((parse_digits(rest, 2)?, 0, 0)),
         4 => Ok((
@@ -1633,6 +1659,24 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 12, 20, 5, 0, 0)
             .single()
             .expect("valid reference time")
+    }
+
+    #[test]
+    fn audit_station_boundaries_and_continuation_state() {
+        let text = ".A ABCD 1220 Z DH1015/HCIRG -3.11.A WXYZ 1220 Z DH1030/HCIRG -3.27\n.A1 VED 848.0/DRD+1/VEDF 852. : .A JUNK 1220 Z DH01/HG 0\n.A3 HG 5";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        let rows = bulletin.unwrap().observations;
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[0].value, ShefValue::Measured { value: -3.11 });
+        assert_eq!(rows[1].station, "WXYZ");
+        assert_eq!(rows[3].station, "WXYZ");
+        assert_eq!(
+            rows[3].observed_at.as_deref(),
+            Some("2026-12-21T10:30:00+00:00")
+        );
+        assert!(rows[2].raw.starts_with(".A1 "));
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "unsupported_shef_encoding");
     }
 
     #[test]
@@ -1778,20 +1822,28 @@ PLRH1 DRH-06 1/2
     }
 
     #[test]
-    fn spaced_clock_and_airport_outage_preserve_times_without_rainfall() {
-        let text = ".B HFO 1227 H DH 10 /DRH-01/PPH\nMKAH1 0.00\nHNL : Honolulu Airport See note at bottom  :\nHJR\n.END";
+    fn comments_do_not_supply_missing_values_and_dm_overrides_the_clock() {
+        let text = ".B HFO 1227 H DH 10 /DRH-01/PPH\nMKAH1 0.00\nHNL : Honolulu Airport See note at bottom :\nHJR : no, report : , RAIN M\nADAM4 DM12271245/ 8.59\n.END";
         let (bulletin, issues) =
             parse_shef_bulletin(text, Utc.with_ymd_and_hms(2026, 12, 27, 20, 32, 0).unwrap());
-        assert_eq!(issues.len(), 1, "{issues:?}");
-        assert_eq!(issues[0].line.as_deref(), Some("HJR"));
+        assert_eq!(issues.len(), 2, "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.code == "invalid_shef_body_row")
+        );
         let rows = bulletin.unwrap().observations;
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(
-            rows[1].observed_at.as_deref(),
+            rows[0].observed_at.as_deref(),
             Some("2026-12-27T19:00:00+00:00")
         );
+        assert_eq!(rows[1].station, "RAIN");
         assert_eq!(rows[1].value, ShefValue::Missing);
-        assert!(rows[1].raw_value.is_empty());
+        assert_eq!(
+            rows[2].observed_at.as_deref(),
+            Some("2026-12-27T22:45:00+00:00")
+        );
     }
 
     #[test]

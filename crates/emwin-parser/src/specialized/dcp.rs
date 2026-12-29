@@ -27,7 +27,7 @@ pub(crate) fn parse_dcp_bulletin(
     wmo_header: &WmoHeader,
     text: &str,
 ) -> Option<DcpBulletin> {
-    if !looks_like_dcp_filename(filename) || !looks_like_dcp_wmo_header(wmo_header) {
+    if !looks_like_dcp_filename(filename, wmo_header) || !looks_like_dcp_wmo_header(wmo_header) {
         return None;
     }
 
@@ -43,9 +43,20 @@ pub(crate) fn parse_dcp_bulletin(
 }
 
 /// Checks the narrow filename patterns used by DCP telemetry products.
-fn looks_like_dcp_filename(filename: &str) -> bool {
-    let upper = filename.to_ascii_uppercase();
-    (upper.starts_with("MISDCP") || upper.starts_with("MISA")) && upper.ends_with(".TXT")
+fn looks_like_dcp_filename(filename: &str, header: &WmoHeader) -> bool {
+    // An EMWIN distribution name ends with the short product filename.
+    let upper = filename
+        .rsplit('-')
+        .next()
+        .unwrap_or(filename)
+        .to_ascii_uppercase();
+    // A WMO archive may use the designator itself instead of a distribution name.
+    upper.strip_suffix(".TXT").is_some_and(|stem| {
+        stem == header.ttaaii
+            || stem.starts_with("MISDCP")
+            || stem.starts_with("MISA")
+            || stem.starts_with("OBS")
+    })
 }
 
 /// Checks for the Wallops Island `SX*` WMO header family used by DCP bulletins.
@@ -164,12 +175,23 @@ mod tests {
 
         assert_eq!(bulletin.platform_id.as_deref(), Some("83786162 066025814"));
         assert_eq!(bulletin.lines.len(), 11);
+        assert!(
+            parse_dcp_bulletin(
+                "A_SXMS50KWAL070258_C_KWIN_20261207025800_123456-2-MISDCPSV.TXT",
+                &wmo(),
+                text
+            )
+            .is_some()
+        );
     }
 
     #[test]
     fn ignores_non_dcp_filename() {
         let text = "83786162 066025814\n16.23\n";
         assert!(parse_dcp_bulletin("mystery.txt", &wmo(), text).is_none());
+        assert!(parse_dcp_bulletin("SXMS50.TXT", &wmo(), text).is_some());
+        assert!(parse_dcp_bulletin("OBSYNNBA.TXT", &wmo(), "140247F2 363114320bB1C@@@@").is_some());
+        assert!(parse_dcp_bulletin("OBSYNNBA.TXT", &wmo(), "AAXX 29114").is_none());
     }
 
     #[test]

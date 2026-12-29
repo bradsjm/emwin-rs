@@ -75,24 +75,35 @@ pub(crate) fn parse_cf6_bulletin(text: &str) -> Option<Cf6Bulletin> {
         if !in_table {
             continue;
         }
+        // A second rule closes the daily table before numerical monthly summaries.
         let trimmed = line.trim_end();
-        if trimmed.starts_with("===") || trimmed.starts_with("SM ") || trimmed.starts_with("AV ") {
+        if !rows.is_empty() && (trimmed.starts_with("===") || trimmed.starts_with("SM ")) {
+            break;
+        }
+        // Use the two-column day and the original field positions for sparse F-6 rows.
+        let mut fields = trimmed.split_whitespace().collect::<Vec<_>>();
+        if fields.len() < 18 && trimmed.len() == 80 && trimmed.is_ascii() {
+            // F-6 uses 80 columns even when a whole group of measurements is blank.
+            const ENDS: [usize; 20] = [
+                0, 2, 6, 10, 14, 18, 22, 26, 32, 36, 41, 46, 49, 53, 57, 62, 66, 72, 76, 80,
+            ];
+            fields = ENDS
+                .windows(2)
+                .map(|span| trimmed[span[0]..span[1]].trim())
+                .collect();
+        }
+        if !matches!(fields.len(), 18 | 19) {
             continue;
         }
-        if !trimmed
-            .trim_start()
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_digit())
-        {
+        // Invalid days cannot erase neighboring observations.
+        let Ok(day) = fields[0].parse::<u8>() else {
+            continue;
+        };
+        if chrono::NaiveDate::from_ymd_opt(year, month.into(), day.into()).is_none() {
             continue;
         }
-        let fields = trimmed.split_whitespace().collect::<Vec<_>>();
-        if fields.len() < 18 {
-            continue;
-        }
-        let day = fields[0].parse::<u8>().ok()?;
-        let (sky_cover_idx, weather_idx, gust_idx, gust_dir_idx) = if fields.len() >= 19 {
+        // Only the weather code is optional in compact space-delimited rows.
+        let (sky_cover_idx, weather_idx, gust_idx, gust_dir_idx) = if fields.len() == 19 {
             (15, Some(16), 17, 18)
         } else {
             (15, None, 16, 17)
@@ -151,7 +162,7 @@ fn parse_month(value: &str) -> Option<u8> {
         "OCTOBER" | "OCT" => Some(10),
         "NOVEMBER" | "NOV" => Some(11),
         "DECEMBER" | "DEC" => Some(12),
-        _ => None,
+        _ => value.parse().ok().filter(|m| (1..=12).contains(m)),
     }
 }
 

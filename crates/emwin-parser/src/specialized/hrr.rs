@@ -61,12 +61,6 @@ fn heading(first: &str, second: &str) -> bool {
 
 /// Return data lines only for the temperature and moisture layout.
 pub(crate) fn table(text: &str) -> Option<&str> {
-    if !text
-        .trim_start()
-        .starts_with("Temperature/Moisture Readings around the Region")
-    {
-        return None;
-    }
     // Search adjacent lines so unrelated headers cannot supply half the signature.
     let mut rest = text;
     while let Some((first, after)) = rest.split_once('\n') {

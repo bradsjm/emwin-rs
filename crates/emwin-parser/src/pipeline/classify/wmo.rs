@@ -28,13 +28,16 @@ use super::text::{
     looks_like_surface_observation_bulletin, looks_like_taf_wmo_bulletin,
 };
 
-/// Only dispatch the two verified Atlantic formats from the National Hurricane Center.
+/// Accept Atlantic reconnaissance products from the center and its national relay.
 pub(super) fn classify_recon(
     context: &WmoClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
     classify_supported_wmo(
         context,
-        |c| c.header.cccc == "KNHC" && matches!(c.header.ttaaii.as_str(), "URNT15" | "URNT10"),
+        |c| {
+            matches!(c.header.cccc.as_str(), "KNHC" | "KWBC")
+                && matches!(c.header.ttaaii.as_str(), "URNT15" | "URNT10")
+        },
         &SupportedFamilySpec {
             source: ProductEnrichmentSource::WmoBulletin,
             family: "hurricane_recon_bulletin",
@@ -541,19 +544,34 @@ pub(super) fn classify_wmo_unknown_valid(
         .filter(|line| !line.is_empty());
     // Only accept known WMO envelopes with their matching body format.
     let is_test = match (context.header.ttaaii.as_str(), lines.next()) {
-        (
-            "NTXX98",
-            Some(
-                "PTWC COOP-SIDE TEST FROM PALMER"
-                | "PTWC PRIMARY-SIDE TEST FROM IRC"
-                | "PTWC REDUNDANT-SIDE TEST FROM IRC",
-            ),
-        ) if context.header.cccc == "PHEB" => true,
+        ("NTXX98", Some(line)) if context.header.cccc == "PHEB" && line.starts_with("PTWC") => {
+            // Require a complete test declaration and one origin rather than a known site name.
+            let mut words = line.split_ascii_whitespace();
+            words.next() == Some("PTWC")
+                && matches!(
+                    words.next(),
+                    Some("COOP-SIDE" | "PRIMARY-SIDE" | "REDUNDANT-SIDE")
+                )
+                && words.next() == Some("TEST")
+                && words.next() == Some("FROM")
+                && words
+                    .next()
+                    .is_some_and(|origin| origin.bytes().all(|b| b.is_ascii_alphanumeric()))
+                && words.next().is_none()
+        }
         ("NTXX98", Some(line)) => line
             .strip_prefix("THIS IS A TEST MESSAGE FROM ")
             .is_some_and(|origin| !origin.trim().is_empty()),
         ("WOUS99", Some("@pil")) if context.header.cccc == "KNCF" => {
-            lines.next() == Some("THIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE ANCF")
+            // The facility identifier changes with the originating communications system.
+            lines
+                .next()
+                .and_then(|line| {
+                    line.strip_prefix("THIS IS A COMMUNICATIONS TEST MESSAGE ORIGINATING FROM THE ")
+                })
+                .is_some_and(|origin| {
+                    !origin.is_empty() && origin.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                })
         }
         _ => false,
     };

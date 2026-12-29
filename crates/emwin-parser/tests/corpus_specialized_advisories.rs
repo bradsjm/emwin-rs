@@ -26,13 +26,58 @@ fn cwa_corpus_routes_to_structured_bulletins() {
                 "{} -> cancelled CWA should not carry geometry",
                 case.name
             );
+        } else if let Some(geometry) = &bulletin.geometry {
+            assert!(!geometry.points.is_empty(), "{}", case.name);
         } else {
+            assert_eq!(case.name, "CWA-CWAZAN_line.txt");
             assert!(
-                bulletin.geometry.is_some(),
-                "{} -> active CWA should carry geometry",
-                case.name
+                bulletin
+                    .narrative
+                    .as_ref()
+                    .is_some_and(|text| text.contains("CDV-YAK"))
+            );
+            assert!(
+                enrichment
+                    .issues
+                    .iter()
+                    .any(|issue| issue.code == "unresolved_cwa_geometry")
             );
         }
+    }
+}
+
+#[test]
+fn watch_editions_preserve_numbers_bounds_and_pds_status() {
+    for (text, number, strong, pds) in [
+        (
+            include_bytes!("fixtures/products/specialized/wwp/WWP-WWP_2006.txt").as_slice(),
+            249,
+            2,
+            false,
+        ),
+        (
+            include_bytes!("fixtures/products/specialized/wwp/WWP-WWP9_PDS.txt").as_slice(),
+            399,
+            20,
+            true,
+        ),
+        (
+            include_bytes!("fixtures/products/specialized/wwp/WWP-WWP_TEST.txt").as_slice(),
+            9999,
+            0,
+            false,
+        ),
+    ] {
+        let product = emwin_parser::enrich_product("WWP.TXT", text);
+        let bulletin = product.parsed.as_ref().unwrap().as_wwp().unwrap();
+        assert_eq!(
+            (
+                bulletin.watch_number,
+                bulletin.prob_tornadoes_1_or_more_strong,
+                bulletin.is_pds
+            ),
+            (number, strong, pds)
+        );
     }
 }
 

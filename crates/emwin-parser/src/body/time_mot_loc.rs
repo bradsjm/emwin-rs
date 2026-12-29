@@ -420,6 +420,9 @@ fn consume_coordinate_token(tokens: &[&str], index: &mut usize) -> Option<String
         token.push_str(tokens[*index].trim());
         *index += 1;
 
+        if !token.is_ascii() {
+            return None;
+        }
         if (4..=8).contains(&token.len()) {
             return Some(token);
         }
@@ -729,6 +732,14 @@ mod tests {
             parse_time_mot_loc_entries_for_office_with_issues(guam, reference_time(), Some("PGUM"));
         assert!(issues.is_empty(), "issues={issues:?}");
         assert_eq!(guam_entries[0].points[0], (15.16, 145.80));
+    }
+
+    #[test]
+    fn audit_rejects_corrupt_motion_coordinates() {
+        for token in ["4é12 9613", "123é456"] {
+            let text = format!("TIME...MOT...LOC 1200Z 300DEG 25KT {token}");
+            assert!(parse_time_mot_loc_entries(&text, reference_time()).is_empty());
+        }
     }
 
     #[test]

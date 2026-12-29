@@ -48,6 +48,62 @@ pub mod taf;
 pub mod vft;
 pub mod wwp;
 
+/// Yield each printed table field and its exclusive right column, preserving blank space.
+fn table_fields(line: &str) -> impl Iterator<Item = (&str, usize)> {
+    // Separators occupy one byte in these ASCII layouts, including MOS day dividers.
+    let mut start = 0;
+    line.split([' ', '|', '\t']).filter_map(move |field| {
+        // Carry the original column even across consecutive separators.
+        let end = start + field.len();
+        start = end + 1;
+        (!field.is_empty()).then_some((field, end))
+    })
+}
+
+/// Decode the common METAR and TAF surface wind group into whole knots.
+fn aviation_wind(token: &str) -> Option<metar::MetarWind> {
+    // One international nautical mile is exactly 1,852 metres.
+    let (core, scale) = if let Some(core) = token.strip_suffix("KT") {
+        (core, 1.0)
+    } else if let Some(core) = token.strip_suffix("MPS") {
+        (core, 3600.0 / 1852.0)
+    } else {
+        (token.strip_suffix("KMH")?, 1000.0 / 1852.0)
+    };
+    // VRB occupies the same three characters as the numeric bearing.
+    let (bearing, speed) = core.split_at_checked(3)?;
+    // Reject invalid fields before conversion or rounding.
+    let number = |value: &str| {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| value.parse::<u16>().ok())
+            .flatten()
+    };
+    // Variable wind does not have a reported direction.
+    let direction_degrees = if bearing == "VRB" {
+        None
+    } else {
+        Some(number(bearing).filter(|d| *d <= 360)?)
+    };
+    // Speeds and gusts use two or three digits and share the unit suffix.
+    let knots = |value: &str| {
+        (2..=3).contains(&value.len()).then_some(())?;
+        Some((f64::from(number(value)?) * scale).round() as u16)
+    };
+    // The gust is optional, but a G marker requires a value.
+    let (speed, gust_kt) = match speed.split_once('G') {
+        Some((speed, gust)) => (speed, Some(knots(gust)?)),
+        None => (speed, None),
+    };
+    Some(metar::MetarWind {
+        direction_degrees,
+        speed_kt: knots(speed)?,
+        gust_kt,
+        is_variable: direction_degrees.is_none(),
+    })
+}
+
 /// Preserves metric visibility and joins whole miles to an adjacent SM fraction.
 fn aviation_visibility(token: &str, previous: Option<&str>) -> Option<String> {
     if token == "CAVOK" || (token.len() == 4 && token.bytes().all(|b| b.is_ascii_digit())) {

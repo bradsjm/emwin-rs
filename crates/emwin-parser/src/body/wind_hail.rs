@@ -1,11 +1,7 @@
 //! NWS WIND/HAIL tag parsing module.
 //!
 //! This module supports both legacy combined `WIND... HAIL...` tags and modern
-//! line-oriented severe threat tags without relying on regex for the modern
-//! parsing path.
-
-use regex::Regex;
-use std::sync::OnceLock;
+//! line-oriented severe threat tags using the same measurement rules.
 
 use crate::ProductParseIssue;
 
@@ -127,35 +123,45 @@ pub fn parse_wind_hail_entries_with_issues(
 
     for raw_line in text.lines().filter(|line| line.contains("...")) {
         // A legacy pair consumes its entire line. Never parse it again as a modern wind tag.
-        let mut pairs = legacy_wind_hail_regex().captures_iter(raw_line).peekable();
-        if pairs.peek().is_some() {
-            for pair in pairs {
-                // Both spellings capture exactly two measurements in wind-then-hail order.
-                let (raw, [wind, hail]) = pair.extract();
-                for measurement in [
-                    parse_numeric_value(
-                        wind,
-                        WindHailKind::LegacyWind,
-                        &["MPH", "KTS", "KT"],
-                        None,
-                        "invalid_wind_hail_wind_value",
-                        raw,
-                    ),
-                    parse_numeric_value(
-                        hail,
-                        WindHailKind::LegacyHail,
-                        &["IN"],
-                        None,
-                        "invalid_wind_hail_hail_value",
-                        raw,
-                    ),
-                ] {
-                    match measurement {
-                        Ok(entry) => entries.push(entry),
-                        Err(issue) => issues.push(issue),
-                    }
+        // Preserve offsets in the original text while recognizing both legacy headings.
+        let upper = raw_line.to_ascii_uppercase();
+        // Only complete wind/hail pairs take precedence over modern tags.
+        let mut paired = false;
+        for (index, _) in upper.match_indices("WIND...") {
+            if upper[..index].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let Some((wind, hail)) = legacy_pair(&upper[index + "WIND...".len()..]) else {
+                continue;
+            };
+            paired = true;
+            // Keep original source evidence for malformed numeric fields.
+            let raw = raw_line;
+            for measurement in [
+                parse_numeric_value(
+                    wind,
+                    WindHailKind::LegacyWind,
+                    WIND_UNITS,
+                    None,
+                    "invalid_wind_hail_wind_value",
+                    raw,
+                ),
+                parse_numeric_value(
+                    hail,
+                    WindHailKind::LegacyHail,
+                    &["IN"],
+                    None,
+                    "invalid_wind_hail_hail_value",
+                    raw,
+                ),
+            ] {
+                match measurement {
+                    Ok(entry) => entries.push(entry),
+                    Err(issue) => issues.push(issue),
                 }
             }
+        }
+        if paired {
             continue;
         }
         match parse_modern_wind_hail_line(raw_line.trim()) {
@@ -168,20 +174,49 @@ pub fn parse_wind_hail_entries_with_issues(
     (entries, issues)
 }
 
-/// Match paired tags and the compact WIND...HAIL heading on a single line.
-fn legacy_wind_hail_regex() -> &'static Regex {
-    // Compile both paired spellings once for all incoming products.
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        // Only accept explicit wind and hail units, not an unrelated number in prose.
-        let wind = r"([<>]?\s*[0-9]+\s*(?:MPH|KTS|KT))";
-        // The inch suffix also permits leading-dot decimal sizes.
-        let hail = r"([<>]?\s*[0-9.]+\s*IN)\b";
-        Regex::new(&format!(
-            r"(?i)\bWIND\.\.\.\s*(?:{wind}\s+HAIL\.\.\.\s*{hail}|HAIL\s+{wind}\s+{hail})"
-        ))
-        .expect("legacy wind hail regex compiles")
-    })
+/// Wind suffixes accepted by both text formats and the warning threshold calculation.
+const WIND_UNITS: &[&str] = &["MPH", "KTS", "KT", "KNOTS", "KNOT", "KN"];
+
+/// Consume WIND...value HAIL...value or the compact WIND...HAIL value value form.
+fn legacy_pair(text: &str) -> Option<(&str, &str)> {
+    // A compact heading places both labels before the measurements.
+    let text = text.trim_start();
+    // Require whitespace before the first value under a combined heading.
+    let compact = text
+        .strip_prefix("HAIL")
+        .filter(|rest| rest.starts_with(char::is_whitespace));
+    // Both styles require an explicit wind unit and a separator.
+    let (wind, rest) = take_measurement(compact.unwrap_or(text), WIND_UNITS)?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    // Otherwise the second measurement starts with its own label.
+    let rest = if compact.is_some() {
+        rest
+    } else {
+        rest.trim_start().strip_prefix("HAIL...")?
+    };
+    // Do not consume prose or a following pair.
+    let (hail, tail) = take_measurement(rest, &["IN"])?;
+    (!tail.starts_with(|c: char| c.is_alphanumeric() || c == '_')).then_some((wind, hail))
+}
+
+/// Locate a bounded measurement; numeric validation belongs to the shared value parser.
+fn take_measurement<'a>(text: &'a str, units: &[&str]) -> Option<(&'a str, &'a str)> {
+    // Ignore spaces around an optional comparison sign, retaining it in the returned span.
+    let start = text.trim_start();
+    // Numeric fields can include leading-dot decimal sizes.
+    let number = start.strip_prefix(['<', '>']).unwrap_or(start).trim_start();
+    // Only an explicit allowed suffix ends the measurement.
+    let suffix = number.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
+    if suffix.len() == number.len() {
+        return None;
+    }
+    // Keep the remainder for the next label or field.
+    let rest = units
+        .iter()
+        .find_map(|unit| suffix.trim_start().strip_prefix(*unit))?;
+    Some(start.split_at(start.len() - rest.len()))
 }
 
 /// Parses one modern wind/hail line by splitting on the literal `...`.
@@ -219,7 +254,7 @@ fn parse_modern_wind_hail_line(line: &str) -> Result<Option<WindHailEntry>, Prod
         "WIND" | "MAXWINDGUST" => parse_numeric_value(
             value,
             WindHailKind::MaxWindGust,
-            &["MPH", "KT", "KTS"],
+            WIND_UNITS,
             None,
             "invalid_wind_hail_wind_value",
             line,
@@ -527,6 +562,16 @@ mod tests {
         assert_eq!(entries[1].kind, WindHailKind::WindThreat);
         assert_eq!(entries[1].threat, Some(WindHailThreat::Observed));
         assert_eq!(entries[2].threat, Some(WindHailThreat::Possible));
+    }
+
+    #[test]
+    fn audit_knot_variants_in_both_tag_layouts() {
+        for unit in ["KN", "KNOT", "KNOTS"] {
+            let text = format!("MAXWINDGUST...34 {unit}\nWIND...34{unit} HAIL...1.00IN");
+            let (entries, issues) = parse_wind_hail_entries_with_issues(&text);
+            assert!(issues.is_empty(), "{issues:?}");
+            assert_eq!(entries.len(), 3);
+        }
     }
 
     #[test]

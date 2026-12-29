@@ -228,7 +228,14 @@ fn parse_pirep_report_ref(report: &str) -> Option<ParsedPirepRef<'_>> {
 fn parse_pirep_fields(report: &str) -> BTreeMap<String, String> {
     let mut fields = BTreeMap::new();
 
-    for part in report.split('/') {
+    // Remarks are the terminal free-text field and may contain literal slashes.
+    let (coded, remarks) = report
+        .split_once("/RM")
+        .map_or((report, ""), |(coded, tail)| (coded, tail.trim()));
+    if !remarks.is_empty() {
+        fields.insert("RM".to_owned(), remarks.to_owned());
+    }
+    for part in coded.split('/') {
         let trimmed = part.trim();
         if trimmed.chars().count() < 3 {
             continue;
@@ -496,6 +503,13 @@ mod tests {
             Some("DDY170015")
         );
         assert!(bulletin.reports[0].location.is_none());
+    }
+
+    #[test]
+    fn audit_remarks_preserve_slashes() {
+        let fields = super::parse_pirep_fields("/TM 1400/FL080/RM ZKCFDC/OH WITH MOD/SEV");
+        assert_eq!(fields["RM"], "ZKCFDC/OH WITH MOD/SEV");
+        assert_eq!(fields["FL"], "080");
     }
 
     #[test]

@@ -1,9 +1,7 @@
 //! Parsing for Center Weather Advisories.
 
 use chrono::{DateTime, Utc};
-use regex::Regex;
 use serde::Serialize;
-use std::sync::OnceLock;
 
 use crate::GeoPoint;
 
@@ -33,198 +31,127 @@ pub struct CwaBulletin {
     pub geometry: Option<CwaGeometry>,
 }
 
+/// Parse the issue, validity and optional location chain of an advisory.
 pub(crate) fn parse_cwa_bulletin(text: &str, reference_time: DateTime<Utc>) -> Option<CwaBulletin> {
-    let normalized = text.replace('\r', "");
-    let lines: Vec<&str> = normalized.lines().collect();
-    if lines.len() < 3 {
-        return None;
-    }
-    let line3 = lines.first()?.trim();
-    let line4 = lines.get(1)?.trim();
-    let line3_tokens = line3.split_whitespace().collect::<Vec<_>>();
-    let line4_tokens = line4.split_whitespace().collect::<Vec<_>>();
-    if line3_tokens.len() < 3 || line4_tokens.len() < 6 {
-        return None;
-    }
-    let center = line4_tokens[0].to_string();
-    let number = line4_tokens[2].parse::<u16>().ok()?;
-    let issue_time = resolve_ddhhmm(line3_tokens[2], reference_time)
-        .unwrap_or_else(|| line3_tokens[2].to_string());
-    let expire_time = resolve_ddhhmm(line4_tokens[5], reference_time)
-        .unwrap_or_else(|| line4_tokens[5].to_string());
-    let is_corrected = line3_tokens.get(3).is_some_and(|token| *token == "COR");
-    let body = lines[2..].join(" ");
-    let upper = body.to_ascii_uppercase();
-    if upper.contains("CANCEL") || upper.contains("ERROR") {
-        return Some(CwaBulletin {
-            center,
-            number,
-            issue_time,
-            expire_time,
-            is_corrected,
-            is_cancelled: true,
-            narrative: Some(body.trim().trim_end_matches('=').trim().to_string()),
-            geometry: None,
-        });
-    }
-
-    let kind = if upper.contains("NM WIDE") {
-        CwaGeometryKind::LineBuffer
-    } else if upper.contains("DIAM") {
-        CwaGeometryKind::Circle
+    // Read the issue line when present; AFOS envelopes can supply the issue time instead.
+    let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    // A validity line is mandatory in either format.
+    let first = lines.next()?.split_whitespace().collect::<Vec<_>>();
+    // Both a numbered and an unnumbered issue line are in use.
+    let (valid, issue_time, is_corrected) = if first.get(3) == Some(&"VALID") {
+        (first, reference_time, false)
     } else {
-        CwaGeometryKind::Polygon
+        // A correction marker follows the timestamp, not the advisory number.
+        let corrected = first.last() == Some(&"COR");
+        // Read from the right without confusing a three-digit identifier for a time.
+        let [_, "CWA", .., issued] = &first[..first.len() - usize::from(corrected)] else {
+            return None;
+        };
+        (
+            lines.next()?.split_whitespace().collect(),
+            crate::header::parse_timestamp_fields(issued, reference_time)?,
+            corrected,
+        )
     };
-    let points = parse_points(&body).unwrap_or_default();
-    let narrative = extract_narrative(&body);
-
+    // Require the validity marker before interpreting an expiration field.
+    let [center, "CWA", number, "VALID", "UNTIL", until, ..] = valid.as_slice() else {
+        return None;
+    };
+    // Keep the issue date as the reference across UTC month boundaries.
+    let expire_time = crate::header::parse_timestamp_fields(until, issue_time)?;
+    // Join wrapped point chains before separating them from the weather description.
+    let body = lines.collect::<Vec<_>>().join(" ");
+    // The equals sign is a transport terminator.
+    let body = body.trim_end_matches('=').trim();
+    if body.is_empty() {
+        return None;
+    }
+    // Correction prose alone does not withdraw an active advisory.
+    let is_cancelled = body.split_whitespace().any(|word| {
+        matches!(
+            word.trim_end_matches(['.', ',']),
+            "CANCEL" | "CANCELLED" | "CANCELED"
+        )
+    });
+    // Keep the complete text if any fix is unknown; never bridge across it.
+    let (geometry, narrative) = if !is_cancelled && let Some((shape, rest)) = parse_geometry(body) {
+        (Some(shape), rest)
+    } else {
+        (None, body)
+    };
     Some(CwaBulletin {
-        center,
-        number,
-        issue_time,
-        expire_time,
+        center: (*center).to_owned(),
+        number: number.parse().ok()?,
+        issue_time: issue_time.to_rfc3339(),
+        expire_time: expire_time.to_rfc3339(),
         is_corrected,
-        is_cancelled: false,
-        narrative,
-        geometry: Some(CwaGeometry { kind, points }),
+        is_cancelled,
+        narrative: (!narrative.is_empty()).then(|| narrative.to_owned()),
+        geometry,
     })
 }
 
-fn lalo_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"([NS])\s?(\d{4,5})\s*([EW])\s?(\d{4,5})").expect("valid CWA LALO regex")
-    })
-}
-
-fn parse_points(body: &str) -> Option<Vec<GeoPoint>> {
+/// Consume only the leading location chain, leaving movement and altitude ranges in the narrative.
+fn parse_geometry(mut body: &str) -> Option<(CwaGeometry, &str)> {
+    while let Some(rest) = body.strip_prefix("FROM ") {
+        body = rest.trim_start();
+    }
+    // A dash joins two fixes even when the chain wraps across lines.
     let mut points = Vec::new();
-    for caps in lalo_re().captures_iter(body) {
-        let lat_raw = caps.get(2)?.as_str().parse::<f64>().ok()? / 100.0;
-        let lon_raw = caps.get(4)?.as_str().parse::<f64>().ok()? / 100.0;
-        let lat = if caps.get(1)?.as_str() == "S" {
-            -lat_raw
+    loop {
+        // Consume only the tokens required for one fix, not the text following the last one.
+        let (first, rest) = take_field(body)?;
+        if let Some(lat) = super::sigmet::parse_sigmet_latitude(first) {
+            // CWA coordinates are degrees and optional minutes per NWSI 10-803.
+            let (longitude, rest) = take_field(rest)?;
+            points.push(GeoPoint {
+                lat,
+                lon: super::sigmet::parse_sigmet_longitude(longitude)?,
+            });
+            body = rest;
         } else {
-            lat_raw
-        };
-        let lon = if caps.get(3)?.as_str() == "W" {
-            -lon_raw
-        } else {
-            lon_raw
-        };
-        points.push(GeoPoint { lat, lon });
-    }
-    if !points.is_empty() {
-        return Some(points);
-    }
-
-    let from_text = body
-        .replace("FFROM ", "")
-        .replace("FROM ", "")
-        .replace('=', "")
-        .replace('\n', " ");
-    let mut from_points = Vec::new();
-    for token in from_text.split('-') {
-        let token = token.trim();
-        if token.is_empty() {
-            continue;
+            // An offset may use either joined or separate distance and compass fields.
+            let (expression, rest) = if first.starts_with(|c: char| c.is_ascii_digit()) {
+                // A bare distance must be followed by a compass direction.
+                let (second, rest) = take_field(rest)?;
+                if first.bytes().all(|b| b.is_ascii_digit()) {
+                    // The last field is the navigation aid.
+                    let (fix, rest) = take_field(rest)?;
+                    (format!("{first}{second} {fix}"), rest)
+                } else {
+                    (format!("{first} {second}"), rest)
+                }
+            } else {
+                (first.to_owned(), rest)
+            };
+            // Use the same geodesic projection and navigation aids as SIGMET.
+            let point = super::sigmet::fix_point(&expression)?;
+            points.push(GeoPoint {
+                lat: point.y(),
+                lon: point.x(),
+            });
+            body = rest;
         }
-        let token = token.split(" AREA ").next().unwrap_or(token);
-        let parts = token.split_whitespace().collect::<Vec<_>>();
-        let (offset_dir, loc) = match parts.as_slice() {
-            [loc] => ("", *loc),
-            [offset_dir, loc] => (*offset_dir, *loc),
-            _ => continue,
+        let Some(next) = body.strip_prefix('-') else {
+            break;
         };
-        let point = station_point(loc)?;
-        let (offset, dir) = split_offset_dir(offset_dir);
-        from_points.push(displace(point, dir, offset));
+        body = next.trim_start();
     }
-    (!from_points.is_empty()).then_some(from_points)
-}
-
-fn split_offset_dir(value: &str) -> (f64, &str) {
-    let digits_len = value.chars().take_while(|ch| ch.is_ascii_digit()).count();
-    let digits = &value[..digits_len];
-    let direction = &value[digits_len..];
-    (
-        digits.parse::<f64>().unwrap_or(0.0),
-        if direction.is_empty() { "N" } else { direction },
-    )
-}
-
-fn extract_narrative(body: &str) -> Option<String> {
-    let upper = body.to_ascii_uppercase();
-    let narrative = if let Some(idx) = upper.find(" AREA ") {
-        &body[idx + 1..]
-    } else {
-        body
+    // A diameter can also be described as a width, so check point count first.
+    let kind = match points.len() {
+        1 if body.contains("DIAM") => CwaGeometryKind::Circle,
+        2.. if body.contains("NM WIDE") => CwaGeometryKind::LineBuffer,
+        3.. => CwaGeometryKind::Polygon,
+        _ => return None,
     };
-    let trimmed = narrative.trim().trim_end_matches('=').trim();
-    (!trimmed.is_empty()).then(|| trimmed.to_string())
+    Some((CwaGeometry { kind, points }, body))
 }
 
-fn resolve_ddhhmm(ddhhmm: &str, reference_time: DateTime<Utc>) -> Option<String> {
-    let wmo = crate::WmoHeader {
-        ttaaii: "FAUS00".to_string(),
-        cccc: "KXXX".to_string(),
-        ddhhmm: ddhhmm.to_string(),
-        bbb: None,
-    };
-    Some(wmo.timestamp(reference_time)?.to_rfc3339())
-}
-
-fn station_point(code: &str) -> Option<GeoPoint> {
-    match code {
-        "BIL" => Some(GeoPoint {
-            lat: 45.8077,
-            lon: -108.5429,
-        }),
-        "SHR" => Some(GeoPoint {
-            lat: 44.7692,
-            lon: -106.9803,
-        }),
-        "DDY" => Some(GeoPoint {
-            lat: 42.7972,
-            lon: -105.3864,
-        }),
-        "OCS" => Some(GeoPoint {
-            lat: 41.5928,
-            lon: -109.0157,
-        }),
-        "SLC" => Some(GeoPoint {
-            lat: 40.7884,
-            lon: -111.9778,
-        }),
-        _ => None,
-    }
-}
-
-fn displace(point: GeoPoint, dir: &str, nm: f64) -> GeoPoint {
-    let bearing: f64 = match dir {
-        "NNE" => 22.5,
-        "NE" => 45.0,
-        "ENE" => 67.5,
-        "E" => 90.0,
-        "ESE" => 112.5,
-        "SE" => 135.0,
-        "SSE" => 157.5,
-        "S" => 180.0,
-        "SSW" => 202.5,
-        "SW" => 225.0,
-        "WSW" => 247.5,
-        "W" => 270.0,
-        "WNW" => 292.5,
-        "NW" => 315.0,
-        "NNW" => 337.5,
-        _ => 0.0,
-    };
-    let degrees = nm / 60.0;
-    let rad = bearing.to_radians();
-    GeoPoint {
-        lat: point.lat + degrees * rad.cos(),
-        lon: point.lon + degrees * rad.sin() / point.lat.to_radians().cos().max(0.1),
-    }
+/// Split a location token without consuming the chain's separator.
+fn take_field(text: &str) -> Option<(&str, &str)> {
+    // Delimiters are ASCII and always fall on character boundaries.
+    let (field, rest) = text.split_at(text.find([' ', '\t', '-']).unwrap_or(text.len()));
+    (!field.is_empty()).then_some((field, rest.trim_start()))
 }
 
 #[cfg(test)]
@@ -245,6 +172,35 @@ FROM SLC-SHR-DDY AREA TS.";
             bulletin.geometry.as_ref().map(|g| &g.kind),
             Some(CwaGeometryKind::Polygon)
         ));
+    }
+
+    #[test]
+    fn audit_aviation_fix_chains_and_centers() {
+        let report = |body: &str| {
+            let text = format!("ZHU2 CWA 081740\nZHU CWA 203 VALID UNTIL 081800\n{body}");
+            parse_cwa_bulletin(&text, Utc::now())
+                .unwrap()
+                .geometry
+                .unwrap()
+        };
+        let line = report(
+            "FROM 40ENE IAH-55ESE IAH-85S LCH-105S LCH\nDVLPG AREA OF SCT TS...30 NM WIDE...MOV FM 18035KT.",
+        );
+        assert_eq!(line.points.len(), 4);
+        assert!(line.points[0].lat > 29.9 && line.points[0].lon < -94.);
+        let circle = report("20NE IAH\nISOL TS DIAM 15 NM WIDE MOV FROM 24040KT.");
+        assert_eq!(circle.kind, CwaGeometryKind::Circle);
+        assert_eq!(circle.points.len(), 1);
+        let area = report("FROM N4030 W10530 - N3800 W10400 - N40 W100 AREA TS.");
+        assert_eq!((area.points[0].lat, area.points[0].lon), (40.5, -105.5));
+        let bad = "ZHU2 CWA 081740\nZHU CWA 203 VALID UNTIL 081800\nFROM IAH-ZZZZ-LCH-IAH AREA TS.";
+        assert!(
+            parse_cwa_bulletin(bad, Utc::now())
+                .unwrap()
+                .geometry
+                .is_none()
+        );
+        assert!(parse_cwa_bulletin(&bad.replace("081740", "1é111"), Utc::now()).is_none());
     }
 
     #[test]
