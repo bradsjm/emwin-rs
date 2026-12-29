@@ -289,6 +289,12 @@ impl PostgresMetadataSink {
             AlertMatchCriteria::IncidentChange(_) => AlertSourceKind::IncidentChange,
         };
         let mut tx = pool.begin().await?;
+        // Take the row lock before sampling activation time, even if an editor has to wait.
+        sqlx::query("SELECT id FROM alerting.rules WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        // Reset activation only when the locked row transitions to enabled.
         let row = sqlx::query(
             "UPDATE alerting.rules
              SET name = $2,
@@ -297,7 +303,7 @@ impl PostgresMetadataSink {
                  criteria_json = $5,
                  trigger_policy_json = $6,
                  template_json = $7,
-                 activated_at = CASE WHEN NOT enabled AND $4 THEN statement_timestamp() ELSE activated_at END,
+                 activated_at = CASE WHEN NOT enabled AND $4 THEN clock_timestamp() ELSE activated_at END,
                  updated_at = clock_timestamp()
              WHERE id = $1
              RETURNING id",
@@ -491,6 +497,44 @@ impl PostgresMetadataSink {
             .collect()
     }
 
+    /// Commit expired decisions only while the cached timing policies still apply.
+    pub async fn complete_expired_alert_rules(
+        &self,
+        id: i64,
+        claimed_at: chrono::DateTime<chrono::Utc>,
+        rules: &[&AlertRule],
+    ) -> PersistResult<bool> {
+        // Preserve the same source-before-rule lock order as firing.
+        let mut tx = self.ensure_pool().await?.begin().await?;
+        // Batch version checks so a backlog does not require one transaction per rule.
+        let ids: Vec<_> = rules.iter().map(|rule| rule.id).collect();
+        if !record_rule_progress(&mut tx, id, claimed_at, &ids).await? {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        // Hold matching rows through commit. An edit may have extended the age limit.
+        let versions: Vec<_> = rules.iter().map(|rule| rule.updated_at).collect();
+        // Only unchanged rows can justify the cached skip decision.
+        let locked = sqlx::query(
+            "SELECT r.id FROM alerting.rules r
+             JOIN unnest($1::bigint[], $2::timestamptz[]) cached(id, updated_at)
+               ON r.id = cached.id AND r.updated_at = cached.updated_at
+             ORDER BY r.id FOR SHARE OF r",
+        )
+        .bind(&ids)
+        .bind(&versions)
+        .fetch_all(&mut *tx)
+        .await?;
+        if locked.len() != rules.len() {
+            tx.rollback().await?;
+            return Err(PersistError::InvalidRequest(
+                "rule changed during evaluation".into(),
+            ));
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Save nonmatches and silence suppressions together under the current claim.
     pub async fn complete_alert_rules(
         &self,
@@ -587,12 +631,22 @@ impl PostgresMetadataSink {
         }
         if claimed_at.is_some() || rule.trigger_policy.cooldown_secs > 0 {
             // Serialize decisions with edits and competing firings, even without cooldown.
-            let current=sqlx::query("SELECT enabled,activated_at,trigger_policy_json,updated_at FROM alerting.rules WHERE id=$1 FOR NO KEY UPDATE")
-                .bind(rule.id).fetch_one(&mut *tx).await?;
+            let current = sqlx::query(
+                "SELECT enabled, activated_at, trigger_policy_json, updated_at
+                 FROM alerting.rules WHERE id = $1 FOR NO KEY UPDATE",
+            )
+            .bind(rule.id)
+            .fetch_one(&mut *tx)
+            .await?;
             if claimed_at.is_some() {
                 // Take the time after any lock wait, using the stored source.
-                let (source,now)=sqlx::query_as("SELECT LEAST(source_timestamp,created_at),statement_timestamp() FROM alerting.source_events WHERE id=$1")
-                    .bind(source_event_id).fetch_one(&mut *tx).await?;
+                let (source, now) = sqlx::query_as(
+                    "SELECT LEAST(source_timestamp, created_at), statement_timestamp()
+                     FROM alerting.source_events WHERE id = $1",
+                )
+                .bind(source_event_id)
+                .fetch_one(&mut *tx)
+                .await?;
                 // Evaluate against the locked rule before rendering a cached template.
                 let policy: emwin_service::AlertTriggerPolicy =
                     decode_json(&current, "trigger_policy_json")?;

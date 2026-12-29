@@ -551,12 +551,54 @@ async fn status_keeps_pending_work_separate_from_recent_outcomes() {
     let Some((sink, _guard)) = connect().await else {
         return;
     };
+    let pool = sink.pool();
+    // The disposable database may retain the singleton from an earlier test run.
+    sqlx::query("DELETE FROM alerting.worker_status")
+        .execute(&pool)
+        .await
+        .unwrap();
     let base = sink.alert_status().await.unwrap();
+    assert_eq!(base.last_poll_at, None);
+    assert_eq!(base.pending_sources, 0);
+    assert_eq!(
+        (base.pending, base.in_progress, base.retry_pending),
+        (0, 0, 0)
+    );
+    assert_eq!(base.oldest_pending_source_at, None);
+    assert_eq!(base.oldest_pending_delivery_at, None);
+    let (stop, rx) = tokio::sync::watch::channel(false);
+    let worker = tokio::spawn(super::run_worker(
+        sink.clone(),
+        AlertWorkerConfig {
+            idle_poll_interval: std::time::Duration::from_secs(60),
+            ..Default::default()
+        },
+        rx,
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while sink.alert_status().await.unwrap().last_poll_at.is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("first poll before sleep");
+    stop.send(true).unwrap();
+    worker.await.unwrap().unwrap();
+    let later: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE alerting.worker_status SET last_poll_at = now() + interval '1 day' RETURNING last_poll_at"
+    ).fetch_one(&pool).await.unwrap();
     sink.record_alert_poll().await.unwrap();
-    let idle = sink.alert_status().await.unwrap();
-    assert!(idle.last_poll_at.is_some());
-    assert_eq!(idle.pending_sources, base.pending_sources);
-    source(&sink, "KSRC", false).await;
+    assert_eq!(sink.alert_status().await.unwrap().last_poll_at, Some(later));
+    sqlx::query("DELETE FROM alerting.worker_status")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let source_id = source(&sink, "KSRC", false).await;
+    let oldest_source: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE alerting.source_events SET created_at = now() - interval '3 days' WHERE id = $1 RETURNING created_at"
+    ).bind(source_id).fetch_one(&pool).await.unwrap();
+    let mut oldest_delivery = None;
     for (i, status) in [
         "pending",
         "retry_pending",
@@ -570,13 +612,19 @@ async fn status_keeps_pending_work_separate_from_recent_outcomes() {
     .enumerate()
     {
         let id = enqueue(&sink, &format!("K{i:03}"), "http://localhost/".into()).await;
-        sqlx::query("UPDATE alerting.delivery_attempts SET status=$1, updated_at=now()-CASE WHEN $2 THEN interval '25 hours' ELSE interval '0' END WHERE alert_event_id=$3")
-         .bind(status).bind(i==6).bind(id).execute(&sink.pool()).await.unwrap();
+        let created = sqlx::query_scalar(
+            "UPDATE alerting.delivery_attempts SET status=$1,
+             created_at=now()-CASE WHEN $1='retry_pending' THEN interval '2 days' ELSE interval '0' END,
+             updated_at=now()-CASE WHEN $2 THEN interval '25 hours' ELSE interval '0' END
+             WHERE alert_event_id=$3 RETURNING created_at"
+        ).bind(status).bind(i==6).bind(id).fetch_one(&pool).await.unwrap();
+        if *status == "retry_pending" {
+            oldest_delivery = Some(created);
+        }
     }
     let result = sink.alert_status().await.unwrap();
-    assert!(
-        result.oldest_pending_source_at.is_some() && result.oldest_pending_delivery_at.is_some()
-    );
+    assert_eq!(result.oldest_pending_source_at, Some(oldest_source));
+    assert_eq!(result.oldest_pending_delivery_at, oldest_delivery);
     assert_eq!(result.pending_sources, base.pending_sources + 1);
     assert_eq!(result.pending, base.pending + 1);
     assert_eq!(result.retry_pending, base.retry_pending + 1);
@@ -673,6 +721,88 @@ async fn activation_expiry_and_reclaimed_dispatch() {
     cleanup(&sink).await;
 }
 
+async fn blocked_by(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
+            ).fetch_one(&mut **tx).await.unwrap();
+            if blocked { break; }
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("rule lock wait")
+}
+
+#[tokio::test]
+async fn editor_wait_and_cached_expiration_respect_current_policy() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let mut input = rule("KOMA");
+    input.enabled = false;
+    let saved = sink.create_alert_rule(input.clone()).await.unwrap();
+    let mut tx = sink.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM alerting.rules WHERE id=$1 FOR UPDATE")
+        .bind(saved.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    input.enabled = true;
+    let enable = sink.update_alert_rule(saved.id, input.clone());
+    tokio::pin!(enable);
+    tokio::select! {
+        _ = &mut enable => panic!("update did not wait"),
+        _ = blocked_by(&mut tx) => (),
+    }
+    let during = source(&sink, "KOMA", false).await;
+    tx.commit().await.unwrap();
+    let active = enable.await.unwrap().unwrap();
+    let admitted: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT created_at FROM alerting.source_events WHERE id=$1")
+            .bind(during)
+            .fetch_one(&sink.pool())
+            .await
+            .unwrap();
+    assert!(active.activated_at > admitted);
+    // An expired source can become eligible between the cached read and completion.
+    sqlx::query("UPDATE alerting.rules SET activated_at=now()-interval '1 hour' WHERE id=$1")
+        .bind(saved.id)
+        .execute(&sink.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE alerting.source_events SET source_timestamp=now()-interval '16 minutes' WHERE id=$1")
+        .bind(during).execute(&sink.pool()).await.unwrap();
+    let mut cache = Some(vec![sink.get_alert_rule(saved.id).await.unwrap().unwrap()]);
+    let event = sink
+        .claim_pending_alert_source_events(1, chrono::Duration::minutes(1))
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    input.trigger_policy.max_age_secs = 1200;
+    sink.update_alert_rule(saved.id, input).await.unwrap();
+    let stats = AlertWorkerStats::default();
+    let env = super::Environment::new();
+    assert!(
+        super::process_source_event(&sink, &event, &[], &mut cache, &env, &stats)
+            .await
+            .is_err()
+    );
+    let unfinished: bool = sqlx::query_scalar(
+        "SELECT processed_at IS NULL AND cardinality(completed_rule_ids)=0 FROM alerting.source_events WHERE id=$1"
+    ).bind(during).fetch_one(&sink.pool()).await.unwrap();
+    assert!(unfinished);
+    super::process_source_event(&sink, &event, &[], &mut None, &env, &stats)
+        .await
+        .unwrap();
+    assert_eq!(
+        sink.list_alert_rule_events(saved.id).await.unwrap().len(),
+        1
+    );
+    cleanup(&sink).await;
+}
+
 #[tokio::test]
 async fn locked_rule_changes_do_not_fire_cached_matches() {
     let _queue = QUEUE.lock().await;
@@ -703,13 +833,7 @@ async fn locked_rule_changes_do_not_fire_cached_matches() {
         tokio::pin!(fire);
         tokio::select! {
             res=&mut fire=>panic!("did not wait: {:?}",res.is_ok()),
-            wait=tokio::time::timeout(std::time::Duration::from_secs(5), async {
-                loop {
-                    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").fetch_one(&mut *tx).await.unwrap();
-                    if blocked {break}
-                    tokio::task::yield_now().await;
-                }
-            })=>wait.expect("rule lock wait")
+            _ = blocked_by(&mut tx) => ()
         }
         tx.commit().await.unwrap();
         if disabled {

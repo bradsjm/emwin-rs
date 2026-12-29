@@ -75,7 +75,22 @@ async fn validate_writes_and_page_historical_simulations() {
         assert!(status.get(key).is_some());
     }
     let mut rule = json!({"name":"api-test-pages","enabled":false,"criteria":{"source_kind":"incident_change","office":"KOAX","etn":"9012"},"template":{"title":"{{ rule_name }}","body":"ok"},"targets":[],"trigger_policy":{"cooldown_secs":0}});
+    let contact = request(
+        &app,
+        "POST",
+        "contact-points",
+        &json!({
+            "name": "api-test-pages", "enabled": false,
+            "config": {"kind": "webhook", "url": "http://localhost/"}
+        }),
+        200,
+    )
+    .await;
+    let contact_id = contact["id"].as_i64().unwrap();
+    rule["targets"] = json!([{"contact_point_id":contact_id, "position":0}]);
     let saved = request(&app, "POST", "rules", &rule, 200).await;
+    assert_eq!(saved["targets"], rule["targets"]);
+    rule["targets"] = json!([]);
     assert_eq!(saved["trigger_policy"]["max_age_secs"], 900);
     let id = saved["id"].as_i64().unwrap();
     let path = format!("rules/{id}");
@@ -117,6 +132,7 @@ async fn validate_writes_and_page_historical_simulations() {
         request(&app, "POST", &route, &window, 400).await;
     }
     sink.delete_alert_rule(id).await.unwrap();
+    sink.delete_alert_contact_point(contact_id).await.unwrap();
     sqlx::query("DELETE FROM alerting.source_events WHERE id=ANY($1)")
         .bind(ids)
         .execute(&sink.pool())

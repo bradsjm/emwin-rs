@@ -212,13 +212,13 @@ pub async fn run_worker(
         tokio::select! {
             _ = shutdown_rx.changed() => break,
             result = async {
-                if Instant::now()>=next_report {
-                    next_report=Instant::now()+Duration::from_secs(30);
-                    if let Err(error)=sink.record_alert_poll().await{
-                        tracing::warn!(%error,"could not record alert worker poll; continuing queue processing");
+                if Instant::now() >= next_report {
+                    next_report = Instant::now() + Duration::from_secs(30);
+                    if let Err(error) = sink.record_alert_poll().await {
+                        tracing::warn!(%error, "could not record alert worker poll; continuing queue processing");
                     }
                 }
-                run_once(&sink,&config,&client,&stats).await
+                run_once(&sink, &config, &client, &stats).await
             } => {
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "alert worker iteration failed");
@@ -364,11 +364,7 @@ async fn process_source_event(
         });
     if !expired.is_empty()
         && !sink
-            .complete_alert_rules(
-                event.id,
-                claimed_at,
-                &expired.iter().map(|r| r.id).collect::<Vec<_>>(),
-            )
+            .complete_expired_alert_rules(event.id, claimed_at, &expired)
             .await?
     {
         log_source_claim_loss(event, stats);
