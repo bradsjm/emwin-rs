@@ -50,9 +50,17 @@ pub enum AlertMatchCriteria {
     IncidentChange(Box<IncidentFilterInput>),
 }
 
+/// Expire queued notifications after fifteen minutes by default.
+fn default_max_age_secs() -> u32 {
+    900
+}
+
 /// Runtime behavior attached to a rule match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertTriggerPolicy {
+    /// Maximum source age for live delivery, in seconds.
+    #[serde(default = "default_max_age_secs")]
+    pub max_age_secs: u32,
     pub cooldown_secs: u64,
     pub severity: Option<String>,
 }

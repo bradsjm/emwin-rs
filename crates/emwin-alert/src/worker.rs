@@ -992,6 +992,17 @@ fn event_matches_criteria(
     }
 }
 
+/// Compile both templates without rendering or exposing source text.
+pub fn validate_template(template: &emwin_service::AlertTemplate) -> Result<(), String> {
+    // Use the worker's standard MiniJinja environment.
+    let env = Environment::new();
+    for (field, text) in [("title", &template.title), ("body", &template.body)] {
+        env.template_from_str(text)
+            .map_err(|e| format!("invalid template.{field} syntax: {}", e.kind()))?;
+    }
+    Ok(())
+}
+
 fn render_rule(
     env: &Environment<'_>,
     rule: &AlertRule,
@@ -1833,6 +1844,7 @@ mod tests {
             enabled: true,
             criteria: AlertMatchCriteria::ProductAvailable(Box::<FileFilterInput>::default()),
             trigger_policy: AlertTriggerPolicy {
+                max_age_secs: 900,
                 cooldown_secs: 0,
                 severity: None,
             },

@@ -85,6 +85,7 @@ fn rule(office: &str) -> AlertRuleInput {
             ..Default::default()
         })),
         trigger_policy: AlertTriggerPolicy {
+            max_age_secs: 900,
             cooldown_secs: 0,
             severity: None,
         },
@@ -102,6 +103,7 @@ fn product_rule(name: &str, criteria: FileFilterInput) -> AlertRuleInput {
         enabled: true,
         criteria: AlertMatchCriteria::ProductAvailable(Box::new(criteria)),
         trigger_policy: AlertTriggerPolicy {
+            max_age_secs: 900,
             cooldown_secs: 0,
             severity: None,
         },

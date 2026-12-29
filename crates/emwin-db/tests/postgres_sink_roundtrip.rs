@@ -487,6 +487,7 @@ fn incident_rule(name: &str, cooldown_secs: u64) -> emwin_service::AlertRuleInpu
         enabled: false,
         criteria: AlertMatchCriteria::IncidentChange(Box::default()),
         trigger_policy: AlertTriggerPolicy {
+            max_age_secs: 900,
             cooldown_secs,
             severity: None,
         },
@@ -709,6 +710,7 @@ async fn insert_alert_delivery_attempt(sink: &emwin_db::PostgresMetadataSink, pr
             enabled: false,
             criteria: AlertMatchCriteria::ProductAvailable(Box::<FileFilterInput>::default()),
             trigger_policy: AlertTriggerPolicy {
+                max_age_secs: 900,
                 cooldown_secs: 0,
                 severity: None,
             },

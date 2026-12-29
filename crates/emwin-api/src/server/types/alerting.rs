@@ -152,12 +152,15 @@ fn parse_criteria(value: serde_json::Value) -> serde_json::Result<AlertMatchCrit
 
 impl AlertRuleInputPayload {
     pub(crate) fn into_domain(self) -> serde_json::Result<AlertRuleInput> {
+        // Reject invalid syntax before any write to rules or targets.
+        let template = serde_json::from_value::<AlertTemplate>(self.template)?;
+        emwin_alert::validate_template(&template).map_err(serde::de::Error::custom)?;
         Ok(AlertRuleInput {
             name: self.name,
             enabled: self.enabled,
             criteria: parse_criteria(self.criteria)?,
             trigger_policy: serde_json::from_value::<AlertTriggerPolicy>(self.trigger_policy)?,
-            template: serde_json::from_value::<AlertTemplate>(self.template)?,
+            template,
             targets: self.targets.into_iter().map(Into::into).collect(),
         })
     }

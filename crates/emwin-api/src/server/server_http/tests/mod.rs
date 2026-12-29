@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::watch;
 
+mod alerting;
 mod auth;
 mod docs;
 mod events_and_incidents;

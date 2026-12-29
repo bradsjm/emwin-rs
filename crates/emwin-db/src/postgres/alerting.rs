@@ -202,7 +202,7 @@ impl PostgresMetadataSink {
 
     /// Validate the cooldown before storing the rule and its targets.
     pub async fn create_alert_rule(&self, input: AlertRuleInput) -> PersistResult<AlertRule> {
-        checked_cooldown(input.trigger_policy.cooldown_secs)?;
+        validate_trigger(&input.trigger_policy)?;
         let pool = self.ensure_pool().await?;
         let source_kind = match &input.criteria {
             AlertMatchCriteria::ProductAvailable(_) => AlertSourceKind::ProductAvailable,
@@ -237,7 +237,7 @@ impl PostgresMetadataSink {
         id: i64,
         input: AlertRuleInput,
     ) -> PersistResult<Option<AlertRule>> {
-        checked_cooldown(input.trigger_policy.cooldown_secs)?;
+        validate_trigger(&input.trigger_policy)?;
         let pool = self.ensure_pool().await?;
         let source_kind = match &input.criteria {
             AlertMatchCriteria::ProductAvailable(_) => AlertSourceKind::ProductAvailable,
@@ -820,39 +820,62 @@ impl PostgresMetadataSink {
         request: &AlertSimulationRequest,
     ) -> PersistResult<AlertSimulationResult> {
         let pool = self.ensure_pool().await?;
-        let rows = sqlx::query(
-            "SELECT id, source_kind, source_id, payload_json, source_timestamp, created_at, claimed_at, processed_at
-             FROM alerting.source_events
-             WHERE source_timestamp >= $1 AND source_timestamp <= $2
-             ORDER BY source_timestamp DESC, id DESC",
-        )
-        .bind(request.start)
-        .bind(request.end)
-        .fetch_all(&pool)
-        .await?;
-
+        if request.start > request.end {
+            return Err(PersistError::InvalidRequest(
+                "simulation start must be on or before end".into(),
+            ));
+        }
+        if request.sample_limit > 100 {
+            return Err(PersistError::InvalidRequest(
+                "sample_limit must be 100 or less".into(),
+            ));
+        }
+        // Scan only sources that can match this rule.
+        let kind = serde_label(match &request.criteria {
+            AlertMatchCriteria::ProductAvailable(_) => AlertSourceKind::ProductAvailable,
+            AlertMatchCriteria::IncidentChange(_) => AlertSourceKind::IncidentChange,
+        })?;
+        // Use a stable snapshot across pages without retaining the entire window.
+        let mut tx = pool
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await?;
+        // Include all IDs at the upper boundary on the first page.
+        let mut cursor = (request.end, i64::MAX);
+        // Count every match, but retain only the requested sample.
         let mut total_matches = 0usize;
+        // Samples follow descending source and ID order.
         let mut samples = Vec::new();
-        for row in rows {
-            let event = map_alert_source_event(row)?;
-            if !self
-                .event_matches_criteria(&request.criteria, &event)
-                .await?
-            {
-                continue;
+        loop {
+            // Limit decoded payloads to one page.
+            let rows=sqlx::query("SELECT id,source_kind,source_id,payload_json,source_timestamp,created_at,claimed_at,processed_at
+          FROM alerting.source_events WHERE source_kind=$1 AND source_timestamp >= $2
+          AND (source_timestamp,id)<($3,$4) ORDER BY source_timestamp DESC,id DESC LIMIT 128")
+          .bind(&kind).bind(request.start).bind(cursor.0).bind(cursor.1).fetch_all(&mut *tx).await?;
+            if rows.is_empty() {
+                break;
             }
-            total_matches += 1;
-            if samples.len() < request.sample_limit {
-                samples.push(AlertSimulationSample {
-                    source_event_id: event.id,
-                    source_kind: event.source_kind,
-                    source_id: event.source_id,
-                    source_timestamp: event.source_timestamp,
-                    payload: event.payload,
-                });
+            for row in rows {
+                cursor = (row.get("source_timestamp"), row.get("id"));
+                let event = map_alert_source_event(row)?;
+                if !self
+                    .event_matches_criteria(&request.criteria, &event)
+                    .await?
+                {
+                    continue;
+                }
+                total_matches += 1;
+                if samples.len() < request.sample_limit {
+                    samples.push(AlertSimulationSample {
+                        source_event_id: event.id,
+                        source_kind: event.source_kind,
+                        source_id: event.source_id,
+                        source_timestamp: event.source_timestamp,
+                        payload: event.payload,
+                    });
+                }
             }
         }
-
+        tx.commit().await?;
         Ok(AlertSimulationResult {
             total_matches,
             samples,
@@ -988,7 +1011,18 @@ async fn record_rule_progress(
     Ok(done.rows_affected() == 1)
 }
 
-/// Require a duration and cutoff that both Chrono and PostgreSQL can represent.
+/// Check the timing policy before storing a rule.
+fn validate_trigger(policy: &emwin_service::AlertTriggerPolicy) -> PersistResult<()> {
+    if policy.max_age_secs == 0 {
+        return Err(PersistError::InvalidRequest(
+            "max_age_secs must be greater than 0".into(),
+        ));
+    }
+    checked_cooldown(policy.cooldown_secs)?;
+    Ok(())
+}
+
+/// Validate the database interval range.
 fn checked_cooldown(seconds: u64) -> PersistResult<chrono::Duration> {
     // PostgreSQL timestamps start at Julian day zero, 2,440,588 days before Unix time.
     const POSTGRES_MIN_SECONDS: i64 = -2_440_588 * 86_400;
