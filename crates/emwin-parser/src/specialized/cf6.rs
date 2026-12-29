@@ -82,7 +82,7 @@ pub(crate) fn parse_cf6_bulletin(text: &str) -> Option<Cf6Bulletin> {
         }
         // Use the two-column day and the original field positions for sparse F-6 rows.
         let mut fields = trimmed.split_whitespace().collect::<Vec<_>>();
-        if fields.len() < 18 && trimmed.len() == 80 && trimmed.is_ascii() {
+        if trimmed.len() == 80 && trimmed.is_ascii() {
             // F-6 uses 80 columns even when a whole group of measurements is blank.
             const ENDS: [usize; 20] = [
                 0, 2, 6, 10, 14, 18, 22, 26, 32, 36, 41, 46, 49, 53, 57, 62, 66, 72, 76, 80,
@@ -102,43 +102,10 @@ pub(crate) fn parse_cf6_bulletin(text: &str) -> Option<Cf6Bulletin> {
         if chrono::NaiveDate::from_ymd_opt(year, month.into(), day.into()).is_none() {
             continue;
         }
-        // Only the weather code is optional in compact space-delimited rows.
-        let (sky_cover_idx, weather_idx, gust_idx, gust_dir_idx) = if fields.len() == 19 {
-            (15, Some(16), 17, 18)
-        } else {
-            (15, None, 16, 17)
-        };
-        let inches = |value: &str| -> Option<Cf6Amount> {
-            match value {
-                "M" => None,
-                "T" => Some(Cf6Amount::Trace),
-                _ => value
-                    .parse::<f32>()
-                    .ok()
-                    .map(|inches| Cf6Amount::Measured { inches }),
-            }
-        };
-        rows.push(Cf6DayRow {
-            day,
-            max_temp_f: parse_i16(fields[1]),
-            min_temp_f: parse_i16(fields[2]),
-            avg_temp_f: parse_i16(fields[3]),
-            departure_f: parse_i16(fields[4]),
-            heating_degree_days: parse_i16(fields[5]),
-            cooling_degree_days: parse_i16(fields[6]),
-            precip_inches: inches(fields[7]),
-            snow_inches: inches(fields[8]),
-            snow_depth_inches: inches(fields[9]),
-            avg_wind_mph: fields[10].parse::<f32>().ok(),
-            max_wind_mph: parse_i16(fields[11]),
-            avg_wind_dir_degrees: fields[12].parse::<u16>().ok(),
-            minutes_sunshine: parse_u16(fields[13]),
-            possible_sunshine_minutes: parse_u16(fields[14]),
-            sky_cover: string_or_none(fields[sky_cover_idx]),
-            weather_codes: weather_idx.and_then(|idx| string_or_none(fields[idx])),
-            gust_mph: parse_i16(fields[gust_idx]),
-            gust_dir_degrees: parse_u16(fields[gust_dir_idx]),
-        });
+        // A malformed field rejects its own row, never a neighboring day.
+        if let Some(row) = daily_row(day, &fields) {
+            rows.push(row);
+        }
     }
     (!rows.is_empty()).then_some(Cf6Bulletin {
         station,
@@ -166,20 +133,59 @@ fn parse_month(value: &str) -> Option<u8> {
     }
 }
 
-fn parse_i16(value: &str) -> Option<i16> {
-    if value == "M" {
-        None
-    } else {
-        value.parse().ok()
+/// Decode a typed value, distinguishing printed absence from invalid syntax.
+fn optional<T: std::str::FromStr>(value: &str) -> Option<Option<T>> {
+    match value {
+        "" | "M" => Some(None),
+        _ => value.parse().ok().map(Some),
     }
 }
 
-fn parse_u16(value: &str) -> Option<u16> {
-    if value == "M" {
-        None
-    } else {
-        value.parse().ok()
+/// Read a measured nonnegative speed or amount.
+fn decimal(value: &str) -> Option<Option<f32>> {
+    match optional::<f32>(value)? {
+        Some(v) if !v.is_finite() || v < 0. => None,
+        parsed => Some(parsed),
     }
+}
+
+/// Retain the explicit trace marker separately from measured zero.
+fn inches(value: &str) -> Option<Option<Cf6Amount>> {
+    if value == "T" {
+        return Some(Some(Cf6Amount::Trace));
+    }
+    Some(decimal(value)?.map(|inches| Cf6Amount::Measured { inches }))
+}
+
+/// Read one complete fixed or compact climate row.
+fn daily_row(day: u8, fields: &[&str]) -> Option<Cf6DayRow> {
+    // Compact rows can omit the weather code before the final two fields.
+    let gust = fields.len() - 2;
+    // A bearing outside the compass cannot represent a direction.
+    let direction = |token: &str| optional::<u16>(token).filter(|d| d.is_none_or(|v| v <= 360));
+    // Wind speeds and degree-day totals cannot be negative.
+    let count = |token: &str| optional::<i16>(token).filter(|n| n.is_none_or(|v| v >= 0));
+    Some(Cf6DayRow {
+        day,
+        max_temp_f: optional(fields[1])?,
+        min_temp_f: optional(fields[2])?,
+        avg_temp_f: optional(fields[3])?,
+        departure_f: optional(fields[4])?,
+        heating_degree_days: count(fields[5])?,
+        cooling_degree_days: count(fields[6])?,
+        precip_inches: inches(fields[7])?,
+        snow_inches: inches(fields[8])?,
+        snow_depth_inches: inches(fields[9])?,
+        avg_wind_mph: decimal(fields[10])?,
+        max_wind_mph: count(fields[11])?,
+        avg_wind_dir_degrees: direction(fields[12])?,
+        minutes_sunshine: optional(fields[13])?,
+        possible_sunshine_minutes: optional(fields[14])?,
+        sky_cover: string_or_none(fields[15]),
+        weather_codes: fields[16..gust].first().and_then(|s| string_or_none(s)),
+        gust_mph: count(fields[gust])?,
+        gust_dir_degrees: direction(fields[gust + 1])?,
+    })
 }
 
 fn string_or_none(value: &str) -> Option<String> {
@@ -221,5 +227,40 @@ DY MAX MIN AVG DEP HDD CDD PCP SNW SND AWD MWD DIR MIN PSBL SKY WX GST GDR
         assert_eq!(bulletin.rows[0].precip_inches, Some(Cf6Amount::Trace));
         assert_eq!(bulletin.rows[0].snow_inches, Some(Cf6Amount::Trace));
         assert_eq!(bulletin.rows[0].snow_depth_inches, Some(Cf6Amount::Trace));
+    }
+
+    #[test]
+    fn rejects_malformed_values_but_keeps_layout_missing_markers() {
+        let header = "PRELIMINARY LOCAL CLIMATOLOGICAL DATA\nSTATION: TEST STATION\nMONTH: MARCH\nYEAR: 2026\nDY MAX MIN AVG DEP HDD CDD PCP SNW SND AWD MWD DIR MIN PSBL SKY WX GST GDR\n";
+        let row = " 1 70 50 60 0 5 0 VALUE 0.0 0 8.5 20 180 600 720 CLR RA 30 190";
+        for value in ["-0.01", "NaN", "inf", "1e999", "bad"] {
+            let text = format!("{header}{}", row.replace("VALUE", value));
+            assert!(parse_cf6_bulletin(&text).is_none(), "{value}");
+        }
+        let base =
+            " 1  55  43  49  -3  16   0 0.11  0.0    0 13.6 23 150   M    M   9        35 180";
+        let blank = parse_cf6_bulletin(&format!("{header}{}", base.replace("0.11", "    ")))
+            .expect("blank fixed amount");
+        assert_eq!(blank.rows[0].max_temp_f, Some(55));
+        assert_eq!(blank.rows[0].precip_inches, None);
+        let negative = format!("{header}{}", base.replace("0.11", "-0.1"));
+        assert!(parse_cf6_bulletin(&negative).is_none());
+        let invalid = format!(
+            "{header}{}",
+            row.replace("VALUE", "0.1").replace(" 50 ", " XX ")
+        );
+        assert!(parse_cf6_bulletin(&invalid).is_none());
+        let compact = parse_cf6_bulletin(&format!(
+            "{header}{}",
+            row.replace("VALUE", "M").replace(" 50 ", " M ")
+        ))
+        .expect("compact markers");
+        assert_eq!(
+            (
+                compact.rows[0].min_temp_f,
+                compact.rows[0].precip_inches.as_ref()
+            ),
+            (None, None)
+        );
     }
 }

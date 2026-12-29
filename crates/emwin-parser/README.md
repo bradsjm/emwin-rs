@@ -62,13 +62,18 @@ The crate currently supports:
 - WMO-only fallback handling for valid bulletins that do not carry AFOS lines, including explicit Canadian family routing for unsupported bulletin families
 - Explicit unsupported-family routing for recognized out-of-scope WMO bulletin types such as international SIGMET/PIREP, Canadian text products, multipart TAFs, AIRMETs, and surface observation bulletins
 
+The decoder omits invalid TAF change groups and reports `invalid_taf_group`. It does not treat a leading change group as initial conditions. For an invalid or conflicting SPC day range, the decoder omits the affected areas and reports `invalid_spc_day`. In CLI and DSM reports, a trace does not supply a numeric amount. Check the source for trace markers. WWP probabilities store the printed threshold, not the comparison operator.
+
 CF6 trace precipitation and snow values are preserved semantically in the public artifact instead of being flattened to numeric zero.
 
 ## Architecture
 
 ### High-Level Flow
 
-The public `enrich_product()` entrypoint is a thin facade over an internal parsing pipeline:
+The public `enrich_product_at()` and `enrich_product()` entrypoints share one
+staged pipeline (`NormalizedInput` -> `ParsedEnvelope` -> `classify` ->
+`assemble_product_enrichment`). Missing reference clocks stay explicit as
+`Option<DateTime<Utc>>` across all stages without falling back to the Unix epoch:
 
 ```text
 raw bytes + filename
@@ -300,9 +305,14 @@ The core entrypoints are:
 - `parse_text_product(bytes) -> Result<TextProductHeader, ParserError>`
 - `enrich_header(&TextProductHeader) -> TextProductEnrichment`
 - `enrich_product_at(filename, bytes, reference_time) -> ProductEnrichment` for ingestion and replay. Supply the UTC source timestamp to resolve partial dates.
-- `enrich_product(filename, bytes) -> ProductEnrichment` uses a filename timestamp or the Unix epoch. Do not use this fallback for undated historical inputs.
-- `ProductEnrichment::extraction_quality()` reports the outcome and missing identifiers or shapes.
+- `enrich_product(filename, bytes) -> ProductEnrichment` resolves partial dates only when the filename contains a timestamp. When no clock is available, it omits unresolvable timestamps instead of falling back to the Unix epoch.
+- `ProductEnrichment::extraction_quality()` derives an `ExtractionOutcome` (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, or `unknown`) and counts parse issues, source contradictions, missing required geometry, unknown UGC identifiers, and unresolved stations.
 - `ProductEnrichment::extraction_quality_with_source(bytes)` adds source-header checks for missing METAR/SPECI reports in `metar_collective`.
+
+The parser validates the smallest unambiguous unit before constructing typed
+output. It selects format variants by structure rather than issuing office and
+rejects malformed `TIME...MOT...LOC` motion blocks and fused numeric fields
+instead of guessing.
 - body parsers such as:
   - `parse_ugc_sections`
   - `parse_vtec_codes`
@@ -438,12 +448,12 @@ detail artifact payload.
 
 ## Text Conditioning Behavior
 
-Header parsing and product enrichment both account for common EMWIN text artifacts:
+Header parsing and product enrichment share the same framing normalization:
 
-- strips `\0`
-- strips `\r`
-- strips SOH/ETX framing
-- inserts a synthetic LDM line when missing
+- trims outer `\0` padding only and preserves embedded control bytes so they cannot fuse adjacent fields
+- normalizes `\r\r\n`, `\r\n`, and `\r` line breaks to `\n` without folding blank lines
+- strips a leading SOH (`\x01`) framing line and a trailing ETX (`\x03`) byte
+- inserts a synthetic `000 ` LDM line when missing
 - accepts 4-character `TTAAII` and normalizes it to 6 characters by appending `00`
 
 Example cases:
@@ -452,11 +462,11 @@ Example cases:
 use emwin_parser::parse_text_product;
 
 let with_controls = b"\x01123\n000 \nFXUS61 KBOX 022101\nAFDBOX\nbody\x03";
-let with_nulls = b"000 \nFXUS61 KBOX 022101\nAFD\0BOX\nbody";
+let with_edge_nulls = b"\0000 \nFXUS61 KBOX 022101\nAFDBOX\nbody\0";
 let missing_ldm = b"FXUS61 KBOX 022101\nAFDBOX\nbody\n";
 
 assert_eq!(parse_text_product(with_controls)?.afos, "AFDBOX");
-assert_eq!(parse_text_product(with_nulls)?.afos, "AFDBOX");
+assert_eq!(parse_text_product(with_edge_nulls)?.afos, "AFDBOX");
 assert_eq!(parse_text_product(missing_ldm)?.afos, "AFDBOX");
 # Ok::<(), emwin_parser::ParserError>(())
 ```
@@ -514,7 +524,7 @@ A six-hour summary belongs to the preceding city observation. The fields `six_ho
 
 Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell periods are in seconds. Swell directions are in degrees. Under an `HT/PER/DIR` (`(FT/S/D)`) heading, the decoder infers three-part swell order from consistent 3-character direction and 2-character period field widths in the table. When those widths are absent or inconsistent, it keeps `swell_height_ft`, leaves `swell_direction_degrees` and `swell_period_s` unset, and reports an `invalid_rwr_row` issue. Buoy tables with a separate wind-wave column decode two-part swell groups as height and period.
 
-A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row can trigger `truncated_rwr_row`. The decoder keeps usable fields, including complete wind tokens such as `W2`, and omits a truncated row with no usable observations. Check the original row before you use its last value. The decoder cannot determine where the text ended.
+A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row triggers `truncated_rwr_row`. The decoder keeps only complete, unambiguous fields, does not accept truncated wind or sky fields at EOF that lack a field boundary, and omits a truncated row with no usable observations. Check the original row before you use its last value.
 
 The `hurricane_recon` artifact decodes two Atlantic reconnaissance formats from `KNHC`, `KWBC`, or `KBIX`:
 
@@ -564,10 +574,13 @@ Use `scripts/fetch_nwstext_fixture.py` to archive new AFOS-backed fixtures from
 Mesonet instead of copying bulletin text by hand.
 The broader formatting-variation corpus is imported from `akrherz/pyIEM`
 `data/product_examples` with `scripts/import_pyiem_product_examples.py`.
-These fixtures are consumed only by integration tests under `tests/` to ground
-real-product corpus coverage. Unit tests under `src/**` should use inline or
-module-local samples and must not import files from `tests/**`. See
-`tests/README.md` for the test-corpus organization rules.
+`tests/fixtures/manifest.json` records each fixture's source, raw SHA-256, UTC
+reference time, and delivered filename. `tests/fixtures/warnings.json` provides
+an independent warning oracle, and `tests/fixtures/approved.jsonl.gz` stores the
+frozen replay baseline checked by `scripts/bulletin_corpus.py`. Fixtures are
+consumed only by integration tests under `tests/`; unit tests under `src/**`
+use inline samples. See [`tests/README.md`](tests/README.md) for replay commands
+and maintenance rules.
 
 ## Map references and limitations
 
@@ -588,6 +601,7 @@ The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits
 - Only selected specialized bulletin families are parsed structurally.
 - Some valid WMO bulletin families are recognized but intentionally reported as unsupported.
 - Internal performance work is focused on the shared normalization/header/classification path; not every specialized parser has been rewritten around borrowed parsing yet.
+- Corpus replay prevents regressions on tracked formats and gives no assurance across unseen formats.
 
 ## Development
 

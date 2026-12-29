@@ -41,7 +41,7 @@ fn with_specialized_context<T>(
         body_plan,
         bbb_kind: None,
         reference_time: Some(reference_time),
-        source_reference_time: reference_time,
+        source_reference_time: Some(reference_time),
     };
 
     f(&context)

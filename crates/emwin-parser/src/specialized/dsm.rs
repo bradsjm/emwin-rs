@@ -217,16 +217,17 @@ fn parse_wind_triplet(
     if matches!(token, "" | "M" | "-" | "N" | "NN") {
         return Some((None, None, None));
     }
-    if token.len() < 8 {
+    if !(8..=9).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let dir = token.get(..2)?;
-    let time = token.get(token.len() - 4..)?;
-    let speed = token.get(2..token.len() - 4)?;
+    // Read the triplet atomically; no component survives a broken wind group.
+    let direction = token[..2].parse::<u16>().ok().filter(|d| *d <= 36)?;
+    // A three-digit speed shifts the final clock by one position.
+    let (speed, time) = token[2..].split_at(token.len() - 6);
     Some((
-        wind_dir(Some(dir)),
-        number_f32(speed),
-        time_or_missing(Some(time), date),
+        Some(direction * 10),
+        Some(number_f32(speed)?),
+        Some(time_or_missing(Some(time), date)?),
     ))
 }
 
@@ -250,7 +251,10 @@ fn number_f32(value: &str) -> Option<f32> {
     if matches!(value, "" | "M" | "-" | "N" | "NN") {
         None
     } else {
-        value.parse().ok()
+        value
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.)
     }
 }
 
@@ -258,15 +262,9 @@ fn precip_hundredths(value: &str) -> Option<Option<f32>> {
     match value {
         "M" => Some(None),
         "-" => Some(Some(0.0)),
-        "T" => Some(Some(0.0)),
-        _ => value.parse::<f32>().ok().map(|v| Some(v / 100.0)),
+        "T" => Some(None),
+        _ => number_f32(value).map(|v| Some(v / 100.0)),
     }
-}
-
-fn wind_dir(value: Option<&str>) -> Option<u16> {
-    value
-        .and_then(|raw| raw.parse::<u16>().ok())
-        .map(|v| v * 10)
 }
 
 fn time_or_missing(value: Option<&str>, date: NaiveDate) -> Option<String> {
@@ -306,6 +304,17 @@ mod tests {
         assert_eq!(bulletin.summaries.len(), 1);
         assert_eq!(bulletin.summaries[0].station, "KHKS");
         assert_eq!(bulletin.summaries[0].hourly_precip_inches.len(), 24);
+    }
+
+    #[test]
+    fn wind_triplets_and_precipitation_do_not_conflate_invalid_trace_and_zero() {
+        let date = chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap();
+        for wind in ["99XYZ1234", "37121234", "36122460", "36-11234"] {
+            assert!(super::parse_wind_triplet(wind, date).is_none());
+        }
+        assert_eq!(super::precip_hundredths("T"), Some(None));
+        assert_eq!(super::precip_hundredths("00"), Some(Some(0.0)));
+        assert_eq!(super::precip_hundredths("NaN"), None);
     }
 
     #[test]

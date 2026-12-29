@@ -193,22 +193,31 @@ fn parse_vtec_candidate(raw: &str) -> Result<VtecCode, ProductParseIssue> {
         return Err(invalid_format_issue(raw));
     }
 
-    let status = fields[0]
-        .chars()
-        .next()
-        .filter(|_| fields[0].len() == 1)
-        .ok_or_else(|| invalid_format_issue(raw))?;
-    let action = fields[1];
-    let office = fields[2];
-    let phenomena = fields[3];
-    let significance = fields[4]
-        .chars()
-        .next()
-        .filter(|_| fields[4].len() == 1)
-        .ok_or_else(|| invalid_format_issue(raw))?;
+    // Unknown codes remain representable, but incomplete or invalid fields do not.
+    if fields[..5]
+        .iter()
+        .zip([1, 3, 4, 2, 1])
+        .any(|(field, width)| {
+            field.len() != width || !field.bytes().all(|b| b.is_ascii_uppercase())
+        })
+    {
+        return Err(invalid_format_issue(raw));
+    }
+    if fields[5].len() != 4 || !fields[5].bytes().all(|b| b.is_ascii_digit()) {
+        return Err(invalid_etn_issue(raw));
+    }
+    // Four digits identify the event within this office and year.
     let etn = fields[5]
         .parse::<u32>()
         .map_err(|_| invalid_etn_issue(raw))?;
+    // Keep the printed fields even when a description is unavailable.
+    let (status, action, office, phenomena, significance) = (
+        char::from(fields[0].as_bytes()[0]),
+        fields[1],
+        fields[2],
+        fields[3],
+        char::from(fields[4].as_bytes()[0]),
+    );
     let (begin_raw, end_raw) = fields[6]
         .split_once('-')
         .ok_or_else(|| invalid_format_issue(raw))?;
@@ -393,6 +402,19 @@ mod tests {
 
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].code, "invalid_vtec_format");
+    }
+
+    #[test]
+    fn invalid_fields_do_not_publish_an_event() {
+        for head in [
+            "O.N.KDMX.TO.W.0123",
+            "O.NEW.KDMX.TO.W.123",
+            "O.NEW.KDMX.TO.W.+123",
+            "O.NEW.KD.TO.W.0123",
+        ] {
+            let raw = format!("/{head}.250301T1200Z-250301T1300Z/");
+            assert!(parse_vtec_codes(&raw).is_empty(), "{raw}");
+        }
     }
 
     #[test]

@@ -84,6 +84,16 @@ pub fn enrich_product_at(
     bytes: &[u8],
     reference_time: DateTime<Utc>,
 ) -> ProductEnrichment {
+    enrich_with_reference(filename, bytes, Some(reference_time))
+}
+
+/// Keep missing clocks explicit through classification and assembly.
+fn enrich_with_reference(
+    filename: &str,
+    bytes: &[u8],
+    reference_time: Option<DateTime<Utc>>,
+) -> ProductEnrichment {
+    // Normalize framing once for both entry points.
     let normalized = NormalizedInput::from_input(filename, bytes);
     let envelope = ParsedEnvelope::build_at(normalized, reference_time);
     let outcome = classify(&envelope);
@@ -91,12 +101,11 @@ pub fn enrich_product_at(
     assemble_product_enrichment(outcome, filename, envelope.normalized.container)
 }
 
-/// Enriches a product deterministically using a filename timestamp or the Unix epoch.
+/// Resolve partial dates only when the filename supplies a reference timestamp.
 ///
 /// Callers that have a source timestamp should use [`enrich_product_at`] instead.
 pub fn enrich_product(filename: &str, bytes: &[u8]) -> ProductEnrichment {
-    let reference_time = filename_reference_time(filename).unwrap_or(DateTime::<Utc>::UNIX_EPOCH);
-    enrich_product_at(filename, bytes, reference_time)
+    enrich_with_reference(filename, bytes, filename_reference_time(filename))
 }
 
 #[cfg(test)]
@@ -665,9 +674,13 @@ mod tests {
         assert!(enrichment.wmo_header.is_some());
     }
 
+    fn march_sample(name: &str, bytes: &[u8]) -> super::ProductEnrichment {
+        enrich_product_at(name, bytes, "2026-03-10T00:00:00Z".parse().unwrap())
+    }
+
     #[test]
     fn body_enrichment_uses_body_text_not_afos_line() {
-        let enrichment = enrich_product(
+        let enrichment = march_sample(
             "RFDLWXVA.TXT",
             b"FNUS41 KLWX 070303\nRFDLWX\nVAZ507-508-071100-\n\nRangeland Fire Danger Forecast\nNational Weather Service Baltimore MD/Washington DC\n1003 PM EST Fri Mar 6 2026\n",
         );
@@ -691,7 +704,7 @@ mod tests {
 
     #[test]
     fn current_specialized_afos_products_remain_bodyless() {
-        let fd = enrich_product(
+        let fd = march_sample(
             "FD1US1.TXT",
             b"000 \nFTUS80 KWBC 070000\nFD1US1\nDATA BASED ON 070000Z\nVALID 071200Z\nFT 3000 6000\nBOS 9900 2812\n",
         );
@@ -729,7 +742,7 @@ mod tests {
         );
         assert!(sigmet.body.is_none());
 
-        let lsr = enrich_product(
+        let lsr = march_sample(
             "LSRBMX.TXT",
             b"000 \nNWUS54 KBMX 100015\nLSRBMX\n..TIME...   ...EVENT...      ...CITY LOCATION...     ...LAT.LON...\n..DATE...   ....MAG....      ..COUNTY LOCATION..ST.. ...SOURCE....\n0150 AM     HAIL             BROOKSVILLE             34.40N 87.70W\n03/10/2026  1.00 IN          WINSTON             AL  PUBLIC\n&&\n",
         );
@@ -741,7 +754,7 @@ mod tests {
         );
         assert!(lsr.body.is_none());
 
-        let cwa = enrich_product(
+        let cwa = march_sample(
             "CWAZLC.TXT",
             b"000 \nFAUS22 KZLC 100229\nCWAZLC\nZLC2 CWA 100230\nZLC CWA 202 VALID UNTIL 100630\nFROM 75W BIL-15NNE SHR-55SW DDY-45S OCS-35SSE SLC-75W BIL\nAREA MOD/ISO SEV MTN WAVE FL350-ABV FL450. ALTITUDE CHANGE OF +/-25KTS. RPRTD BY ACFT. VISIBLE ON SATELLITE. CWSU 100230Z. CO ID MT UT WY\n=\n",
         );
@@ -777,7 +790,7 @@ mod tests {
         );
         assert!(cf6.body.is_none());
 
-        let dsm = enrich_product(
+        let dsm = march_sample(
             "DSMCQC.TXT",
             b"000 \nCXUS45 KABQ 110415\nDSMCQC\nKCQC DS 2100 10/03 631553/ 400627// 63/ 40//9671608/T/00/00/00/T/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/-/-/-/-/28282059/29431531\n",
         );
@@ -810,7 +823,7 @@ HMLMTR
         );
         assert!(hml.body.is_none());
 
-        let mos = enrich_product(
+        let mos = march_sample(
             "METBCK.TXT",
             b"000 \nFOUS46 KWNO 100000\nMETBCK\nKBCK NAM MET GUIDANCE 03/10/2026 0000 UTC\nHR 00 03 06\nTMP 20 21 22\nWND 05 06 07\n",
         );
@@ -825,7 +838,7 @@ HMLMTR
 
     #[test]
     fn swomcd_products_route_to_structured_mcd_enrichment() {
-        let enrichment = enrich_product(
+        let enrichment = march_sample(
             "SWOMCD.TXT",
             b"000 \nACUS11 KWNS 260208\nSWOMCD\nSPC MCD 260208\nMIZ000-WIZ000-260415-\n\nMESOSCALE DISCUSSION 1525\nNWS STORM PREDICTION CENTER NORMAN OK\n0908 PM CDT THU JUL 25 2013\n\nAREAS AFFECTED...PORTIONS OF NRN WI AND THE UPPER PENINSULA OF MI\n\nCONCERNING...SEVERE THUNDERSTORM WATCH 446...\n\nVALID 260208Z - 260415Z\n\nATTN...WFO...MQT...GRB...DLH...\n\nLAT...LON 44738786 45378992 45829078 46369061 46638962 46338801\n 45868698 44738786\n",
         );
@@ -879,7 +892,7 @@ HMLMTR
 
     #[test]
     fn ptsdy1_products_route_to_structured_spc_outlook_enrichment() {
-        let enrichment = enrich_product(
+        let enrichment = march_sample(
             "PTSDY1.TXT",
             b"000 \nWUUS01 KWNS 071300\nPTSDY1\nVALID TIME 071300Z - 081200Z\n\n... CATEGORICAL ...\n\nMRGL 49061987 48451952 47761927 49061987\n",
         );

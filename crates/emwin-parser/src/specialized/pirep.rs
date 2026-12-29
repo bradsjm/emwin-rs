@@ -342,30 +342,38 @@ fn parse_ov_latlon(value: &str) -> Option<GeoPoint> {
 }
 
 fn parse_flight_level(value: &str) -> Option<u32> {
+    // Strip an optional flight-level prefix before checking the digits.
     let digits = value
         .strip_prefix("FL")
         .or_else(|| value.strip_prefix('F'))
         .unwrap_or(value);
-    let digits = digits
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect::<String>();
-    (digits.len() == 3)
-        .then(|| digits.parse::<u32>().ok())
-        .flatten()
+    // Require exactly three ASCII digits with no trailing characters.
+    if digits.len() != 3 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Convert hundreds of feet to feet.
+    digits
+        .parse::<u32>()
+        .ok()
         .map(|level| level.saturating_mul(100))
 }
 
 fn parse_temperature_c(value: &str) -> Option<i16> {
-    let digits = value.trim().trim_end_matches('C');
-    let negative = digits.starts_with('M') || digits.starts_with('-');
-    let digits = digits.trim_start_matches('M').trim_start_matches('-');
-    let number = digits
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect::<String>()
-        .parse::<i16>()
-        .ok()?;
+    // Trim the value and remove one optional trailing Celsius marker.
+    let coded = value.trim().strip_suffix('C').unwrap_or(value.trim());
+    // Detect a negative sign marker in the coded temperature.
+    let negative = coded.starts_with('M') || coded.starts_with('-');
+    // Remove one leading sign marker before validating the digits.
+    let digits = coded
+        .strip_prefix('M')
+        .or_else(|| coded.strip_prefix('-'))
+        .unwrap_or(coded);
+    // Require digits with no malformed trailing characters.
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Convert the absolute temperature and apply its sign.
+    let number = digits.parse::<i16>().ok()?;
     Some(if negative { -number } else { number })
 }
 
@@ -531,5 +539,32 @@ mod tests {
         let bulletin = parse_pirep_bulletin(text).expect("boundary coordinate pirep should parse");
 
         assert!(bulletin.reports[0].location.is_some());
+    }
+
+    #[test]
+    fn rejects_malformed_numeric_tails_while_keeping_documented_forms() {
+        let text = concat!(
+            "DEN UA /OV 3900N 4500W /TM 1925 /FL050 /TA M05C=",
+            "DEN UA /OV 3900N 4500W /TM 1925 /FL 080 /TA -05C=",
+            "DEN UA /OV 3900N 4500W /TM 1925 /FL050X /TA M05X=",
+            "DEN UA /OV 3900N 4500W /TM 1925 /FL1800 /TA 05CC="
+        );
+        let bulletin = parse_pirep_bulletin(text).expect("pirep bulletin should parse");
+
+        assert_eq!(bulletin.reports.len(), 4);
+        assert_eq!(bulletin.reports[0].flight_level_ft, Some(5_000));
+        assert_eq!(bulletin.reports[0].temperature_c, Some(-5));
+        let location = bulletin.reports[0]
+            .location
+            .as_ref()
+            .expect("direct location");
+        assert!((location.lat - 39.0).abs() < f64::EPSILON);
+        assert!((location.lon + 45.0).abs() < f64::EPSILON);
+        assert_eq!(bulletin.reports[1].flight_level_ft, Some(8_000));
+        assert_eq!(bulletin.reports[1].temperature_c, Some(-5));
+        assert_eq!(bulletin.reports[2].flight_level_ft, None);
+        assert_eq!(bulletin.reports[2].temperature_c, None);
+        assert_eq!(bulletin.reports[3].flight_level_ft, None);
+        assert_eq!(bulletin.reports[3].temperature_c, None);
     }
 }

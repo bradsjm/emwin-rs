@@ -104,18 +104,103 @@ fn aviation_wind(token: &str) -> Option<metar::MetarWind> {
     })
 }
 
-/// Preserves metric visibility and joins whole miles to an adjacent SM fraction.
+/// Parse a two-digit unsigned field within inclusive bounds.
+fn bounded_digits(value: &str, min: u32, max: u32) -> Option<u32> {
+    if value.len() != 2 || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|number| (min..=max).contains(number))
+}
+
+/// Parse a coded DDHH date and hour, allowing hour 24 only at a validity end.
+fn parse_day_hour(token: &str, allow_end_hour: bool) -> Option<(u32, u32)> {
+    if token.len() != 4 || !token.is_ascii() {
+        return None;
+    }
+    Some((
+        bounded_digits(&token[..2], 1, 31)?,
+        bounded_digits(&token[2..], 0, if allow_end_hour { 24 } else { 23 })?,
+    ))
+}
+
+/// Parse a coded DDHHMM time, allowing only a final 24:00 when requested.
+fn parse_day_hour_minute(token: &str, allow_end_hour: bool) -> Option<(u32, u32, u32)> {
+    if token.len() != 6 {
+        return None;
+    }
+    // The leading day has its own bounds, independent of the clock.
+    let (day, time) = token.split_at_checked(2)?;
+    // Reject invalid minute fields even at the 24:00 boundary.
+    let (hour, minute) = parse_hour_minute(time, allow_end_hour)?;
+    Some((bounded_digits(day, 1, 31)?, hour, minute))
+}
+
+/// Parse a coded HHMM clock time, allowing 24:00 only for an end boundary.
+fn parse_hour_minute(token: &str, allow_end_hour: bool) -> Option<(u32, u32)> {
+    if token.len() != 4 || !token.is_ascii() {
+        return None;
+    }
+    Some((
+        bounded_digits(&token[..2], 0, if allow_end_hour { 24 } else { 23 })?,
+        bounded_digits(&token[2..], 0, 59)?,
+    ))
+    .filter(|(hour, minute)| *hour < 24 || *minute == 0)
+}
+
+/// Parse a legacy HHhh validity pair with hour 24 only at the end.
+fn parse_hour_pair(token: &str) -> Option<(u32, u32)> {
+    if token.len() != 4 || !token.is_ascii() {
+        return None;
+    }
+    Some((
+        bounded_digits(&token[..2], 0, 23)?,
+        bounded_digits(&token[2..], 0, 24)?,
+    ))
+}
+
+/// Require nonempty ASCII digits for a visibility component.
+fn ascii_digits(value: &str) -> bool {
+    !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+/// Parse statute-mile digits and fractions while rejecting malformed tokens.
+fn valid_sm_value(value: &str) -> Option<bool> {
+    // Strip an optional less-than or greater-than prefix.
+    let core = value.strip_prefix(['P', 'M', '<', '>']).unwrap_or(value);
+    // Fractions need two digit groups and a nonzero denominator.
+    if let Some((numerator, denominator)) = core.split_once('/') {
+        return (ascii_digits(numerator)
+            && ascii_digits(denominator)
+            && denominator.bytes().any(|b| b != b'0'))
+        .then_some(true);
+    }
+    ascii_digits(core).then_some(false)
+}
+
+/// Preserves valid metric visibility and joins whole miles to an adjacent SM fraction.
 fn aviation_visibility(token: &str, previous: Option<&str>) -> Option<String> {
     if token == "CAVOK" || (token.len() == 4 && token.bytes().all(|b| b.is_ascii_digit())) {
         return Some(token.to_owned());
     }
-    // A separate whole-mile count belongs only to a numeric fraction.
+    // Validate the SM suffix before accepting a fractional token.
     let miles = token.strip_suffix("SM")?;
-    if let Some((numerator, denominator)) = miles.split_once('/')
+    if miles.is_empty() {
+        return previous
+            .filter(|n| ascii_digits(n) && n.len() <= 2)
+            .map(|n| format!("{n} SM"));
+    }
+    // Only a valid numeric fraction can join a preceding whole mile.
+    let is_fraction = valid_sm_value(miles)?;
+    // Prefixed values such as P6SM or M1/4SM are complete by themselves.
+    let prefixed = miles.starts_with(['P', 'M', '<', '>']);
+    // A separate whole-mile count belongs only to an unprefixed fraction.
+    if is_fraction
+        && !prefixed
         && let Some(whole) = previous
-        && [whole, numerator, denominator]
-            .iter()
-            .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        && ascii_digits(whole)
     {
         return Some(format!("{whole} {token}"));
     }

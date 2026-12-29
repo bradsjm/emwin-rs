@@ -287,7 +287,7 @@ pub(crate) fn enrich_body_from_plan_with_format(
     input_format: BodyInputFormat,
 ) -> BodyExtractionOutcome {
     if input_format == BodyInputFormat::CapXml {
-        return parse_cap_body_with_issues(text, plan, reference_time);
+        return parse_cap_body_with_issues(text, plan);
     }
 
     let context = BodyExtractionContext {
@@ -352,6 +352,7 @@ fn apply_ugc_extractor(
             }
             state.issues.extend(issues);
         }
+        None if !context.text.lines().any(super::vtec_events::is_ugc_start) => {}
         None => state.issues.push(ProductParseIssue::new(
             "ugc_parse",
             "missing_reference_time",
@@ -398,6 +399,7 @@ fn apply_time_mot_loc_extractor(
             }
             state.issues.extend(issues);
         }
+        None if !context.text.lines().any(super::vtec_events::line_has_time_mot_loc)=>{},
         None => state.issues.push(ProductParseIssue::new(
             "time_mot_loc_parse",
             "missing_reference_time",
@@ -560,7 +562,16 @@ MAXWINDGUST...60 MPH
     #[test]
     fn enrich_body_from_plan_preserves_current_extractor_order() {
         let plan = body_extraction_plan(UGC_AND_TIME_MOT_LOC_EXTRACTORS);
-        let outcome = enrich_body_from_plan("plain text", &plan, None);
+        assert!(
+            enrich_body_from_plan("plain text", &plan, None)
+                .issues
+                .is_empty()
+        );
+        let outcome = enrich_body_from_plan(
+            "IAC129-262230-\nTIME...MOT...LOC 2217Z 200DEG 39KT 4128 9568",
+            &plan,
+            None,
+        );
 
         assert_eq!(outcome.issues.len(), 2);
         assert_eq!(outcome.issues[0].kind, "ugc_parse");

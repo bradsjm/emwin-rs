@@ -223,7 +223,7 @@ fn line_has_geography(line: &str) -> bool {
     upper.starts_with("LAT...LON") || upper.starts_with("TIME...MOT...LOC")
 }
 
-fn line_has_time_mot_loc(line: &str) -> bool {
+pub(super) fn line_has_time_mot_loc(line: &str) -> bool {
     line.trim_start()
         .to_ascii_uppercase()
         .starts_with("TIME...MOT...LOC")
@@ -323,7 +323,7 @@ fn collect_duplicate_ugc_codes(
     }
 }
 
-fn is_ugc_start(line: &str) -> bool {
+pub(super) fn is_ugc_start(line: &str) -> bool {
     let trimmed = line.trim_start();
     let mut chars = trimmed.chars();
     let is_prefix_match = matches!(

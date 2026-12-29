@@ -180,7 +180,6 @@ struct CapValuePairXml {
 pub(crate) fn parse_cap_body_with_issues(
     text: &str,
     plan: &BodyExtractionPlan,
-    reference_time: Option<DateTime<Utc>>,
 ) -> BodyExtractionOutcome {
     let Some(xml) = extract_cap_xml(text) else {
         return BodyExtractionOutcome {
@@ -204,7 +203,7 @@ pub(crate) fn parse_cap_body_with_issues(
         }
     };
 
-    project_cap_alert(alert, plan, reference_time)
+    project_cap_alert(alert, plan)
 }
 
 fn extract_cap_xml(text: &str) -> Option<String> {
@@ -301,11 +300,7 @@ fn parse_cap_alert(xml: &str) -> Result<CapAlert, ProductParseIssue> {
     Ok(alert)
 }
 
-fn project_cap_alert(
-    alert: CapAlert,
-    plan: &BodyExtractionPlan,
-    reference_time: Option<DateTime<Utc>>,
-) -> BodyExtractionOutcome {
+fn project_cap_alert(alert: CapAlert, plan: &BodyExtractionPlan) -> BodyExtractionOutcome {
     let mut issues = Vec::new();
     let mut vtec_segments = Vec::new();
     let mut generic = GenericBody::default();
@@ -355,7 +350,6 @@ fn project_cap_alert(
             let ugc_sections = project_ugc(
                 &area,
                 expires,
-                reference_time,
                 vtec_codes.iter().any(|c| c.phenomena == "FW"),
                 &mut issues,
             );
@@ -461,16 +455,15 @@ fn project_vtec(info: &CapInfo, issues: &mut Vec<ProductParseIssue>) -> Vec<Vtec
 fn project_ugc(
     area: &CapArea,
     expires: Option<DateTime<Utc>>,
-    reference_time: Option<DateTime<Utc>>,
     fire_weather: bool,
     issues: &mut Vec<ProductParseIssue>,
 ) -> Vec<UgcSection> {
-    let Some(expires) = expires.or(reference_time) else {
+    let Some(expires) = expires else {
         if area.geocodes.iter().any(|pair| pair.name == "UGC") {
             issues.push(ProductParseIssue::new(
                 "ugc_parse",
                 "missing_reference_time",
-                "could not project CAP UGC values because no expiry or reference time was available",
+                "CAP UGC codes require a valid expiration time.",
                 None,
             ));
         }
@@ -841,7 +834,7 @@ mod tests {
               <area><geocode><valueName>UGC</valueName><value>MEZ101</value></geocode></area>
             </info></alert>"#);
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
-        let result = parse_cap_body_with_issues(&xml, &plan, Some(Utc::now()));
+        let result = parse_cap_body_with_issues(&xml, &plan);
         let event = result.body.as_ref().unwrap().as_vtec_event().unwrap();
         assert_eq!(
             event.segments[0].ugc_sections[0].zones["ME"][0].name,
@@ -860,7 +853,7 @@ mod tests {
         for unit in ["knots", "KNOT", "kt", "KTS", "kn"] {
             let plan = crate::body::body_extraction_plan(FULL_PLAN);
             let sample = CAP_WARNING.replace("60 MPH", &format!("34 {unit}"));
-            let result = parse_cap_body_with_issues(&sample, &plan, Some(Utc::now()));
+            let result = parse_cap_body_with_issues(&sample, &plan);
             let body = result.body.unwrap();
             let entries = &body.as_vtec_event().unwrap().segments[0].wind_hail;
             let gust = entries
@@ -876,7 +869,7 @@ mod tests {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
         for value in ["Up to .75", "UP TO 0.75 inches"] {
             let xml = CAP_WARNING.replace(">0.75<", &format!(">{value}<"));
-            let result = parse_cap_body_with_issues(&xml, &plan, None);
+            let result = parse_cap_body_with_issues(&xml, &plan);
             let hail = result
                 .body
                 .as_ref()
@@ -903,10 +896,29 @@ mod tests {
     }
 
     #[test]
+    fn cap_ugc_requires_an_explicit_expiration() {
+        let plan = crate::body::body_extraction_plan(FULL_PLAN);
+        let alert = CAP_WARNING.replace("2026-03-15T22:00:00-05:00", "invalid");
+        let result = parse_cap_body_with_issues(&alert, &plan);
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|issue| issue.code == "missing_reference_time")
+        );
+        let body = result.body.unwrap();
+        assert!(
+            body.as_vtec_event().unwrap().segments[0]
+                .ugc_sections
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn cap_warning_projects_to_vtec_body() {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
 
-        let outcome = parse_cap_body_with_issues(CAP_WARNING, &plan, Some(Utc::now()));
+        let outcome = parse_cap_body_with_issues(CAP_WARNING, &plan);
 
         let body = outcome.body.expect("expected body");
         let vtec = body.as_vtec_event().expect("expected vtec body");
@@ -944,7 +956,7 @@ mod tests {
     fn cap_keepalive_projects_to_generic_body() {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
 
-        let outcome = parse_cap_body_with_issues(CAP_KEEPALIVE, &plan, Some(Utc::now()));
+        let outcome = parse_cap_body_with_issues(CAP_KEEPALIVE, &plan);
 
         let body = outcome.body.expect("expected body");
         let generic = body.as_generic().expect("expected generic body");
@@ -970,7 +982,7 @@ mod tests {
     fn cap_test_envelope_and_area_segments_are_retained() {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
 
-        let outcome = parse_cap_body_with_issues(CAP_TEST_MULTI_AREA, &plan, Some(Utc::now()));
+        let outcome = parse_cap_body_with_issues(CAP_TEST_MULTI_AREA, &plan);
 
         assert!(
             outcome.issues.is_empty(),
@@ -1036,7 +1048,7 @@ mod tests {
     fn cap_unicode_ugc_reports_issue_and_keeps_sibling_area() {
         let plan = crate::body::body_extraction_plan(FULL_PLAN);
 
-        let outcome = parse_cap_body_with_issues(CAP_UNICODE_UGC, &plan, Some(Utc::now()));
+        let outcome = parse_cap_body_with_issues(CAP_UNICODE_UGC, &plan);
 
         assert!(
             outcome

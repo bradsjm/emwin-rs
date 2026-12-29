@@ -2,9 +2,8 @@
 
 This directory holds integration tests for `emwin-parser`.
 
-The corpus is intentionally fixture-heavy. The goal is to exercise as many real
-formatting variants as practical for each supported parser family, not to keep
-only a few representative examples.
+The corpus prevents regressions across real automated and hand-authored weather
+bulletins. Passing the corpus does not guarantee coverage across unseen formats.
 
 ## Test File Roles
 
@@ -19,31 +18,59 @@ Use corpus suites for real-fixture routing, assembly, and output-shape coverage.
 Use parity/regression files only when a narrow parser contract is clearer with a
 small targeted sample.
 
-## Fixture Layout
+## Fixture Layout and Artifacts
 
-Real-product fixtures live under:
+Store unmodified raw source bytes under `fixtures/products/` (preserve framing,
+line endings, whitespace, and embedded controls), grouped by parser domain and
+product family:
 
 - `fixtures/products/generic/<product_family>/`
 - `fixtures/products/specialized/<product_family>/`
 - `fixtures/products/wmo/<product_family>/`
 
-Organize fixtures first by parser domain, then by product family.
-
-Examples:
-
-- `fixtures/products/generic/marine_weather_message/MWWAJK.txt`
-- `fixtures/products/specialized/pirep/PIREPS-PIREP.txt`
-- `fixtures/products/wmo/metar_collective/METAR-collective.txt`
-
 Do not create catch-all buckets such as `misc`, `samples`, `tmp`, `sidecars`, or `other`.
 
-## Fixture Sources
+Tracked corpus metadata and verification files under `fixtures/`:
 
-- Existing AFOS-backed fixtures may still come from Iowa Mesonet `https://mesonet.agron.iastate.edu/api/1/nwstext/{product_id}`.
-- The exhaustive variation corpus is imported from `akrherz/pyIEM` `data/product_examples`.
-- Use `scripts/import_pyiem_product_examples.py <pyiem_checkout>` to import or refresh the pyIEM-derived corpus.
-- Use `--dry-run` first when changing the manifest or auditing fixture drift.
-- Integration tests must remain reproducible from the repository alone after import.
+- `fixtures/manifest.json`: exact inventory of `fixtures/products/`. Each entry
+  records `filename` (delivered filename), UTC `reference_time`, `source`, and
+  raw `sha256` (plus `anchor` when derived).
+- `fixtures/warnings.json`: independent oracle for warning assertions (VTEC,
+  UGC, and polygon/motion counts), authored separately from parser output.
+- `fixtures/approved.jsonl.gz`: frozen replay baseline used to detect semantic
+  changes. Never treat a snapshot refresh as an oracle.
+
+## Fixture Sources and Replay Scope
+
+- CI runs offline tracked replay against repository fixtures (`fixtures/products/`,
+  `fixtures/manifest.json`, and `fixtures/approved.jsonl.gz`) and Rust test suites.
+- Local private retained packs live in `.bulletin-archive/` (untracked).
+  `corpus/2026-12-29.json` tracks pack, manifest, and baseline SHA-256 digests
+  and provenance.
+- AFOS-backed fixtures may come from Iowa Mesonet (`scripts/fetch_nwstext_fixture.py`).
+- pyIEM variation fixtures come from `akrherz/pyIEM` `data/product_examples`
+  via `scripts/import_pyiem_product_examples.py <pyiem_checkout>` (`--dry-run` first).
+- Integration tests must remain reproducible from the repository alone.
+
+Use a separate durable backup for `.bulletin-archive/`. Git stores the pack digests, not these files. Preserve the inputs, manifest, and before-and-after snapshots. For tracked promotions, copy the original payload to its family directory and add its `source`, `filename`, `sha256`, and `reference_time` to `fixtures/manifest.json`. Add an independent assertion and review the semantic differences. Then commit the reviewed candidate as `fixtures/approved.jsonl.gz` with the input and test.
+
+## Corpus Replay Commands
+
+Run from the repository root with Python `>=3.12`:
+
+```bash
+cargo build --locked -p emwin-parser --example bulletin_replay
+
+# Seal raw captures (NOAA text ZIP or live archive tree) into a ZIP pack
+python3 scripts/bulletin_corpus.py seal <source> <output.zip> --origin <origin>
+
+# Generate a new candidate baseline (never overwrites an existing file)
+python3 scripts/bulletin_corpus.py candidate <candidate.jsonl.gz> [--pack <pack.zip>]
+
+# Replay and fail on any unapproved semantic difference
+python3 scripts/bulletin_corpus.py check crates/emwin-parser/tests/fixtures/approved.jsonl.gz
+python3 scripts/bulletin_corpus.py check <baseline.jsonl.gz> --pack <pack.zip>
+```
 
 ## Naming Rules
 
@@ -51,19 +78,39 @@ Do not create catch-all buckets such as `misc`, `samples`, `tmp`, `sidecars`, or
 - When importing from a numbered or collision-prone pyIEM subdirectory, prefix the filename with the source directory name.
 - Do not rename fixtures to encode bug history.
 
-## Corpus Expectations
+## Strict Parser Contracts
 
-- Every fixture directory must have a corpus suite that enumerates every file in that directory.
-- Default assertions should cover routing, body kind, parsed artifact kind, and minimal structural validity.
-- Explicit allowlists should isolate malformed or intentionally sparse real-world fixtures instead of weakening the whole suite.
-- Negative fixtures remain in the corpus; they should assert the expected issues or degraded shape explicitly.
+- Accept only the smallest unambiguous unit before constructing typed output;
+  reject malformed input instead of guessing.
+- Classify outcomes explicitly: `parsed`, `partial`, `unstructured`,
+  `unsupported`, `malformed`, or `unknown`.
+- Select format variants by document structure, not issuing office.
+- Respect fixed and variable table column positions and printed times.
+- Never fall back to the Unix epoch when the reference clock is missing.
+- Strip only outer framing (`\0` edge padding, leading SOH line, trailing ETX)
+  and preserve embedded control bytes so they cannot fuse adjacent fields.
+- Reject malformed `TIME...MOT...LOC` motion blocks and fused numeric fields.
+- Do not accept truncated wind or sky fields at EOF that lack a field boundary.
 
 ## Maintenance Rules
 
-- Keep unit tests under `src/**` inline and module-local.
-- Keep real bulletin fixtures under `tests/fixtures/**` and consume them only from integration tests under `tests/**`.
-- When behavior changes, update the relevant corpus suites and provenance comments in the same change.
-- If a family grows too large, split by parser family or body model, not by the date the tests were added.
+- Keep unit tests under `src/**` inline and consume `tests/fixtures/**` only
+  from integration tests under `tests/**`.
+- Keep every fixture directory covered by a corpus suite that enumerates all
+  files in that directory.
+- Write explicit, independent expected assertions with case ID and reason;
+  isolate malformed or sparse inputs instead of weakening the whole suite.
+- Retain raw malformed fixtures and assert their expected issues or degraded
+  shape explicitly.
+- Test sibling record isolation and structural variant selection.
+- Never refresh `approved.jsonl.gz` by snapshot alone. Review every changed
+  semantic path first.
+- Promote representative failures or new variants to tracked `fixtures/products/`
+  and `fixtures/manifest.json`, add suite assertions, and promote a new
+  `candidate` baseline only after approval.
+- Keep case IDs stable and retain original fixtures; do not rename fixtures to
+  encode bug history.
+- Split large suites by parser family or body model, not by date.
 
 ## Validation
 

@@ -69,7 +69,7 @@ pub(crate) fn parse_fd_bulletin(
         .collect::<Option<Vec<_>>>()?
         .into_iter()
         .unzip();
-    if levels.is_empty() {
+    if levels.is_empty() || levels.windows(2).any(|pair| pair[0] >= pair[1]) {
         return None;
     }
 
@@ -169,20 +169,29 @@ fn parse_fd_station_line(
     if encoded.is_empty() || encoded.len() > levels.len() {
         return None;
     }
-    // Compact reports omit low-altitude groups and have no positional padding.
-    let start = levels.len() - encoded.len();
-    // Prefer column positions only when every token matches a printed column.
-    let positions = encoded
-        .iter()
-        .map(|(_, end)| ends.binary_search(end).ok())
-        .collect::<Option<Vec<_>>>();
-    // Invalid groups do not change the column of a later measurement.
+    // With fewer groups than levels only exact printed positions identify the omissions.
+    let sparse = encoded.len() != levels.len();
+    // Validate alignment before discarding any missing or damaged group.
     let mut groups = Vec::with_capacity(encoded.len());
-    for (index, (token, _)) in encoded.iter().enumerate() {
-        // Unpadded groups align with the highest reported levels.
-        let level = levels[positions
-            .as_ref()
-            .map_or(start + index, |columns| columns[index])];
+    // Reject overlaps when temperature positions are blank.
+    let mut next_column = 0;
+    for (index, (token, end)) in encoded.iter().enumerate() {
+        // Complete rows also support space-delimited compact reports.
+        let column = if sparse {
+            // A four-digit wind can leave all three signed-temperature positions blank.
+            ends.binary_search(end).ok().or_else(|| {
+                (token.len() == 4).then_some(())?;
+                ends.binary_search(&(end + 3)).ok()
+            })?
+        } else {
+            index
+        };
+        if column < next_column {
+            return None;
+        }
+        next_column = column + 1;
+        // Preserve altitude even across a blank intermediate group.
+        let level = levels[column];
         // A missing or damaged group still occupies its altitude column.
         let Some(decoded) = decode_group(token) else {
             continue;
@@ -225,10 +234,15 @@ struct DecodedGroup {
 }
 
 fn decode_group(text: &str) -> Option<DecodedGroup> {
+    // Only a seven-character group carries a temperature sign.
     if !matches!(text.len(), 4 | 6 | 7)
-        || !text
-            .chars()
-            .all(|ch| ch.is_ascii_digit() || ch == '+' || ch == '-')
+        || !text.bytes().enumerate().all(|(i, b)| {
+            if i == 4 && text.len() == 7 {
+                matches!(b, b'+' | b'-')
+            } else {
+                b.is_ascii_digit()
+            }
+        })
     {
         return None;
     }
@@ -245,6 +259,10 @@ fn decode_group(text: &str) -> Option<DecodedGroup> {
     if wind_direction >= 500 {
         wind_direction -= 500;
         wind_speed = wind_speed.saturating_add(100);
+    }
+
+    if wind_direction > 360 {
+        return None;
     }
 
     if text.len() > 4 {
@@ -353,6 +371,13 @@ mod tests {
         assert_eq!(station.groups.len(), 2);
         assert_eq!(station.groups[1].altitude_hundreds_ft, 9000);
         assert_eq!(super::normalize_station("XYZ", Some("FDZZ99")), "XYZ");
+        let wind_only = "DATA BASED ON 090000Z\nVALID 090600Z\nFT  3000    6000    9000\nBOS      2932    2812-07";
+        let forecast = parse_fd_bulletin(wind_only, None, time).unwrap();
+        let first = &forecast.forecasts[0].groups[0];
+        assert_eq!(
+            (first.altitude_hundreds_ft, first.temperature_c),
+            (6000, None)
+        );
         let sparse = "DATA BASED ON 090000Z\nVALID 090600Z\nFT  3000    6000    9000\nBOS 9900         2812-07";
         let parsed = parse_fd_bulletin(sparse, Some("FD1US1"), time).unwrap();
         let groups = &parsed.forecasts[0].groups;
@@ -383,5 +408,33 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn rejects_double_signs_and_ambiguous_sparse_columns() {
+        for token in ["2812+-07", "2812--07", "2812-+7", "2812+-7", "2812-7"] {
+            assert!(decode_group(token).is_none(), "{token}");
+        }
+        assert_eq!(
+            decode_group("2812-07").and_then(|g| g.temperature_c),
+            Some(-7)
+        );
+        assert_eq!(
+            decode_group("2812+07").and_then(|g| g.temperature_c),
+            Some(7)
+        );
+        assert_eq!(
+            decode_group("281207").and_then(|g| g.temperature_c),
+            Some(-7)
+        );
+        let time = chrono::Utc.with_ymd_and_hms(2026, 3, 9, 0, 0, 0).unwrap();
+        for row in ["BOS 9900      2812-07", "BOS   2932   2812-07"] {
+            let text =
+                format!("DATA BASED ON 090000Z\nVALID 090600Z\nFT  3000    6000    9000\n{row}");
+            assert!(
+                parse_fd_bulletin(&text, Some("FD1US1"), time).is_none(),
+                "{row}"
+            );
+        }
     }
 }

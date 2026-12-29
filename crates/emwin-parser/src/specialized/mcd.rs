@@ -91,7 +91,8 @@ pub(crate) fn parse_mcd_bulletin(
         concerning: section_value(&compact, "CONCERNING"),
         watch_probability_percent: watch_prob_re()
             .captures(&compact)
-            .and_then(|captures| captures.name("percent")?.as_str().parse().ok()),
+            .and_then(|captures| captures.name("percent")?.as_str().parse().ok())
+            .filter(|v| *v <= 100),
         attn_wfo: attn_list(&compact, "ATTN...WFO"),
         attn_rfc: attn_list(&compact, "ATTN...RFC"),
         most_probable: McdMostProbableTags {
@@ -252,6 +253,16 @@ LAT...LON 44738786 45378992 45829078 46369061 46638962 46338801
  45868698 44738786";
         let bulletin = parse_mcd_bulletin(text, "SWOMCD", reference_time()).expect("mcd bulletin");
         assert_eq!(bulletin.center, McdCenter::Spc);
+        let damaged = text.replace(
+            "VALID ",
+            "PROBABILITY OF WATCH ISSUANCE...140 PERCENT\nVALID ",
+        );
+        assert_eq!(
+            parse_mcd_bulletin(&damaged, "SWOMCD", reference_time())
+                .unwrap()
+                .watch_probability_percent,
+            None
+        );
         assert_eq!(bulletin.discussion_number, 1525);
         assert_eq!(bulletin.attn_wfo, vec!["MQT", "GRB", "DLH"]);
         assert_eq!(

@@ -23,7 +23,8 @@
       "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202410091145.txt"
     ],
     "first": "2024-01-07T18:44:00Z",
-    "last": "2026-12-29T14:41:00Z"
+    "last": "2026-12-29T14:41:00Z",
+    "after_sha256": "458acdc6ee69afb12ebde49dbc9b5fe24b278c10a6b2e2cececd5c8722b423c3"
   },
   "txthrs03": {
     "count": 3055,
@@ -34,7 +35,8 @@
       "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txthrs03.zip"
     ],
     "first": "2026-12-29T13:00:02+00:00",
-    "last": "2026-12-29T15:59:51+00:00"
+    "last": "2026-12-29T15:59:51+00:00",
+    "after_sha256": "36595516718558f6241d7e55fc2b5d60bb1dc71eb773ad3c595f8b2635692ed4"
   },
   "txtmin02": {
     "count": 50,
@@ -45,7 +47,8 @@
       "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txtmin02.zip"
     ],
     "first": "2026-12-29T16:32:01+00:00",
-    "last": "2026-12-29T16:33:51+00:00"
+    "last": "2026-12-29T16:33:51+00:00",
+    "after_sha256": "1613defa066dee07e322a2c4e18659667d06142fd5e6c2e42651a8dba39ce43b"
   },
   "txtmin20": {
     "count": 469,
@@ -56,7 +59,8 @@
       "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txtmin20.zip"
     ],
     "first": "2026-12-29T16:00:01+00:00",
-    "last": "2026-12-29T16:19:42+00:00"
+    "last": "2026-12-29T16:19:42+00:00",
+    "after_sha256": "f048adfc29dbbad697711405319c48c8d5bb4d5d54c13ef36f25b4b7cb9f772e"
   },
   "weather-wire": {
     "count": 51,
@@ -67,6 +71,7 @@
       "wxwire:20261229"
     ],
     "first": "2026-12-29T14:15:00+00:00",
-    "last": "2026-12-29T16:39:00+00:00"
+    "last": "2026-12-29T16:39:00+00:00",
+    "after_sha256": "128bdb5f672f0297f2b738b7b4dbb56cee291cdb08ced3fda65671bc669920c5"
   }
 }

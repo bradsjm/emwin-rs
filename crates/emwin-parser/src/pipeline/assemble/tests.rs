@@ -892,7 +892,7 @@ fn body_request_issues_are_appended_to_text_generic_output() {
         pil: None,
         title: None,
         body_request: Some(BodyContributionRequest {
-            text: "plain text".to_string(),
+            text: "TIME...MOT...LOC 2217Z 200DEG 39KT 4128 9568".to_string(),
             plan: crate::body::body_extraction_plan(&[crate::body::BodyExtractorId::TimeMotLoc]),
             reference_time: None,
             input_format: BodyInputFormat::PlainText,

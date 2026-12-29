@@ -5,7 +5,7 @@
 //! Catalog-resolved UGC areas and NWSLID stations must not produce false unknown-area or
 //! unresolved-station gaps.
 
-use emwin_parser::enrich_product;
+mod common;
 use emwin_parser::{
     ExtractionMetrics, ExtractionOutcome, FamilyExtractionMetrics, ProductParseIssue,
 };
@@ -13,7 +13,7 @@ use emwin_parser::{
 #[test]
 fn attached_corrections_match_their_source_headers() {
     let raw = b"399\nNZUS99 KBOU 280108\nSYNBOU\nMETAR KFNL 280056Z RMK AO2\nMETARCOR KDEN 280100Z NIL\nSPECICOR KAAA 280102Z 00000KT\nMETARKBBB 280103Z NIL\nMETAR KCCC COR 280104Z NIL";
-    let p = enrich_product("SYNBOU.TXT", raw);
+    let p = common::inline("SYNBOU.TXT", raw);
     let q = p.extraction_quality_with_source(raw);
     assert_eq!((q.metar_source_reports, q.metar_matched_reports), (5, 5));
     assert!(p.issues.is_empty());
@@ -29,7 +29,7 @@ fn attached_corrections_match_their_source_headers() {
 #[test]
 fn source_comparison_detects_absorbed_and_repeated_reports_even_with_equal_counts() {
     let raw=b"399\nNZUS99 KBOU 280108\nSYNBOU\n\nMETAR KFNL 280056Z RMK AO2\nMETAR KFNL 280056Z NIL\nSPECI KFNL 280056Z NIL=KABC 280100Z NIL=";
-    let mut p = enrich_product("SYNBOU.TXT", raw);
+    let mut p = common::inline("SYNBOU.TXT", raw);
     let complete = p.extraction_quality_with_source(raw);
     assert_eq!(
         (
@@ -77,7 +77,7 @@ fn unresolved_county_identifiers_count_even_in_tide_bulletins() {
         ("ZFPMLB", "FLC999", 1, 1),
     ] {
         let text = format!("SOUS42 KMLB 280100\n{afos}\n{areas}-280159-\nTIDE INFORMATION\n");
-        let q = enrich_product(&format!("{afos}.TXT"), text.as_bytes()).extraction_quality();
+        let q = common::inline(&format!("{afos}.TXT"), text.as_bytes()).extraction_quality();
         assert_eq!(
             (q.ugc_identifiers, q.unknown_ugc_identifiers),
             (total, unknown),
@@ -186,7 +186,7 @@ fn mixed_issue_totals_partition_source_contradictions_without_changing_outcomes(
 
 #[test]
 fn source_contradiction_partition_uses_exact_issue_codes() {
-    let mut enrichment = enrich_product("CLIDSM.txt", CLI_FIXTURE);
+    let mut enrichment = common::inline("CLIDSM.txt", CLI_FIXTURE);
     assert!(enrichment.issues.is_empty());
     for code in [
         "aag_temporal_conflict",
@@ -241,7 +241,7 @@ fn legacy_metrics_fields_default_partition_totals_to_zero() {
 
 #[test]
 fn classifies_clean_parsed_fixture() {
-    let enrichment = enrich_product("CLIDSM.txt", CLI_FIXTURE);
+    let enrichment = common::inline("CLIDSM.txt", CLI_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Parsed);
@@ -257,7 +257,7 @@ fn classifies_clean_parsed_fixture() {
 #[test]
 fn flood_product_without_a_forecast_point_has_no_unresolved_station() {
     let raw = b"395\nWGUS66 KEKA 272247\nFFAEKA\n\nCAZ103-104-106-280700-\n/O.NEW.KEKA.FA.A.0003.261228T1500Z-261229T0000Z/\n/00000.0.ER.000000T0000Z.000000T0000Z.000000T0000Z.OO/\n";
-    let enrichment = enrich_product("FFAEKA.txt", raw);
+    let enrichment = common::inline("FFAEKA.txt", raw);
     assert!(enrichment.issues.is_empty(), "{:?}", enrichment.issues);
     let quality = enrichment.extraction_quality();
     assert_eq!(quality.unresolved_stations, 0);
@@ -266,7 +266,7 @@ fn flood_product_without_a_forecast_point_has_no_unresolved_station() {
 
 #[test]
 fn river_cancellation_needs_no_storm_polygon() {
-    let enrichment = enrich_product("FLWCAE-1.txt", CANCELLATION_FIXTURE);
+    let enrichment = common::inline("FLWCAE-1.txt", CANCELLATION_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Partial);
@@ -282,7 +282,7 @@ fn river_cancellation_needs_no_storm_polygon() {
 #[test]
 fn hanford_local_dispatch_groups_resolve_names_without_geometry() {
     let raw = b"777\nFNUS86 KHNX 280611\nFWLHNX\n\nECCDA DISCUSSIONS\nNATIONAL WEATHER SERVICE SAN JOAQUIN VALLEY - HANFORD CA\n1011 PM PST SUN DEC 27 2026\n\nECC019-290015-\nMARIPOSA-\nDISCUSSION FOR MARIPOSA ECC DISPATCH\nECC021-290015-\nFRESNO-\nDISCUSSION FOR FRESNO ECC DISPATCH\nECC023-290015-\nVISALIA-\nDISCUSSION FOR VISALIA ECC DISPATCH\nECC025-290015-\nBAKERSFIELD-\nDISCUSSION FOR BAKERSFIELD ECC DISPATCH\nECC020-290015-\nYOSEMITE-\nDISCUSSION FOR YOSEMITE ECC DISPATCH\nECC022-290015-\nASH MOUNTAIN-\nDISCUSSION FOR ASH MOUNTAIN ECC DISPATCH\nECC026-290015-\nPORTERVILLE-\nDISCUSSION FOR PORTERVILLE ECC DISPATCH\n";
-    let enrichment = enrich_product("FWLHNX.TXT", raw);
+    let enrichment = common::inline("FWLHNX.TXT", raw);
     let keys = emwin_parser::summarize_product_v2(&enrichment).keys;
     assert!(keys.states.is_empty());
     assert_eq!(
@@ -306,7 +306,7 @@ fn fire_and_public_zone_metadata_follow_the_forecast_kind() {
     let forecast = |pil: &str, codes: &str| {
         let prefix = if pil == "FWF" { "FN" } else { "FP" };
         let raw = format!("000\n{prefix}US51 KCAR 271200\n{pil}CAR\n\n{codes}-281200-\n");
-        enrich_product(&format!("{pil}CAR.TXT"), raw.as_bytes())
+        common::inline(&format!("{pil}CAR.TXT"), raw.as_bytes())
     };
     let fw = forecast(
         "FWF",
@@ -343,7 +343,7 @@ fn fire_and_public_zone_metadata_follow_the_forecast_kind() {
 
 #[test]
 fn classifies_partial_unknown_ugc_fixture() {
-    let enrichment = enrich_product("RFWBOI.TXT", UNKNOWN_UGC_FIXTURE);
+    let enrichment = common::inline("RFWBOI.TXT", UNKNOWN_UGC_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Partial);
@@ -356,7 +356,7 @@ fn classifies_partial_unknown_ugc_fixture() {
 
 #[test]
 fn classifies_ero_unresolved_station_fixture() {
-    let enrichment = enrich_product("RBG94E.TXT", ERO_UNRESOLVED_FIXTURE);
+    let enrichment = common::inline("RBG94E.TXT", ERO_UNRESOLVED_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Partial);
@@ -369,7 +369,7 @@ fn classifies_ero_unresolved_station_fixture() {
 
 #[test]
 fn classifies_unstructured_fixture_from_catalog_policy() {
-    let enrichment = enrich_product("ADWBOX.TXT", UNSTRUCTURED_FIXTURE);
+    let enrichment = common::inline("ADWBOX.TXT", UNSTRUCTURED_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Unstructured);
@@ -379,7 +379,7 @@ fn classifies_unstructured_fixture_from_catalog_policy() {
 
 #[test]
 fn classifies_unsupported_fixture() {
-    let enrichment = enrich_product("SVRW11CN.TXT", UNSUPPORTED_FIXTURE);
+    let enrichment = common::inline("SVRW11CN.TXT", UNSUPPORTED_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Unsupported);
@@ -392,7 +392,7 @@ fn classifies_unsupported_fixture() {
 
 #[test]
 fn classifies_malformed_supported_family_fixture() {
-    let enrichment = enrich_product("LSRMAF.TXT", MALFORMED_FIXTURE);
+    let enrichment = common::inline("LSRMAF.TXT", MALFORMED_FIXTURE);
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Malformed);
@@ -402,7 +402,7 @@ fn classifies_malformed_supported_family_fixture() {
 
 #[test]
 fn classifies_unknown_payload() {
-    let enrichment = enrich_product("UNKNOWN.BIN", b"payload");
+    let enrichment = common::inline("UNKNOWN.BIN", b"payload");
     let quality = enrichment.extraction_quality();
 
     assert_eq!(quality.outcome, ExtractionOutcome::Unknown);
@@ -414,7 +414,7 @@ fn classifies_unknown_payload() {
 fn metrics_group_outcomes_by_bounded_family_and_totals() {
     let mut metrics = ExtractionMetrics::default();
     let mut record = |filename: &str, bytes: &[u8]| {
-        let enrichment = enrich_product(filename, bytes);
+        let enrichment = common::inline(filename, bytes);
         metrics.record(&enrichment.extraction_quality());
     };
     record("CLIDSM.txt", CLI_FIXTURE);
@@ -475,7 +475,7 @@ fn metrics_group_outcomes_by_bounded_family_and_totals() {
 
 #[test]
 fn active_storm_warnings_need_a_polygon_even_without_recognized_counties() {
-    let quality=enrich_product("SVROAX.TXT",b"000\nWUUS53 KOAX 051200\nSVROAX\n\nNEC001-051300-\n/O.NEW.KOAX.SV.W.0001.250305T1200Z-250305T1800Z/\n").extraction_quality();
+    let quality=common::inline("SVROAX.TXT",b"000\nWUUS53 KOAX 051200\nSVROAX\n\nNEC001-051300-\n/O.NEW.KOAX.SV.W.0001.250305T1200Z-250305T1800Z/\n").extraction_quality();
     assert_eq!(quality.required_geometry, 1);
     assert_eq!(quality.missing_required_geometry, 1);
     assert_eq!(quality.outcome, ExtractionOutcome::Partial);

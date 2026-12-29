@@ -124,7 +124,7 @@ fn storm_reports_preserve_coordinates_with_variable_spacing() {
     let text = include_str!("fixtures/products/specialized/lsr/LSR-LSRFWD.txt");
     for separator in [" ", "  ", "\t", "    "] {
         let sample = text.replace("N  96.30W", &format!("N{separator}96.30W"));
-        let product = emwin_parser::enrich_product("LSRFWD.TXT", sample.as_bytes());
+        let product = common::inline("LSRFWD.TXT", sample.as_bytes());
         let report = &product.parsed.as_ref().unwrap().as_lsr().unwrap().reports[0];
         assert!(product.issues.is_empty());
         assert_eq!((report.latitude, report.longitude), (32.02, -96.30));
@@ -148,7 +148,7 @@ fn observed_columns_precede_normals() {
     let product = emwin_parser::enrich_product("CLIDSM.TXT", missing.as_bytes());
     let report = &product.parsed.as_ref().unwrap().as_cli().unwrap().reports[0];
     assert!(report.temperature_maximum.is_none() && report.temperature_maximum_time.is_none());
-    assert_eq!(report.precip_year_inches, Some(0.));
+    assert_eq!(report.precip_year_inches, None);
 }
 
 #[test]

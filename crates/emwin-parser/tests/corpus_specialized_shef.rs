@@ -15,7 +15,7 @@ fn empty_water_reports_require_a_complete_comment_envelope() {
             "SRUS42 K{} 281232\n{id}\n:SHEF ENCODED {heading} WATER LEVEL DATA (NAVD88 DATUM)\n:SOURCE - USGS\n",
             &id[3..]
         );
-        let decode = |tail: &str| enrich_product("RRM.TXT", format!("{prefix}{tail}").as_bytes());
+        let decode = |tail: &str| common::inline("RRM.TXT", format!("{prefix}{tail}").as_bytes());
         let empty = decode("\n$$\n");
         assert_eq!(empty.family, Some("empty_hydrologic_report"));
         assert!(empty.issues.is_empty() && empty.parsed.is_none());
@@ -36,7 +36,7 @@ fn empty_water_reports_require_a_complete_comment_envelope() {
 
 #[test]
 fn rainfall_tables_keep_durations_trace_and_missing_values() {
-    let product=enrich_product("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nHighlands\nSouth 1H 3H 6H 12H 24H 48H 72H\nAbernathy RAWS ' 0 0 0 T T 0.19 0.21\nNotice...\nIgnored 1 1 1 1 1 1 1");
+    let product=common::inline("RRMSEW.TXT",b"SRUS46 KSEW 280513\nRRMSEW\nPrecipitation amounts in Western Washington\n  North Lowlands... 1H 3H 6H 12H 24H 48H 72H\nNooksack River MSG 0.00 T 0.12 0.15 1 1.3\nBroken MSG 0 0\nHighlands\nSouth 1H 3H 6H 12H 24H 48H 72H\nAbernathy RAWS ' 0 0 0 T T 0.19 0.21\nNotice...\nIgnored 1 1 1 1 1 1 1");
     let Some(ProductArtifact::Rainfall(r)) = product.parsed else {
         panic!("expected precipitation totals")
     };
@@ -103,7 +103,7 @@ fn creation_control_forms_are_checked_across_statements() {
         ".B TOP 1228 Z DH06/DC122825/HG\nSTN 1\n.END",
         ".B TOP 1228 Z DH06/HG\nSTN DC2207062560 1\n.END",
     ] {
-        let bad = enrich_product(
+        let bad = common::inline(
             "RRMSEW.TXT",
             format!("SRUS46 KSEW 280513\nRRMSEW\n{block}").as_bytes(),
         );
@@ -143,7 +143,7 @@ fn stale_ftp_series_is_not_dated_as_current() {
         rows[1].observed_at.as_deref(),
         Some("2022-07-06T00:00:00+00:00")
     );
-    let revised=enrich_product("RRMTUA.TXT",b"SRUS44 KTUA 280553\nRRMTUA\n.ER THCO2 20261228 Z DH06/DC12280552/HGIFZ/DIH1\n.E1 4.52 / 4.52 /\n.E1 4.51");
+    let revised=common::inline("RRMTUA.TXT",b"SRUS44 KTUA 280553\nRRMTUA\n.ER THCO2 20261228 Z DH06/DC12280552/HGIFZ/DIH1\n.E1 4.52 / 4.52 /\n.E1 4.51");
     assert!(revised.issues.is_empty());
     assert_eq!(
         revised.parsed.unwrap().as_shef().unwrap().observations[2]
@@ -155,7 +155,7 @@ fn stale_ftp_series_is_not_dated_as_current() {
 
 #[test]
 fn revised_series_preserves_station_clock_and_revision() {
-    let p=enrich_product("RRMDVN.TXT",b"SRUS43 KDVN 280222\nRRMDVN\n.ER BLVI4 20261227 Z DC202612280222/DUE/DQG/DH18/HTIFE/DIH6/\n.E1 4.9/4.8\n.E2 4.7\n.er DLDI4 20261227 Z DH18/HTIFE/DIH6/5.1");
+    let p=common::inline("RRMDVN.TXT",b"SRUS43 KDVN 280222\nRRMDVN\n.ER BLVI4 20261227 Z DC202612280222/DUE/DQG/DH18/HTIFE/DIH6/\n.E1 4.9/4.8\n.E2 4.7\n.er DLDI4 20261227 Z DH18/HTIFE/DIH6/5.1");
     assert!(p.issues.is_empty(), "{:?}", p.issues);
     let rows = &p.parsed.as_ref().unwrap().as_shef().unwrap().observations;
     assert_eq!(rows.len(), 4);
@@ -173,7 +173,7 @@ fn revised_series_preserves_station_clock_and_revision() {
 
 #[test]
 fn headwater_thresholds_and_stage_guidance_are_not_narrative() {
-    let p=enrich_product("FFHPA2.TXT",b"FOUS71 KRHA 280150\nFFHPA2\n.B RHA 261228 Z DH00/DC2612280130/DUE/PPHCF/PPTCF/PPQCF/PPKCF\nARHP1 2.0/2.0/2.2/2.8 :Archbald\n.END\n.E ARHP1 20261228 DC2612280150/DH03/HGIFX/DIH3/\n.E1 4.1/3.9");
+    let p=common::inline("FFHPA2.TXT",b"FOUS71 KRHA 280150\nFFHPA2\n.B RHA 261228 Z DH00/DC2612280130/DUE/PPHCF/PPTCF/PPQCF/PPKCF\nARHP1 2.0/2.0/2.2/2.8 :Archbald\n.END\n.E ARHP1 20261228 DC2612280150/DH03/HGIFX/DIH3/\n.E1 4.1/3.9");
     assert!(p.issues.is_empty(), "{:?}", p.issues);
     let rows = &p.parsed.as_ref().unwrap().as_shef().unwrap().observations;
     assert_eq!(rows.len(), 6);
@@ -184,14 +184,14 @@ fn headwater_thresholds_and_stage_guidance_are_not_narrative() {
         rows[5].observed_at.as_deref(),
         Some("2026-12-28T06:00:00+00:00")
     );
-    let narrative = enrich_product(
+    let narrative = common::inline(
         "FFHPA2.TXT",
         b"FOUS71 KRHA 280150\nFFHPA2\n.EXTENDED OUTLOOK...",
     );
     assert_eq!(narrative.family, Some("nws_text_product"));
     assert!(narrative.issues.is_empty() && narrative.parsed.is_none());
 
-    let revised = enrich_product(
+    let revised = common::inline(
         "FFHPA2.TXT",
         b"FOUS71 KRHA 280150\nFFHPA2\n.ER ARHP1 20261228 Z DH03/HGIFX/DIH3/4.1",
     );
@@ -205,7 +205,7 @@ fn headwater_thresholds_and_stage_guidance_are_not_narrative() {
 
 #[test]
 fn river_report_preserves_revisions_wind_and_missing_values() {
-    let p = enrich_product("RR3ACR.TXT", b"SRAK58 PACR 271915\nRR3ACR\n.AR AYSA2 20261227 Z DH1700/DC202612271700/TAIRZ 17/\n.A CCSA2 20261227 DH1900/DC2612271915/QRIRZZ -9999 :ICE\n.A JREA2 20261227 Z DH1900/US 4/UD 267/UP 5/\n");
+    let p = common::inline("RR3ACR.TXT", b"SRAK58 PACR 271915\nRR3ACR\n.AR AYSA2 20261227 Z DH1700/DC202612271700/TAIRZ 17/\n.A CCSA2 20261227 DH1900/DC2612271915/QRIRZZ -9999 :ICE\n.A JREA2 20261227 Z DH1900/US 4/UD 267/UP 5/\n");
     assert!(p.issues.is_empty(), "{:?}", p.issues);
     let obs = &p
         .parsed
@@ -307,7 +307,7 @@ fn shef_corpus_routes_to_structured_bulletins() {
 #[test]
 fn non_shef_rrm_body_keeps_generic_classification_and_ugc_body() {
     let body = b"000 \nSRUS43 KSEW 281758\nRRMSEW\nMiscellaneous Hydrologic Report\nNational Weather Service Seattle WA\nNYZ032-033-281900-\nPrecipitation amounts in Western Washington\n";
-    let enrichment = enrich_product("RRMSEW.TXT", body);
+    let enrichment = common::inline("RRMSEW.TXT", body);
     assert_eq!(enrichment.family, Some("nws_text_product"));
     assert_eq!(enrichment.title, Some("Miscellaneous Hydrologic Data"));
     assert!(enrichment.parsed.is_none());

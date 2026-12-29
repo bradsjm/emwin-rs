@@ -159,8 +159,11 @@ pub(super) fn classify_wmo_fd(
         |context| looks_like_fd_wmo_bulletin(context.filename, context.body_text),
         &FD_WMO_SPEC,
         |context| {
-            let reference_time =
-                require_reference_time(context.header.timestamp(context.source_reference_time))?;
+            let reference_time = require_reference_time(
+                context
+                    .source_reference_time
+                    .and_then(|t| context.header.timestamp(t)),
+            )?;
             parsed(
                 parse_fd_bulletin(
                     context.body_text,
@@ -287,10 +290,12 @@ pub(super) fn classify_wmo_dsm(
             parsed_with_issues(
                 parse_dsm_bulletin(
                     summary,
-                    context
-                        .header
-                        .timestamp(context.source_reference_time)
-                        .unwrap_or(context.source_reference_time),
+                    require_reference_time(
+                        context
+                            .source_reference_time
+                            .and_then(|t| context.header.timestamp(t))
+                            .or(context.source_reference_time),
+                    )?,
                 )
                 .ok_or(super::common::SupportedFamilyFailure::ParseFailure)?,
             )
@@ -416,8 +421,11 @@ pub(super) fn classify_wmo_cwa(
         |context| looks_like_cwa_text_product("", context.body_text),
         &CWA_WMO_SPEC,
         |context| {
-            let reference_time =
-                require_reference_time(context.header.timestamp(context.source_reference_time))?;
+            let reference_time = require_reference_time(
+                context
+                    .source_reference_time
+                    .and_then(|t| context.header.timestamp(t)),
+            )?;
             parsed(
                 parse_cwa_bulletin(context.body_text, reference_time)
                     .ok_or(super::common::SupportedFamilyFailure::ParseFailure)?,

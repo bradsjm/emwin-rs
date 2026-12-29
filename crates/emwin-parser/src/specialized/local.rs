@@ -1087,18 +1087,19 @@ fn parse_hourly_row(line: &str) -> Option<HourlyReport> {
     if tokens.len() < 7 {
         return None;
     }
-    // Clock times occupy three tokens while a missing time is one token.
-    let time_start = if tokens
-        .last()
-        .is_some_and(|token| matches!(*token, "AM" | "PM"))
-    {
-        // A clock time needs weekday, hour, and meridiem tokens.
-        if tokens.len() < 9 {
-            return None;
+    // Anchor measurements to an explicit missing marker or a weekday and clock.
+    let time_start = match tokens.as_slice() {
+        [prefix @ .., weekday, hour, "AM" | "PM"]
+            if prefix.len() >= 6
+                && weekday.parse::<chrono::Weekday>().is_ok()
+                && hour.bytes().all(|b| b.is_ascii_digit())
+                && hour.len() <= 2
+                && hour.parse::<u8>().is_ok_and(|n| (1..=12).contains(&n)) =>
+        {
+            prefix.len()
         }
-        tokens.len() - 3
-    } else {
-        tokens.len() - 1
+        [prefix @ .., marker] if missing(marker) => prefix.len(),
+        _ => return None,
     };
     // Values and station precede the printed time.
     let body = &tokens[..time_start];
@@ -1739,5 +1740,19 @@ $$
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].location, "WRIGHTSVILLE BCH-MERCER PIER");
         assert_eq!(rows[1].location, "MASONBORO ISLAND-SOUTH END");
+    }
+
+    #[test]
+    fn hourly_rows_require_explicit_time_or_missing_marker() {
+        assert!(super::parse_hourly_row("STATION 22 M M M 0.00 junk").is_none());
+        assert!(super::parse_hourly_row("STATION 22 M M M 0.00 0800").is_none());
+        assert!(super::parse_hourly_row("STATION 22 M M M 0.00 Mon 99 AM").is_none());
+        let missing = super::parse_hourly_row("STATION 22 M M M 0.00 MM").expect("missing marker");
+        assert_eq!(
+            (missing.hourly_precipitation, missing.time),
+            (Some(0.0), None)
+        );
+        let clock = super::parse_hourly_row("STATION 22 M M M 0.00 Mon 08 AM").expect("clock time");
+        assert_eq!(clock.time.as_deref(), Some("Mon 08 AM"));
     }
 }

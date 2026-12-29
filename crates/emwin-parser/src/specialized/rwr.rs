@@ -779,12 +779,15 @@ fn parse_rwr_row(line: &str, layout: CityLayout, terminal: bool) -> Result<Decod
         return Err("RWR row is missing a station".to_string());
     }
     let sky_raw = field(trimmed_end, sky, temp)?.trim();
-    let sky_weather = if is_missing_token(sky_raw) {
+    // A left-aligned token cut at EOF could still have a suffix.
+    let cut = |end| terminal && line.len() == trimmed_end.len() && line.len() < end;
+    // Require a complete sky field before publishing its text.
+    let sky_weather = if cut(temp) || is_missing_token(sky_raw) {
         None
     } else {
         Some(sky_raw.to_string())
     };
-    // Right-aligned numbers need their final digit, not the trailing padding.
+    // A right-aligned field must reach its final digit.
     let number = |start, end: usize| {
         if terminal && trimmed_end.len() < end.saturating_sub(1) {
             Ok("")
@@ -809,7 +812,8 @@ fn parse_rwr_row(line: &str, layout: CityLayout, terminal: bool) -> Result<Decod
         )
     };
     let wind_raw = field(trimmed_end, wind_start, pres)?.trim();
-    let wind = if is_missing_token(wind_raw) {
+    // Do not report the prefix of a speed or gust as a complete wind.
+    let wind = if cut(pres) || is_missing_token(wind_raw) {
         None
     } else {
         match parse_wind(wind_raw) {
@@ -1546,58 +1550,45 @@ $$";
     #[test]
     fn truncated_terminal_rows_keep_complete_city_fields_without_inference() {
         let header = "CITY           SKY/WX    TMP DP  RH WIND       PRES   REMARKS";
-        let cases = [
+        for (source, station, sky, temp, dew, rh) in [
             (
                 "STAMFORD         N/A     33  23  68 W2",
                 "STAMFORD",
                 None,
-                Some(33),
-                Some(23),
-                Some(68),
-                Some(("W", 2)),
+                33,
+                23,
+                68,
             ),
             (
                 "LAREDO         CLEAR     46  26  45 E6",
                 "LAREDO",
                 Some("CLEAR"),
-                Some(46),
-                Some(26),
-                Some(45),
-                Some(("E", 6)),
+                46,
+                26,
+                45,
             ),
-            (
-                "ALBUQUERQUE NM FAIR",
-                "ALBUQUERQUE NM",
-                Some("FAIR"),
-                None,
-                None,
-                None,
-                None,
-            ),
-        ];
-        for (source, station, sky, temp, dew, rh, wind) in cases {
-            let text = format!("{header}\n{source}");
-            let (bulletin, issues) = parse_rwr_bulletin(&text);
-            assert_eq!(issues.len(), 1, "{source}: {issues:?}");
+        ] {
+            let (bulletin, issues) = parse_rwr_bulletin(&format!("{header}\n{source}"));
+            assert_eq!(issues.len(), 1);
             assert_eq!(issues[0].code, "truncated_rwr_row");
-            let row = &bulletin.expect("truncated bulletin").sections[0].observations[0];
+            let row = &bulletin.unwrap().sections[0].observations[0];
             assert_eq!(row.station, station);
             assert_eq!(row.sky_weather.as_deref(), sky);
-            assert_eq!(row.temperature_f, temp);
-            assert_eq!(row.dewpoint_f, dew);
-            assert_eq!(row.relative_humidity_percent, rh);
             assert_eq!(
-                row.wind
-                    .as_ref()
-                    .map(|value| (value.direction.as_deref(), value.speed_mph)),
-                wind.map(|(direction, speed)| (Some(direction), Some(speed)))
+                (
+                    row.temperature_f,
+                    row.dewpoint_f,
+                    row.relative_humidity_percent
+                ),
+                (Some(temp), Some(dew), Some(rh))
             );
-            assert_eq!(row.pressure_inhg, None);
-            assert_eq!(row.remarks, None);
+            assert!(row.wind.is_none() && row.pressure_inhg.is_none() && row.remarks.is_none());
         }
-        let (empty, issues) = parse_rwr_bulletin(&format!("{header}\nPORT ISA"));
-        assert!(empty.is_none());
-        assert_eq!(issues[0].code, "truncated_rwr_row");
+        for tail in ["PORT ISA", "ALBUQUERQUE NM FAIR"] {
+            let (empty, issues) = parse_rwr_bulletin(&format!("{header}\n{tail}"));
+            assert!(empty.is_none());
+            assert_eq!(issues[0].code, "truncated_rwr_row");
+        }
         let partial_row = "STAMFORD         N/A     33  23  68 W2";
         let split_text = format!("{header}\n{}", &partial_row[..26]);
         let (bulletin, issues) = parse_rwr_bulletin(&split_text);

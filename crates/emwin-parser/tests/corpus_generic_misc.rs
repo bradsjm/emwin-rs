@@ -250,7 +250,7 @@ fn duplicate_dispatch_codes_have_the_same_diagnostics_as_counties() {
             "vtec_segment_duplicate_ugc_code",
         ),
     ] {
-        let p = emwin_parser::enrich_product(
+        let p = common::inline(
             "HNX.TXT",
             format!("{header}\nECC019-019-280900-\n{body}$$\n").as_bytes(),
         );

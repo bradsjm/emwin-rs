@@ -298,12 +298,11 @@ fn parse_hml_value(value: Option<&str>) -> Result<Option<f64>, ()> {
     let Some(value) = value.map(str::trim).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
-    // Published HydroXML missing sentinels are not numeric observations.
-    if matches!(value, "-999" | "-9999") {
+    // Account for sentinel values printed with decimal positions.
+    let parsed = value.parse::<f64>().map_err(|_| ())?;
+    if matches!(parsed, -999.0 | -9999.0) {
         return Ok(None);
     }
-    // Any other non-numeric or non-finite value rejects the row.
-    let parsed = value.parse::<f64>().map_err(|_| ())?;
     parsed.is_finite().then_some(Some(parsed)).ok_or(())
 }
 
@@ -397,6 +396,14 @@ mod tests {
         assert_eq!(series.rows[0].secondary, None);
         assert_eq!(series.rows[1].primary, Some(0.0));
         assert_eq!(series.rows[1].secondary, None);
+    }
+
+    #[test]
+    fn missing_values_are_numeric_sentinels() {
+        for token in ["-999.0", "-9999.00"] {
+            assert_eq!(super::parse_hml_value(Some(token)), Ok(None));
+        }
+        assert_eq!(super::parse_hml_value(Some("-999.1")), Ok(Some(-999.1)));
     }
 
     #[test]

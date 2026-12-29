@@ -35,7 +35,7 @@ pub(super) struct TextClassificationContext<'a> {
     /// Timestamp resolved from the WMO header against the source reference instant.
     pub(super) reference_time: Option<DateTime<Utc>>,
     /// Source reference instant supplied by the caller.
-    pub(super) source_reference_time: DateTime<Utc>,
+    pub(super) source_reference_time: Option<DateTime<Utc>>,
 }
 
 impl<'a> TextClassificationContext<'a> {
@@ -54,7 +54,9 @@ impl<'a> TextClassificationContext<'a> {
             body_plan: body_extraction_plan_for_policy(policy),
             policy,
             bbb_kind: header_enrichment.bbb_kind,
-            reference_time: header.timestamp(envelope.source_reference_time),
+            reference_time: envelope
+                .source_reference_time
+                .and_then(|t| header.timestamp(t)),
             source_reference_time: envelope.source_reference_time,
             header,
             body_text,
@@ -80,7 +82,7 @@ pub(super) struct WmoClassificationContext<'a> {
     /// Conditioned body text after header removal.
     pub(super) body_text: &'a str,
     /// Source reference instant supplied by the caller.
-    pub(super) source_reference_time: DateTime<Utc>,
+    pub(super) source_reference_time: Option<DateTime<Utc>>,
 }
 
 impl<'a> WmoClassificationContext<'a> {

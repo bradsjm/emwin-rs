@@ -1,7 +1,7 @@
 //! Parsing for SPC convective and fire weather outlook point products.
 
-use crate::LatLonPolygon;
 use crate::geo::{LongitudeHemisphere, decode_packed_longitude, valid_geo_coordinate};
+use crate::{LatLonPolygon, ProductParseIssue};
 use chrono::{DateTime, TimeDelta, Utc};
 use regex::Regex;
 use serde::Serialize;
@@ -71,7 +71,7 @@ pub(crate) fn parse_spc_outlook_bulletin(
     text: &str,
     afos: Option<&str>,
     reference: DateTime<Utc>,
-) -> Option<SpcOutlookBulletin> {
+) -> Option<(SpcOutlookBulletin, Vec<ProductParseIssue>)> {
     let normalized = text.replace('\r', "");
     let compact = normalized.trim().to_string();
     let afos = afos?;
@@ -104,7 +104,10 @@ pub(crate) fn parse_spc_outlook_bulletin(
         (start < end).then_some((start, end))
     });
 
-    let areas = parse_outlook_areas(&compact, &product_days);
+    // Report day conflicts even in areal outlines that do not require polygons.
+    let mut issues = Vec::new();
+    // Area claims depend on the most recent section and the product day range.
+    let areas = parse_outlook_areas(&compact, &product_days, &mut issues);
     let mut days: Vec<SpcOutlookDay> = product_days
         .iter()
         .enumerate()
@@ -181,12 +184,15 @@ pub(crate) fn parse_spc_outlook_bulletin(
         return None;
     }
 
-    Some(SpcOutlookBulletin {
-        product_kind,
-        format,
-        days,
-        raw: compact,
-    })
+    Some((
+        SpcOutlookBulletin {
+            product_kind,
+            format,
+            days,
+            raw: compact,
+        },
+        issues,
+    ))
 }
 
 /// Compare planar coverage only for nested forecasts on the same domain.
@@ -215,7 +221,21 @@ fn day_numbers_for_afos(afos: &str) -> Option<Vec<u8>> {
     })
 }
 
-fn parse_outlook_areas(text: &str, product_days: &[u8]) -> Vec<AttributedArea> {
+/// Bind contours to their declared days without substituting a default for a damaged marker.
+fn parse_outlook_areas(
+    text: &str,
+    product_days: &[u8],
+    issues: &mut Vec<ProductParseIssue>,
+) -> Vec<AttributedArea> {
+    // Identify the conflicting declaration rather than every dependent coordinate.
+    let reject = |line: &str| {
+        ProductParseIssue::new(
+            "spc_parse",
+            "invalid_spc_day",
+            "Outlook day range is invalid or conflicts with the product.",
+            Some(line.to_owned()),
+        )
+    };
     let lines: Vec<&str> = text.lines().collect();
     let mut areas = Vec::new();
     let mut category = None::<String>;
@@ -239,14 +259,12 @@ fn parse_outlook_areas(text: &str, product_days: &[u8]) -> Vec<AttributedArea> {
             continue;
         }
         if let Some(captures) = SECTION_DAY_RE.captures(line) {
-            if let Some(days) = capture_day_range(&captures) {
-                let allowed: Vec<u8> = days
-                    .into_iter()
-                    .filter(|day| product_days.contains(day))
-                    .collect();
-                if !allowed.is_empty() {
-                    section_days = allowed;
-                }
+            // Invalid or disjoint headers cancel the preceding section scope.
+            section_days = capture_day_range(&captures)
+                .filter(|days| days.iter().all(|day| product_days.contains(day)))
+                .unwrap_or_default();
+            if section_days.is_empty() {
+                issues.push(reject(line));
             }
             index += 1;
             continue;
@@ -281,14 +299,18 @@ fn parse_outlook_areas(text: &str, product_days: &[u8]) -> Vec<AttributedArea> {
             index += 1;
         }
 
-        let target_days = marker_days
-            .unwrap_or_else(|| section_days.clone())
-            .into_iter()
-            .filter(|day| product_days.contains(day))
-            .collect::<Vec<_>>();
-        if target_days.is_empty() {
+        // An explicit day overrides a previous section in older multiday lists.
+        let target_days = if let Some(days) = marker_days {
+            if days.is_empty() || !days.iter().all(|day| product_days.contains(day)) {
+                issues.push(reject(line));
+                continue;
+            }
+            days
+        } else if section_days.is_empty() {
             continue;
-        }
+        } else {
+            section_days.clone()
+        };
         areas.push(AttributedArea {
             days: target_days,
             tokens: raw_tokens,
@@ -307,7 +329,7 @@ fn parse_area_start_line<'a>(
     let mut rest = line.trim_start();
     let mut marker_days = None;
     if let Some(captures) = DAY_MARKER_RE.captures(rest) {
-        marker_days = capture_day_range(&captures);
+        marker_days = Some(capture_day_range(&captures).unwrap_or_default());
         if let Some(matched) = captures.get(0) {
             rest = rest[matched.end()..].trim_start();
         }
@@ -337,8 +359,7 @@ fn capture_day_range(captures: &regex::Captures<'_>) -> Option<Vec<u8>> {
     let start: u8 = captures.name("start")?.as_str().parse().ok()?;
     let end: u8 = captures
         .name("end")
-        .and_then(|value| value.as_str().parse().ok())
-        .unwrap_or(start);
+        .map_or(Some(start), |value| value.as_str().parse().ok())?;
     if start == 0 || end < start || end > 8 {
         return None;
     }
@@ -487,12 +508,12 @@ static CATEGORY_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static SECTION_DAY_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bOUTLOOK\s+POINTS\s+DAY\s+(?P<start>[1-8])(?:\s*-\s*(?P<end>[1-8]))?\b")
+    Regex::new(r"(?i)\bOUTLOOK\s+POINTS\s+DAY\s+(?P<start>[0-9]+)(?:\s*-\s*(?P<end>[0-9]+))?\b")
         .expect("valid spc section day regex")
 });
 
 static DAY_MARKER_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^D(?P<start>[1-8])(?:\s*-\s*(?P<end>[1-8]))?\b")
+    Regex::new(r"(?i)^D(?P<start>[0-9]+)(?:\s*-\s*(?P<end>[0-9]+))?\b")
         .expect("valid spc day marker regex")
 });
 
@@ -511,6 +532,7 @@ mod tests {
         afos: Option<&str>,
     ) -> Option<super::SpcOutlookBulletin> {
         super::parse_spc_outlook_bulletin(text, afos, "2026-03-05T00:00:00Z".parse().unwrap())
+            .map(|(bulletin, _)| bulletin)
     }
 
     #[test]
@@ -729,6 +751,19 @@ D4 31157884 31158198 31138344 31508575 32588739 35008750 36328508 37038175 38187
         assert!(!bulletin.days[0].outlooks[0].boundary_closures.is_empty());
         for area in &bulletin.days[0].outlooks[1..] {
             assert!(area.polygons.is_empty(), "area={area:?}");
+        }
+    }
+
+    #[test]
+    fn invalid_day_claims_never_inherit_the_product_range() {
+        for marker in ["D8-4 0.15", "D4-9 0.15", "OUTLOOK POINTS DAY 8-4\n0.15"] {
+            let text = format!("... ANY SEVERE ...\n{marker} 29618978 29419135 29289452 29618978");
+            let mut issues = Vec::new();
+            assert!(
+                super::parse_outlook_areas(&text, &[4, 5, 6, 7, 8], &mut issues).is_empty(),
+                "{marker}"
+            );
+            assert_eq!(issues[0].code, "invalid_spc_day");
         }
     }
 

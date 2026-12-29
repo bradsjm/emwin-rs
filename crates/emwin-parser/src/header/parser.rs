@@ -173,7 +173,8 @@ pub enum ParserError {
 /// Returns an error when the conditioned text is empty, the WMO line is malformed, or the AFOS
 /// line cannot be recovered.
 pub fn parse_text_product(bytes: &[u8]) -> Result<TextProductHeader, ParserError> {
-    let conditioned = condition_text_bytes(bytes)?;
+    // Standalone callers use the same framing as the staged pipeline.
+    let conditioned = condition_text_bytes(&crate::pipeline::normalize_text_bytes(bytes))?;
     Ok(parse_text_product_conditioned_ref(&conditioned)?
         .header
         .to_owned())
@@ -265,14 +266,8 @@ fn parse_afos(text: &str) -> Result<&str, ParserError> {
 /// The parser insists on this step so every downstream routine can assume a stable line layout and
 /// borrow slices from the same owned buffer.
 fn condition_text(input: &str) -> Result<String, ParserError> {
-    let mut sanitized = String::with_capacity(input.len() + 5);
-    for ch in input.chars() {
-        if ch != '\r' && ch != '\0' {
-            sanitized.push(ch);
-        }
-    }
-
-    let mut text = sanitized.trim();
+    // The pipeline has already handled line breaks and terminal padding.
+    let mut text = input.trim();
     if text.is_empty() {
         return Err(ParserError::EmptyInput);
     }
@@ -506,10 +501,9 @@ mod tests {
     }
 
     #[test]
-    fn null_bytes_are_removed_before_parse() {
+    fn embedded_null_does_not_create_a_valid_pil() {
         let text = fixture("FXUS61 KBOX 022101", "AFD\0BOX", "body");
-        let parsed = parse_text_product(text.as_bytes()).expect("null bytes should be removed");
-        assert_eq!(parsed.afos, "AFDBOX");
+        assert!(parse_text_product(text.as_bytes()).is_err());
     }
 
     #[test]
@@ -643,9 +637,8 @@ mod tests {
 
     #[test]
     fn condition_text_strips_controls_and_inserts_ldm() {
-        let conditioned =
-            condition_text("\u{1}ignore me\nFXUS61 KBOX 022101\nAFDBOX\nbody\r\n\u{3}\0")
-                .expect("conditioning should succeed");
+        let conditioned = condition_text("\u{1}ignore me\nFXUS61 KBOX 022101\nAFDBOX\nbody\n\u{3}")
+            .expect("conditioning should succeed");
 
         assert_eq!(conditioned, "000 \nFXUS61 KBOX 022101\nAFDBOX\nbody\n");
     }

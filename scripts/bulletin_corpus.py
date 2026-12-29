@@ -34,7 +34,7 @@ def captures(source):
                 continue
             data = sidecar.with_suffix(Path(name).suffix).read_bytes()
             if len(data) != meta['size'] or digest(data) != meta.get('content_sha256', digest(data)):
-                raise ValueError(f'payload mismatch: {sidecar}')
+                raise ValueError(f'Payload size or SHA-256 mismatch: {sidecar}')
             yield name, datetime.fromtimestamp(meta['timestamp_utc'], UTC), data
     else:
         with ZipFile(source) as archive:
@@ -47,7 +47,7 @@ def captures(source):
                         member, = inner.infolist()
                         name, data = member.filename, inner.read(member)
                 if Path(name).suffix.lower() not in ('.txt', '.wmo'):
-                    raise ValueError(f'not a text bulletin: {name}')
+                    raise ValueError(f'Unsupported file extension (expected .txt or .wmo): {name}')
                 yield name, datetime.strptime(stamp, '%Y%m%d%H%M%S').replace(tzinfo=UTC), data
 
 
@@ -62,7 +62,7 @@ def seal(source, output, origin):
             if sha not in pack.namelist():
                 pack.writestr(sha, data)
         if not inputs:
-            raise ValueError('empty capture')
+            raise ValueError('Capture contains no .txt or .wmo bulletins.')
         pack.writestr('manifest.json', json.dumps(inputs, indent=2))
     print(output, len(inputs), digest(output.read_bytes()))
 
@@ -74,7 +74,7 @@ def cases(pack):
             manifest = json.loads(archive.read('manifest.json'))
             expected = {'manifest.json'} | {m['sha256'] for m in manifest.values()}
             if sorted(expected) != sorted(archive.namelist()):
-                raise ValueError('pack inventory mismatch')
+                raise ValueError('Pack entries do not match manifest.json.')
             for key, meta in manifest.items():
                 yield key, meta, archive.read(meta['sha256'])
     else:
@@ -82,7 +82,7 @@ def cases(pack):
         manifest = json.loads((FIXTURES / 'manifest.json').read_bytes())
         actual = {p.relative_to(root).as_posix() for p in root.rglob('*') if p.is_file()}
         if actual != manifest.keys():
-            raise ValueError(f'fixture inventory mismatch: {sorted(actual ^ manifest.keys())}')
+            raise ValueError(f'Fixture files do not match manifest.json: {sorted(actual ^ manifest.keys())}')
         for key, meta in manifest.items():
             yield key, meta, (root / key).read_bytes()
 
@@ -94,7 +94,7 @@ def replay(binary, pack):
         stream = bytearray()
         for key, meta, data in batch:
             if digest(data) != meta['sha256'] or not meta['source']:
-                raise ValueError(f'bad digest or source: {key}')
+                raise ValueError(f'SHA-256 mismatch or missing source in manifest: {key}')
             stream.extend(json.dumps([meta['filename'], meta['reference_time'], len(data)]).encode())
             stream.extend(b'\n')
             stream.extend(data)
@@ -139,7 +139,7 @@ def main():
     start = time.monotonic()
     results = dict(replay(args.binary, args.pack))
     if not results:
-        raise ValueError('empty corpus')
+        raise ValueError('Corpus contains no bulletin cases.')
     print(len(results), Counter(row['quality']['outcome'] for row in results.values()),
           f'{time.monotonic() - start:.2f}s')
     if args.command == 'candidate':
@@ -154,7 +154,7 @@ def main():
             print(diff)
             changed += 1
         if changed:
-            sys.exit(f'{changed} differences')
+            sys.exit(f"{changed} unapproved {'difference' if changed == 1 else 'differences'}")
 
 
 if __name__ == '__main__':

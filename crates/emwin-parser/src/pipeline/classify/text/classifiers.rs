@@ -38,8 +38,8 @@ use super::guards::*;
 use super::specs::{
     CF6_TEXT_SPEC, CWA_TEXT_SPEC, DSM_TEXT_SPEC, ERO_TEXT_SPEC, FD_TEXT_SPEC, HML_TEXT_SPEC,
     LOCAL_TEXT_SPEC, LSR_TEXT_SPEC, MCD_TEXT_SPEC, METAR_TEXT_SPEC, MOS_TEXT_SPEC, PIREP_TEXT_SPEC,
-    RWR_TEXT_SPEC, SHEF_TEXT_SPEC, SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC, TAF_TEXT_SPEC,
-    WWP_TEXT_SPEC,
+    RWR_TEXT_SPEC, SAW_TEXT_SPEC, SHEF_TEXT_SPEC, SIGMET_TEXT_SPEC, SPC_OUTLOOK_TEXT_SPEC,
+    TAF_TEXT_SPEC, WWP_TEXT_SPEC,
 };
 
 pub(crate) fn classify_text_fd(
@@ -361,26 +361,32 @@ pub(crate) fn classify_text_cf6(
 pub(crate) fn classify_text_saw(
     context: &TextClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
-    if !matches_routed_text_family(
+    classify_supported_text(
         context,
         TextProductRouting::Saw,
         looks_like_saw_text_product,
-    ) {
-        return None;
-    }
-    let bulletin = parse_saw_bulletin(
-        context.body_text,
-        Some(context.header.afos.as_str()),
-        context.reference_time?,
-    )?;
-    Some(ClassificationCandidate::Saw(SawCandidate {
-        header: context.header.clone(),
-        pil: context.pil.clone(),
-        bbb_kind: context.bbb_kind,
-        body_request: context.body_request(),
-        bulletin,
-        issues: Vec::new(),
-    }))
+        &SAW_TEXT_SPEC,
+        |context| {
+            parsed(
+                parse_saw_bulletin(
+                    context.body_text,
+                    Some(&context.header.afos),
+                    require_reference_time(context.reference_time)?,
+                )
+                .ok_or(SupportedFamilyFailure::ParseFailure)?,
+            )
+        },
+        |parts, bulletin, issues| {
+            ClassificationCandidate::Saw(SawCandidate {
+                header: parts.header,
+                pil: parts.pil,
+                bbb_kind: parts.bbb_kind,
+                body_request: parts.body_request,
+                bulletin,
+                issues,
+            })
+        },
+    )
 }
 
 pub(crate) fn classify_text_sel(
@@ -424,9 +430,9 @@ pub(crate) fn classify_text_dsm(
             parsed_with_issues(
                 parse_dsm_bulletin(
                     summary,
-                    context
-                        .reference_time
-                        .unwrap_or(context.source_reference_time),
+                    require_reference_time(
+                        context.reference_time.or(context.source_reference_time),
+                    )?,
                 )
                 .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
@@ -581,24 +587,24 @@ pub(crate) fn classify_text_spc_outlook(
         looks_like_spc_outlook_text_product,
         &SPC_OUTLOOK_TEXT_SPEC,
         |context| {
-            parsed(
+            parsed_with_issues(
                 parse_spc_outlook_bulletin(
                     context.body_text,
                     Some(context.header.afos.as_str()),
-                    context
-                        .reference_time
-                        .unwrap_or(context.source_reference_time),
+                    require_reference_time(
+                        context.reference_time.or(context.source_reference_time),
+                    )?,
                 )
                 .ok_or(SupportedFamilyFailure::ParseFailure)?,
             )
         },
-        |parts, bulletin, _issues| {
+        |parts, bulletin, issues| {
             ClassificationCandidate::SpcOutlook(SpcOutlookCandidate {
                 header: parts.header,
                 pil: parts.pil,
                 bbb_kind: parts.bbb_kind,
                 body_request: parts.body_request,
-                issues: bulletin
+                issues: issues.into_iter().chain(bulletin
                     .days
                     .iter()
                     .flat_map(|day| {
@@ -619,7 +625,7 @@ pub(crate) fn classify_text_spc_outlook(
                                     None,
                                 )
                             })
-                    })
+                    }))
                     .collect(),
                 bulletin,
             })
@@ -861,9 +867,13 @@ pub(crate) fn classify_text_shef(
         return None;
     }
     let title = context.title.unwrap_or(SHEF_TEXT_SPEC.title);
-    let reference_time = context
-        .reference_time
-        .unwrap_or(context.source_reference_time);
+    // Relative SHEF controls require a source calendar.
+    let Some(reference_time) = context.reference_time.or(context.source_reference_time) else {
+        return Some(super::super::common::text_missing_reference_time(
+            context,
+            &SHEF_TEXT_SPEC,
+        ));
+    };
     let (bulletin, issues) = parse_shef_bulletin(context.body_text, reference_time);
     match bulletin {
         Some(bulletin) => Some(ClassificationCandidate::Shef(ShefCandidate {

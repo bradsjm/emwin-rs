@@ -162,13 +162,9 @@ impl TafClock {
     fn from_issue_time(issue_time: &str) -> Option<Self> {
         // Ignore the optional UTC suffix before reading fixed-width digits.
         let digits = issue_time.trim_end_matches('Z');
-        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        // Day and hour are the only components required by legacy groups.
-        let day = digits[..2].parse::<u32>().ok()?;
-        let hour = digits[2..4].parse::<u32>().ok()?;
-        (1..=31).contains(&day).then_some(Self { day, hour })
+        // Shared validation rejects invalid days, hours and minutes.
+        let (day, hour, _minute) = super::parse_day_hour_minute(digits, false)?;
+        Some(Self { day, hour })
     }
 
     /// Resolves a legacy hour to its day relative to the issue hour.
@@ -200,7 +196,7 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<Product
         .map(str::trim)
         .filter(|chunk| !chunk.is_empty())
     {
-        match parse_taf_report(chunk, &mut inherited_preamble) {
+        match parse_taf_report(chunk, &mut inherited_preamble, &mut issues) {
             Some(report) => reports.push(report),
             None => issues.push(ProductParseIssue::new(
                 "taf_parse",
@@ -237,7 +233,11 @@ pub(crate) fn parse_taf_bulletin(text: &str) -> Option<(TafBulletin, Vec<Product
 }
 
 /// Preserve the collective prefix even when the first station report is damaged.
-fn parse_taf_report(chunk: &str, inherited_preamble: &mut Option<Preamble>) -> Option<TafReport> {
+fn parse_taf_report(
+    chunk: &str,
+    inherited_preamble: &mut Option<Preamble>,
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<TafReport> {
     // Remove a duplicate bulletin marker line before parsing the prefix.
     let stripped = strip_leading_marker_line(chunk);
     // A failed prefix parse must not consume the station token.
@@ -292,6 +292,12 @@ fn parse_taf_report(chunk: &str, inherited_preamble: &mut Option<Preamble>) -> O
             } else if let Some((from, to)) = parse_compact_validity_range(candidate) {
                 input = rest;
                 (Some(from), Some(to))
+            } else if candidate.as_bytes().get(4) == Some(&b'/')
+                && candidate[..4].bytes().all(|b| b.is_ascii_digit())
+                || (candidate.len() == 6 && candidate.bytes().all(|b| b.is_ascii_digit()))
+            {
+                // A damaged validity field is not a missing field or weather condition.
+                return None;
             } else {
                 (None, None)
             }
@@ -307,7 +313,7 @@ fn parse_taf_report(chunk: &str, inherited_preamble: &mut Option<Preamble>) -> O
     let (initial_conditions, groups) = if nil {
         (TafConditions::default(), Vec::new())
     } else {
-        parse_forecast_groups(remainder, TafClock::from_issue_time(issue_time))
+        parse_forecast_groups(remainder, TafClock::from_issue_time(issue_time), issues)
     };
     Some(TafReport {
         station: station.to_string(),
@@ -431,6 +437,7 @@ fn parse_taf_prefix(input: &mut &str) -> Option<Preamble> {
 fn parse_forecast_groups(
     remainder: &str,
     clock: Option<TafClock>,
+    issues: &mut Vec<ProductParseIssue>,
 ) -> (TafConditions, Vec<TafForecastGroup>) {
     if remainder.is_empty() {
         return (TafConditions::default(), Vec::new());
@@ -488,14 +495,26 @@ fn parse_forecast_groups(
         index += 1;
     }
 
-    let initial = merged_segments
-        .first()
-        .map(|tokens| parse_conditions(tokens))
+    // A leading change group has no unconditional conditions.
+    let mut segments = merged_segments.into_iter().peekable();
+    // Parse an initial group only when the first segment is not time-qualified.
+    let initial = segments
+        .next_if(|s| !is_group_marker(s[0]))
+        .map(|s| parse_conditions(&s))
         .unwrap_or_default();
-    let groups = merged_segments
-        .into_iter()
-        .skip(1)
-        .filter_map(|segment| parse_group(&segment, clock))
+    // A malformed change does not invalidate adjacent independent groups.
+    let groups = segments
+        .filter_map(|segment| {
+            parse_group(&segment, clock).or_else(|| {
+                issues.push(ProductParseIssue::new(
+                    "taf_parse",
+                    "invalid_taf_group",
+                    "Cannot parse forecast change group.",
+                    Some(segment.join(" ")),
+                ));
+                None
+            })
+        })
         .collect();
 
     (initial, groups)
@@ -506,15 +525,8 @@ fn parse_group_validity(token: &str, clock: Option<TafClock>) -> Option<(String,
     if let Some((from, to)) = parse_validity_range(token) {
         return Some((from.to_string(), to.to_string()));
     }
-    if token.len() != 4 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
     // Legacy four-digit groups encode start and end hours only.
-    let start_hour = token[..2].parse::<u32>().ok()?;
-    let end_hour = token[2..].parse::<u32>().ok()?;
-    if start_hour > 23 || end_hour > 24 {
-        return None;
-    }
+    let (start_hour, end_hour) = super::parse_hour_pair(token)?;
     // The issue clock anchors both days for compact hour-only groups.
     let clock = clock?;
     let (start_day, start_hour) = clock.resolve_hour(start_hour);
@@ -542,20 +554,19 @@ fn next_day(day: u32) -> u32 {
 
 /// Resolves an FM group prefix in modern `DDHHMM` or legacy `HHMM` form.
 fn parse_fm_validity(from: &str, clock: Option<TafClock>) -> Option<String> {
+    // FM validity fields must contain ASCII digits only.
     if !from.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     match from.len() {
-        // Modern FM groups already carry day, hour and minute.
-        6 => Some(from.to_string()),
+        // Modern FM groups carry a validated day, hour and minute.
+        6 => super::parse_day_hour_minute(from, false).map(|_| from.to_string()),
         4 => {
             // Legacy FM groups carry clock time only and need the issue day.
-            let hour = from[..2].parse::<u32>().ok()?;
-            let minute = from[2..].parse::<u32>().ok()?;
-            if hour > 23 || minute > 59 {
-                return None;
-            }
+            let (hour, _minute) = super::parse_hour_minute(from, false)?;
+            // The issue clock anchors the resolved day.
             let clock = clock?;
+            // Resolve the legacy hour against the issue day.
             let (day, _) = clock.resolve_hour(hour);
             Some(format!("{day:02}{from}"))
         }
@@ -741,13 +752,16 @@ fn parse_sky_condition(token: &str) -> Option<TafSkyCondition> {
     })
 }
 
+/// Recognize weather tokens without absorbing malformed visibility.
 fn is_weather_token(token: &str) -> bool {
+    // Trim intensity prefixes before checking the weather code.
     let trimmed = token.trim_matches('+').trim_matches('-');
     trimmed.len() >= 2
         && trimmed.len() <= 8
         && trimmed.chars().all(|ch| ch.is_ascii_uppercase())
         && !matches!(trimmed, "RMK" | "AMD" | "COR" | "TX" | "TN" | "QNH")
         && !trimmed.starts_with("QNH")
+        && !trimmed.ends_with("SM")
 }
 
 fn next_token<'a>(input: &mut &'a str) -> Option<&'a str> {
@@ -772,33 +786,31 @@ pub(super) fn is_station_token(token: &str) -> bool {
 
 /// Recognize an issue time before a forecast validity range.
 pub(super) fn is_issue_time_token(token: &str) -> bool {
+    // The optional UTC suffix must be the only trailing character.
     let digits = token.strip_suffix('Z').unwrap_or(token);
-    (token.len() == 6 || token.len() == 7)
-        && digits.len() == 6
-        && digits.chars().all(|ch| ch.is_ascii_digit())
+    // Coded issue times use valid day, hour and minute bounds.
+    (token.len() == 6 || token.len() == 7) && super::parse_day_hour_minute(digits, false).is_some()
 }
 
 /// Split the day and hour bounds of a modern forecast.
 pub(super) fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
+    // Both bounds must contain a slash-separated day and hour.
     let (valid_from, valid_to) = token.split_once('/')?;
-    (valid_from.len() == 4
-        && valid_to.len() == 4
-        && valid_from.chars().all(|ch| ch.is_ascii_digit())
-        && valid_to.chars().all(|ch| ch.is_ascii_digit()))
+    // The start bound rejects hour 24 while the end bound accepts it.
+    (super::parse_day_hour(valid_from, false).is_some()
+        && super::parse_day_hour(valid_to, true).is_some())
     .then_some((valid_from, valid_to))
 }
 
 /// Parses the legacy six-digit `DDHHhh` validity token into `DDHH/DDHH` bounds.
-fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
-    if token.len() != 6 || !token.bytes().all(|byte| byte.is_ascii_digit()) {
+pub(super) fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
+    if token.len() != 6 || !token.is_ascii() {
         return None;
     }
-    let start_day = token[..2].parse::<u32>().ok()?;
-    let start_hour = token[2..4].parse::<u32>().ok()?;
-    let end_hour = token[4..6].parse::<u32>().ok()?;
-    if !(1..=31).contains(&start_day) || start_hour > 23 || end_hour > 24 {
-        return None;
-    }
+    // The first four digits carry the start day and hour.
+    let (start_day, start_hour) = super::parse_day_hour(&token[..4], false)?;
+    // The end hour uses the shared boundary validation.
+    let (_start_hour, end_hour) = super::parse_hour_pair(&token[2..])?;
     Some(legacy_hours(start_day, start_hour, end_hour))
 }
 
@@ -1044,5 +1056,78 @@ mod tests {
         assert_eq!(taf.issue_time, "010021");
         assert!(taf.amendment);
         assert_eq!(taf.groups[0].valid_from.as_deref(), Some("0104"));
+    }
+
+    #[test]
+    fn rejects_invalid_taf_clocks_and_fm_groups() {
+        for issue in ["000000Z", "320000Z", "282400Z", "280060Z", "28000Z"] {
+            let text = format!("TAF KDSM {issue} 0906/1012 28012KT P6SM FEW250");
+            assert!(parse_taf_bulletin(&text).is_none(), "{issue}");
+        }
+        for validity in [
+            "0006/1012",
+            "3206/1012",
+            "2824/3000",
+            "2806/1025",
+            "2806/1024X",
+        ] {
+            assert!(
+                super::parse_validity_range(validity).is_none(),
+                "{validity}"
+            );
+        }
+        assert_eq!(
+            super::parse_validity_range("3112/0124"),
+            Some(("3112", "0124"))
+        );
+        for fm in [
+            "FM000000", "FM320000", "FM012400", "FM012360", "FM2460", "FM2400",
+        ] {
+            let text =
+                format!("TAF KDSM 010000Z 0100/0124 28012KT P6SM FEW250 {fm} 28012KT P6SM FEW250");
+            let (taf, _) = parse_taf_bulletin(&text).unwrap();
+            assert!(taf.groups.is_empty(), "{fm}");
+        }
+        let (taf, _) = parse_taf_bulletin(
+            "TAF KDSM 010000Z 0100/0124 28012KT P6SM FEW250 FM012359 28012KT P6SM FEW250",
+        )
+        .unwrap();
+        assert_eq!(taf.groups[0].valid_from.as_deref(), Some("012359"));
+        for validity in ["2400", "2423", "2806/3025", "3206/0124"] {
+            let text =
+                format!("TAF KDSM 010000Z 0100/0124 28012KT P6SM FEW250 TEMPO {validity} 2SM BR");
+            let (taf, _) = parse_taf_bulletin(&text).unwrap();
+            assert!(taf.groups.is_empty(), "{validity}");
+        }
+    }
+
+    #[test]
+    fn change_marker_never_supplies_unconditional_forecast() {
+        let (taf, issues) =
+            parse_taf_bulletin("TAF KDSM 010000Z 0100/0124 FM256300 25012KT FM010300 13015KT=")
+                .unwrap();
+        assert!(taf.initial_conditions.wind.is_none());
+        assert_eq!(issues[0].code, "invalid_taf_group");
+        assert_eq!(taf.groups[0].valid_from.as_deref(), Some("010300"));
+    }
+
+    #[test]
+    fn validates_taf_statute_mile_visibility() {
+        for (tokens, expected) in [
+            (vec!["P6SM"], Some("P6SM")),
+            (vec!["M1/4SM"], Some("M1/4SM")),
+            (vec!["1", "1/2SM"], Some("1 1/2SM")),
+            (vec!["1/SM"], None),
+            (vec!["/2SM"], None),
+            (vec!["1/0SM"], None),
+            (vec!["ABCSM"], None),
+            (vec!["SM"], None),
+        ] {
+            let conditions = super::parse_conditions(&tokens);
+            assert_eq!(conditions.visibility.as_deref(), expected, "{tokens:?}");
+            if expected.is_none() {
+                assert!(conditions.weather.is_empty(), "{tokens:?}");
+            }
+        }
     }
 }

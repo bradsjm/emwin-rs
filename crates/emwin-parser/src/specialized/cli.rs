@@ -254,17 +254,28 @@ fn temperature(report: &mut CliReport, label: &str, values: &[&str]) {
     }
 }
 
-/// Treat trace as zero at the precision supported by the report.
+/// A trace is not a measured zero. Keep it out of numeric amounts.
 fn amount(token: &str) -> Option<f32> {
-    match token.trim_end_matches('R') {
-        "T" => Some(0.),
-        value => value.parse::<f32>().ok().filter(|v| v.is_finite()),
-    }
+    token
+        .strip_suffix('R')
+        .unwrap_or(token)
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && *v >= 0.)
 }
 
 #[cfg(test)]
 mod tests {
     use super::parse_cli_bulletin;
+
+    #[test]
+    fn traces_and_invalid_amounts_are_not_measurements() {
+        for value in ["T", "TR", "-0.5", "NaN", "inf"] {
+            assert_eq!(super::amount(value), None);
+        }
+        assert_eq!(super::amount("0.00"), Some(0.));
+        assert_eq!(super::amount("1.25R"), Some(1.25));
+    }
 
     #[test]
     fn observes_combined_rows_and_declared_units() {

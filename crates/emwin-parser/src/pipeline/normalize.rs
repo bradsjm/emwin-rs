@@ -14,7 +14,7 @@ use bstr::ByteSlice;
 ///
 /// Text payloads use a single normalized backing buffer.
 ///
-/// For text products the buffer strips `\0` and `\r` exactly once, and
+/// For text products the buffer normalizes line endings and edge padding, and
 /// `text_range` points at the normalized text region within `bytes`. Non-text
 /// payloads and ZIP-framed text retain only metadata, not payload bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,11 +99,23 @@ fn is_zip_payload(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"PK\x07\x08")
 }
 
-/// Normalizes raw text bytes by stripping carriage returns and null bytes.
-fn normalize_text_bytes(bytes: &[u8]) -> Vec<u8> {
+/// Strip outer padding only. Preserve embedded controls so they cannot join fields.
+pub(crate) fn normalize_text_bytes(bytes: &[u8]) -> Vec<u8> {
+    // SOH and ETX remain available for envelope conditioning.
+    let bytes = bytes.trim_with(|ch| ch == '\0');
+    // CR, CRLF and the WMO CRCRLF sequence each delimit a line.
     let mut normalized = Vec::with_capacity(bytes.len());
-    for &byte in bytes {
-        if byte != b'\r' && byte != 0 {
+    // Consume the longest documented sequence without folding blank lines.
+    let mut remaining = bytes;
+    while let Some((&byte, tail)) = remaining.split_first() {
+        remaining = tail;
+        if byte == b'\r' {
+            remaining = tail
+                .strip_prefix(b"\r\n")
+                .or_else(|| tail.strip_prefix(b"\n"))
+                .unwrap_or(tail);
+            normalized.push(b'\n');
+        } else {
             normalized.push(byte);
         }
     }
@@ -147,6 +159,6 @@ mod tests {
     fn text_range_uses_normalized_bytes() {
         let normalized = NormalizedInput::from_input("TAFALLUS.TXT", b"line1\r\nline\0 2\n");
 
-        assert_eq!(normalized.text_str(), Some("line1\nline 2\n"));
+        assert_eq!(normalized.text_str(), Some("line1\nline\0 2\n"));
     }
 }

@@ -1,0 +1,137 @@
+WGUS41 KAKQ 291345
+FLWAKQ
+
+BULLETIN - IMMEDIATE BROADCAST REQUESTED
+Flood Warning
+National Weather Service Wakefield VA
+845 AM EST Tue Dec 29 2026
+
+...The National Weather Service in Wakefield has issued a Flood
+Warning for the following rivers in Virginia...
+
+  South Anna River near Ashland affecting Hanover County.
+
+  Chickahominy River above Providence Forge affecting Charles City
+  and New Kent Counties.
+
+  Mattaponi River at Bowling Green affecting Caroline County.
+
+PRECAUTIONARY/PREPAREDNESS ACTIONS...
+
+Turn around, don't drown when encountering flooded roads. Most flood
+deaths occur in vehicles.
+
+Motorists should not attempt to drive around barricades or drive cars
+through flooded areas.
+
+Additional information is available at www.weather.gov.
+
+The next statement will be issued this evening at 1000 PM EST.
+
+&&
+
+VAC085-300300-
+/O.NEW.KAKQ.FL.W.0027.261229T1345Z-000000T0000Z/
+/AHLV2.1.ER.000000T0000Z.000000T0000Z.000000T0000Z.NO/
+845 AM EST Tue Dec 29 2026
+
+...FLOOD WARNING IN EFFECT FROM THIS MORNING UNTIL FURTHER NOTICE...
+
+* WHAT...Minor flooding is occurring.
+
+* WHERE...South Anna River near Ashland.
+
+* WHEN...From this morning until further notice.
+
+* IMPACTS...At 12.0 feet, Water begins to flood lowlands downstream
+  of gage in the vicinity of VA routes 686 and 667.
+
+* ADDITIONAL DETAILS...
+  - At 8:00 AM EST Tuesday the stage was 11.8 feet.
+  - Bankfull stage is 11.0 feet.
+  - Forecast...The river level will hover around the minor flood
+    stage of 12 feet through at least late this evening.
+  - Flood stage is 12.0 feet.
+  - Flood History...This crest compares to a previous crest of 11.8
+    feet on 03/15/1963.
+  - http://www.weather.gov/safety/flood
+
+&&
+
+LAT...LON 3774 7760 3779 7765 3785 7752 3782 7743
+      3779 7742 3779 7751
+
+
+$$
+
+VAC036-127-300300-
+/O.NEW.KAKQ.FL.W.0026.261229T1345Z-000000T0000Z/
+/CKHV2.1.ER.000000T0000Z.000000T0000Z.000000T0000Z.OO/
+845 AM EST Tue Dec 29 2026
+
+...FLOOD WARNING IN EFFECT FROM THIS MORNING UNTIL FURTHER NOTICE...
+
+* WHAT...Minor flooding is forecast.
+
+* WHERE...Chickahominy River above Providence Forge.
+
+* WHEN...From this morning until further notice.
+
+* IMPACTS...At 9.5 feet, Water is up to 1 FT deep in the garages of
+  an auto parts business along Adkins Rd about 1/2 miles south of the
+  river gauge.  Parts of Adkins Rd begins to flood.
+
+* ADDITIONAL DETAILS...
+  - At 8:00 AM EST Tuesday the stage was 8.8 feet.
+  - Bankfull stage is 8.0 feet.
+  - Forecast...The river is expected to rise above flood stage late
+    this morning with an additional rise up to 9.5 feet possible by
+    late tonight.
+  - Flood stage is 9.0 feet.
+  - Flood History...This crest compares to a previous crest of 8.7
+    feet on 03/31/1991.
+  - http://www.weather.gov/safety/flood
+
+&&
+
+LAT...LON 3743 7690 3742 7689 3733 7694 3743 7717
+      3751 7709
+
+
+$$
+
+VAC033-300300-
+/O.NEW.KAKQ.FL.W.0025.261229T1345Z-000000T0000Z/
+/BWLV2.1.ER.000000T0000Z.000000T0000Z.000000T0000Z.OO/
+845 AM EST Tue Dec 29 2026
+
+...FLOOD WARNING IN EFFECT FROM THIS MORNING UNTIL FURTHER NOTICE...
+
+* WHAT...Minor flooding is forecast.
+
+* WHERE...Mattaponi River at Bowling Green.
+
+* WHEN...From this morning until further notice.
+
+* IMPACTS...At 11.0 feet, Water begins to flood lowlands near the
+  gage.
+
+* ADDITIONAL DETAILS...
+  - At 8:00 AM EST Tuesday the stage was 10.8 feet.
+  - Bankfull stage is 10.0 feet.
+  - Forecast...The river level will rise above flood stage this
+    morning and remain above flood stage through at least early
+    Wednesday morning.
+  - Flood stage is 11.0 feet.
+  - Flood History...This crest compares to a previous crest of 10.9
+    feet on 02/26/2016.
+  - http://www.weather.gov/safety/flood
+
+&&
+
+LAT...LON 3811 7746 3815 7738 3804 7736 3794 77303791 7735 3800 7741
+
+
+$$
+
+JM

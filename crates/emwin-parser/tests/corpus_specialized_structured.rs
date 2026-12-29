@@ -98,7 +98,7 @@ fn repeated_wmo_daily_header_keeps_first_station_without_afos() {
     let text = include_str!("fixtures/products/specialized/dsm/DSM-DSM.txt");
     let first = "CDUS27 KZME 270616";
     let nested = text.replacen(first, "CDUS27 KZME 270621\nCDUS27 KZME 270616", 1);
-    let product = emwin_parser::enrich_product("DSM.TXT", nested.as_bytes());
+    let product = common::inline("DSM.TXT", nested.as_bytes());
     assert_eq!(product.wmo_header.unwrap().ddhhmm, "270621");
     assert!(product.header.is_none());
     assert_eq!(
@@ -106,7 +106,7 @@ fn repeated_wmo_daily_header_keeps_first_station_without_afos() {
         "KHKS"
     );
     let mismatched = nested.replace(first, "CDUS27 KBOX 270616");
-    let product = emwin_parser::enrich_product("DSM.TXT", mismatched.as_bytes());
+    let product = common::inline("DSM.TXT", mismatched.as_bytes());
     assert!(
         product
             .issues

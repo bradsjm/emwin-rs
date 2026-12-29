@@ -194,6 +194,7 @@ cargo run -p emwin-cli -- server --username you@example.com --output-dir ./out -
 - Add regression tests for protocol parsing edge cases and corruption.
 - For new protocol behavior, test both success and failure paths.
 - Prefer deterministic tests; avoid unnecessary timing flakiness.
+- For `emwin-parser` changes, read `crates/emwin-parser/AGENTS.md` and `crates/emwin-parser/tests/README.md` for strict parser rules, replay commands (`cargo build --locked -p emwin-parser --example bulletin_replay`, `scripts/bulletin_corpus.py`), and corpus maintenance.
 
 ### File and module organization
 

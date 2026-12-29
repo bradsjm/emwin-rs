@@ -218,27 +218,26 @@ Cross-origin browser clients can combine `--cors-origin` with `--openapi-auth-to
 
 ## Text product parsing
 
-The CLI leverages `emwin-parser` to parse WMO/AFOS formatted text products:
+The CLI uses `emwin-parser` (`enrich_product_at`) to parse WMO/AFOS text products with the source UTC timestamp:
 
 **Automatic parsing:**
-- WMO header extraction (TTAAII, CCCC, DDHHMM, BBB indicators)
-- AFOS PIL (Product Identifier Line) parsing
-- Text conditioning (SOH/ETX stripping, null byte removal)
-- PIL lookup with product type descriptions
+- WMO header extraction (`TTAAII`, `CCCC`, `DDHHMM`, `BBB` indicators)
+- AFOS PIL (Product Identifier Line) parsing and catalog lookup
+- Framing conditioning: trims outer `\0` padding and outer SOH/ETX framing, normalizes `CR`/`CRLF`/`CRCRLF` line endings to `LF`, and preserves embedded control bytes
+- Structured extraction and `ExtractionOutcome` quality classification (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, `unknown`)
 
 **Supported products:**
-- Area Forecast Discussions (AFD)
-- Severe Thunderstorm Warnings (SVR)
-- Tornado Warnings (TOR)
-- Flash Flood Warnings (FFW)
-- Terminal Aerodrome Forecasts (TAF/FTM)
-- And hundreds more meteorological product types
+- Area Forecast Discussions (`AFD`)
+- Severe Thunderstorm Warnings (`SVR`)
+- Tornado Warnings (`TOR`)
+- Flash Flood Warnings (`FFW`)
+- Terminal Aerodrome Forecasts (`TAF`/`FTM`)
+- Additional cataloged generic and specialized bulletin families (see [`crates/emwin-parser/README.md`](../emwin-parser/README.md))
 
 **Parsing handles:**
-- BBB indicator classification (Amendment, Correction, Delayed Repeat)
+- `BBB` indicator classification (Amendment, Correction, Delayed Repeat)
 - Missing LDM sequence numbers
-- Various text encoding issues
-- Correction and amendment flags in WMO headers
+- Explicit missing-clock handling (no Unix epoch fallback when a reference timestamp is absent)
 
 ## Development checks
 

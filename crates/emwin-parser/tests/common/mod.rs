@@ -52,6 +52,11 @@ pub fn enrich(case: &FixtureCase) -> ProductEnrichment {
     )
 }
 
+/// Supply a fixed capture clock for inline samples that have no dated filename.
+pub fn inline(filename: &str, bytes: &[u8]) -> ProductEnrichment {
+    enrich_product_at(filename, bytes, "2026-12-28T06:44:00Z".parse().unwrap())
+}
+
 pub fn issue_codes(issues: &[ProductParseIssue]) -> BTreeSet<&str> {
     issues.iter().map(|issue| issue.code).collect()
 }

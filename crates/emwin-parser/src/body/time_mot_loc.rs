@@ -97,10 +97,7 @@ pub(crate) fn parse_time_mot_loc_entries_for_office_with_issues(
         }
 
         match parse_time_mot_loc_candidate(candidate, reference_time, hemisphere) {
-            Ok((entry, parse_issues)) => {
-                entries.push(entry);
-                issues.extend(parse_issues);
-            }
+            Ok(entry) => entries.push(entry),
             Err(issue) => issues.push(issue),
         }
     }
@@ -180,19 +177,6 @@ fn collect_time_mot_loc_candidate(
         }
         raw.push_str(next_line);
         consumed += 1;
-
-        if candidate_has_parseable_prefix(&raw) && !has_odd_coordinate_tail(&raw) {
-            if start_index + consumed >= lines.len() {
-                break;
-            }
-            let peek = lines[start_index + consumed].trim();
-            if peek.is_empty()
-                || ascii_find_case_insensitive(peek, MARKER).is_some()
-                || (starts_new_section_header(peek) && !looks_like_coordinate_line(peek))
-            {
-                break;
-            }
-        }
     }
 
     if candidate_has_parseable_prefix(&raw) {
@@ -217,21 +201,12 @@ fn candidate_has_parseable_prefix(raw: &str) -> bool {
     }
 }
 
-fn has_odd_coordinate_tail(raw: &str) -> bool {
-    let mut tokens = raw.split_whitespace();
-    let _ = tokens.next();
-    let _ = tokens.next();
-    let _ = parse_degrees_token(&mut tokens);
-    let _ = parse_speed_token(&mut tokens);
-    let coord_count = tokens.count();
-    coord_count > 0 && !coord_count.is_multiple_of(2)
-}
-
+/// Reject the entire motion record when any dependent coordinate fails.
 fn parse_time_mot_loc_candidate(
     candidate: &TimeMotLocCandidate<'_>,
     reference_time: DateTime<Utc>,
     hemisphere: LongitudeHemisphere,
-) -> Result<(TimeMotLocEntry, Vec<ProductParseIssue>), ProductParseIssue> {
+) -> Result<TimeMotLocEntry, ProductParseIssue> {
     let raw = candidate.raw.trim();
     let mut tokens = raw.split_whitespace();
 
@@ -250,29 +225,15 @@ fn parse_time_mot_loc_candidate(
         )
     })?;
 
-    let direction_degrees =
-        parse_degrees_token(&mut tokens).ok_or_else(|| invalid_direction_issue(raw))?;
+    let direction_degrees = parse_degrees_token(&mut tokens)
+        .filter(|degrees| *degrees <= 360)
+        .ok_or_else(|| invalid_direction_issue(raw))?;
     let speed_kt = parse_speed_token(&mut tokens).ok_or_else(|| invalid_speed_issue(raw))?;
 
-    let (mut coord_tokens, mut issues) = consume_coordinate_tokens(tokens, hemisphere)
+    // Missing halves make the entire path ambiguous.
+    let coord_tokens = super::support::coordinate_tokens(tokens)
         .ok_or_else(|| invalid_coordinate_format_issue(raw))?;
-    if coord_tokens.len() % 2 != 0 {
-        let dropped = coord_tokens
-            .pop()
-            .expect("odd coordinate count has trailing token");
-        // Some source products lose the final coordinate half through wrapping
-        // or transmission damage. Preserve the complete pairs and surface the
-        // loss instead of discarding the whole candidate.
-        issues.push(ProductParseIssue::new(
-            "time_mot_loc_parse",
-            "time_mot_loc_truncated_dangling_coordinate",
-            format!(
-                "dropped dangling TIME...MOT...LOC coordinate token `{dropped}` after source formatting loss"
-            ),
-            Some(raw.to_string()),
-        ));
-    }
-    if coord_tokens.len() < 2 {
+    if coord_tokens.is_empty() || !coord_tokens.len().is_multiple_of(2) {
         return Err(ProductParseIssue::new(
             "time_mot_loc_parse",
             "invalid_time_mot_loc_coordinate_count",
@@ -283,7 +244,7 @@ fn parse_time_mot_loc_candidate(
 
     let mut points = Vec::with_capacity(coord_tokens.len() / 2);
     for pair in coord_tokens.chunks(2) {
-        let lat = parse_coordinate(&pair[0], true, hemisphere).ok_or_else(|| {
+        let lat = parse_coordinate(pair[0], true, hemisphere).ok_or_else(|| {
             ProductParseIssue::new(
                 "time_mot_loc_parse",
                 "invalid_time_mot_loc_latitude",
@@ -291,7 +252,7 @@ fn parse_time_mot_loc_candidate(
                 Some(raw.to_string()),
             )
         })?;
-        let lon = parse_coordinate(&pair[1], false, hemisphere).ok_or_else(|| {
+        let lon = parse_coordinate(pair[1], false, hemisphere).ok_or_else(|| {
             ProductParseIssue::new(
                 "time_mot_loc_parse",
                 "invalid_time_mot_loc_longitude",
@@ -302,16 +263,13 @@ fn parse_time_mot_loc_candidate(
         points.push((lat, lon));
     }
 
-    Ok((
-        TimeMotLocEntry {
-            time_utc,
-            direction_degrees,
-            speed_kt,
-            wkt: format_linestring_wkt(&points),
-            points,
-        },
-        issues,
-    ))
+    Ok(TimeMotLocEntry {
+        time_utc,
+        direction_degrees,
+        speed_kt,
+        wkt: format_linestring_wkt(&points),
+        points,
+    })
 }
 
 fn parse_time_shape(token: &str) -> bool {
@@ -359,78 +317,6 @@ where
             return token.parse().ok();
         }
     }
-    None
-}
-
-fn consume_coordinate_tokens<'a, I>(
-    tokens: I,
-    hemisphere: LongitudeHemisphere,
-) -> Option<(Vec<String>, Vec<ProductParseIssue>)>
-where
-    I: Iterator<Item = &'a str>,
-{
-    let raw_coord_tokens: Vec<&str> = tokens.collect();
-    normalize_coordinate_tokens(&raw_coord_tokens, hemisphere)
-}
-
-fn normalize_coordinate_tokens(
-    tokens: &[&str],
-    hemisphere: LongitudeHemisphere,
-) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
-    let mut normalized = Vec::new();
-    let issues = Vec::new();
-    let mut index = 0;
-
-    while index < tokens.len() {
-        // Wrapped source lines sometimes split a single coordinate across
-        // whitespace boundaries, e.g. `088` + `53` instead of `08853`.
-        let token = consume_coordinate_token(tokens, &mut index)?;
-        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token, hemisphere) {
-            normalized.push(lat);
-            normalized.push(lon);
-            continue;
-        }
-        normalized.push(token);
-    }
-
-    Some((normalized, issues))
-}
-
-fn split_packed_coordinate_pair(
-    normalized: &[String],
-    token: &str,
-    hemisphere: LongitudeHemisphere,
-) -> Option<(String, String)> {
-    if token.len() != 8 || !normalized.len().is_multiple_of(2) {
-        return None;
-    }
-
-    let lat = token[..4].to_string();
-    let lon = token[4..].to_string();
-    parse_coordinate(&lat, true, hemisphere)?;
-    parse_coordinate(&lon, false, hemisphere)?;
-
-    Some((lat, lon))
-}
-
-fn consume_coordinate_token(tokens: &[&str], index: &mut usize) -> Option<String> {
-    let mut token = String::new();
-
-    while *index < tokens.len() {
-        token.push_str(tokens[*index].trim());
-        *index += 1;
-
-        if !token.is_ascii() {
-            return None;
-        }
-        if (4..=8).contains(&token.len()) {
-            return Some(token);
-        }
-        if token.len() > 8 {
-            return None;
-        }
-    }
-
     None
 }
 
@@ -517,22 +403,10 @@ fn parse_coordinate(text: &str, is_lat: bool, hemisphere: LongitudeHemisphere) -
             let minutes: f64 = digits[degrees_digits..degrees_digits + minutes_digits]
                 .parse()
                 .ok()?;
+            if minutes >= 60.0 {
+                return None;
+            }
             degrees + (minutes / 60.0)
-        }
-        8 => {
-            let degrees_digits = if is_lat { 2 } else { 3 };
-            let whole_minutes_digits = 2;
-            let hundredths_digits = digits.len() - degrees_digits - whole_minutes_digits;
-
-            let degrees: f64 = digits[0..degrees_digits].parse().ok()?;
-            let whole_minutes: f64 = digits[degrees_digits..degrees_digits + whole_minutes_digits]
-                .parse()
-                .ok()?;
-            let hundredths: f64 = digits[degrees_digits + whole_minutes_digits
-                ..degrees_digits + whole_minutes_digits + hundredths_digits]
-                .parse()
-                .ok()?;
-            degrees + ((whole_minutes + (hundredths / 100.0)) / 60.0)
         }
         _ => return None,
     };
@@ -626,13 +500,9 @@ mod tests {
     }
 
     #[test]
-    fn parse_time_mot_loc_with_split_coordinate_token() {
+    fn reject_split_motion_token() {
         let text = "TIME...MOT...LOC 2310Z 238DEG 39KT 3221 088\r\n53 3225 08849\n";
-        let entries = parse_time_mot_loc_entries(text, reference_time());
-
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].points.len(), 2);
-        assert!((entries[0].points[0].1 + 88.53).abs() < 0.01);
+        assert!(parse_time_mot_loc_entries(text, reference_time()).is_empty());
     }
 
     #[test]
@@ -672,14 +542,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_time_mot_loc_reports_dangling_coordinate_repair() {
+    fn reject_motion_with_dangling_coordinate() {
         let text = "TIME...MOT...LOC 2310Z 238DEG 39KT 3221 08853 3225";
         let (entries, issues) = parse_time_mot_loc_entries_with_issues(text, reference_time());
 
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].points.len(), 1);
+        assert!(entries.is_empty());
         assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].code, "time_mot_loc_truncated_dangling_coordinate");
+        assert_eq!(issues[0].code, "invalid_time_mot_loc_coordinate_count");
     }
 
     #[test]

@@ -1,2 +1,2 @@
 # Fixture bytes are content-addressed, including original line endings.
-crates/emwin-parser/tests/fixtures/products/** -text
+crates/emwin-parser/tests/fixtures/products/** -text -whitespace

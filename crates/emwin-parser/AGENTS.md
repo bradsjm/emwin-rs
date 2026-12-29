@@ -22,9 +22,13 @@ Run from repo root.
 
 ```bash
 cargo test -p emwin-parser
+cargo build --locked -p emwin-parser --example bulletin_replay
+python3 scripts/bulletin_corpus.py check crates/emwin-parser/tests/fixtures/approved.jsonl.gz
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+Run `scripts/bulletin_corpus.py` from the repository root with Python `>=3.12`.
 
 ## Architecture Boundaries
 
@@ -43,10 +47,16 @@ cargo clippy --workspace --all-targets -- -D warnings
 - Do not bypass catalog-driven AFOS routing with scattered `if afos.starts_with(...)` rules as the primary source of truth.
 - Do not let recognized supported families silently fall back to generic text when structured parsing fails; preserve the recognized family and surface issues.
 - Treat extractor order and catalog body behavior as semantic, not incidental.
+- Validate the smallest unambiguous unit before constructing typed output; reject malformed input instead of guessing.
+- Select format variants by structure, not issuing office. Respect table column positions and printed times.
+- Keep missing clocks explicit (`Option<DateTime<Utc>>`); never fall back to the Unix epoch.
+- Strip only outer framing (`\0` edge padding, leading SOH line, trailing ETX) and preserve embedded controls so they cannot fuse fields.
+- Isolate sibling records, reject malformed motion and fused numeric tokens, and do not accept truncated wind or sky fields at EOF lacking a field boundary.
 
 ## Testing Expectations
 
-- Keep unit tests near the implementation.
-- Preserve fixture-backed corpus coverage for supported families and generic body extraction.
+- Read `tests/README.md` before adding fixtures or changing corpus baselines.
+- Keep unit tests near the implementation and fixture-backed corpus tests under `tests/`.
+- Use `tests/fixtures/warnings.json` as an independent oracle and `tests/fixtures/approved.jsonl.gz` as a frozen replay baseline. Never refresh a baseline by snapshot alone; review every changed semantic path and promote representative cases to tracked fixtures, manifest, and suites before approving a new `candidate`.
 - Add regression tests when changing routing, extractor plans, malformed-family handling, or structured projections.
 - Update `README.md` when adding or removing supported families or changing parser architecture.

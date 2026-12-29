@@ -184,7 +184,7 @@ fn specialized_strategy_requires_matching_catalog_routing() {
         body_plan: None,
         bbb_kind: None,
         reference_time: Some(reference_time),
-        source_reference_time: reference_time,
+        source_reference_time: Some(reference_time),
     };
 
     assert!(classify_text_fd(&context).is_none());

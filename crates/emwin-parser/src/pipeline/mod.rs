@@ -15,4 +15,4 @@ pub(crate) use assemble::assemble_product_enrichment;
 pub(crate) use candidate::ClassificationCandidate;
 pub(crate) use classify::classify;
 pub(crate) use envelope::{EnvelopeKind, ParsedEnvelope};
-pub(crate) use normalize::NormalizedInput;
+pub(crate) use normalize::{NormalizedInput, normalize_text_bytes};

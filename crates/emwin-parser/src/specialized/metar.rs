@@ -212,7 +212,7 @@ fn starts_embedded_taf(line: &str) -> bool {
     super::taf::is_issue_time_token(issue_time)
         && tokens.next().is_some_and(|token| {
             super::taf::parse_validity_range(token).is_some()
-                || token.len() == 6 && token.bytes().all(|byte| byte.is_ascii_digit())
+                || super::taf::parse_compact_validity_range(token).is_some()
         })
 }
 
@@ -467,12 +467,20 @@ fn parse_bare_metar_report_ref(segment: &str, kind: MetarReportKind) -> Option<P
     parse_metar_body(kind, station, &tokens[index..], correction, segment)
 }
 
+/// Parse a Canadian surface observation header with a valid clock time.
 fn parse_surface_sa_report_ref(segment: &str) -> Option<ParsedMetarRef> {
+    // Read the positionally coded SA preamble.
     let tokens = segment.split_whitespace().collect::<Vec<_>>();
+    // Require the station before the SA marker.
     let station = *tokens.first()?;
+    // Distinguish SA from a METAR station.
     let report_marker = *tokens.get(1)?;
+    // SA reports carry no day in this field.
     let hhmm = *tokens.get(2)?;
-    if !is_sa_station(station) || report_marker != "SA" || hhmm.len() != 4 {
+    if !is_sa_station(station)
+        || report_marker != "SA"
+        || super::parse_hour_minute(hhmm, false).is_none()
+    {
         return None;
     }
 
@@ -692,7 +700,9 @@ fn find_metar_start<'a>(
     None
 }
 
+/// Recognize weather tokens without absorbing malformed visibility.
 fn is_weather_token(token: &str) -> bool {
+    // Trim intensity prefixes before checking the weather code.
     let token = token.trim_matches('+').trim_matches('-');
     token.len() >= 2
         && token.len() <= 8
@@ -702,6 +712,7 @@ fn is_weather_token(token: &str) -> bool {
             token,
             "AUTO" | "NOSIG" | "RMK" | "COR" | "AO1" | "AO2" | "CLR" | "SKC"
         )
+        && !token.ends_with("SM")
 }
 
 fn parse_sky_condition(token: &str) -> Option<MetarSkyCondition> {
@@ -762,8 +773,11 @@ fn is_metar_station(token: &str) -> bool {
         && token.chars().all(|ch| ch.is_ascii_alphanumeric())
 }
 
+/// Validate a coded observation clock time against calendar bounds.
 fn is_observation_time(token: &str) -> bool {
-    token.len() == 7 && token.ends_with('Z') && token[..6].chars().all(|ch| ch.is_ascii_digit())
+    token.strip_suffix('Z').is_some_and(|digits| {
+        digits.len() == 6 && super::parse_day_hour_minute(digits, false).is_some()
+    })
 }
 
 #[cfg(test)]
@@ -1109,6 +1123,64 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             assert!(report.weather.is_empty());
             assert_eq!(report.sky_conditions.len(), 1);
             assert_eq!(report.remarks.as_deref(), Some(remark));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_metar_clocks_and_validates_sa_times() {
+        for clock in ["000000Z", "320000Z", "282400Z", "280060Z", "28000Z"] {
+            assert!(!super::is_observation_time(clock), "{clock}");
+            let text = format!("METAR KDSM {clock}=METAR KBOS 070254Z 33007KT 10SM CLR=");
+            let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
+            assert_eq!(bulletin.reports.len(), 1, "{clock}");
+            assert_eq!(bulletin.reports[0].station, "KBOS", "{clock}");
+            assert_eq!(issues.len(), 1, "{clock}");
+            assert_eq!(issues[0].code, "invalid_metar_report", "{clock}");
+        }
+        assert!(super::is_observation_time("312359Z"));
+        assert_eq!(
+            super::parse_surface_sa_report_ref("WXL SA 1400 AUTO8").map(|r| r.observation_time),
+            Some("140000Z".to_string())
+        );
+        assert_eq!(
+            super::parse_surface_sa_report_ref("NPL SA 0000 AUTO8").map(|r| r.observation_time),
+            Some("000000Z".to_string())
+        );
+        assert!(super::parse_surface_sa_report_ref("WXL SA 2460 AUTO8").is_none());
+        assert!(super::parse_surface_sa_report_ref("WXL SA 1460 AUTO8").is_none());
+    }
+
+    #[test]
+    fn validates_metar_statute_mile_visibility() {
+        for (token, expected) in [
+            ("10SM", Some("10SM")),
+            ("M1/4SM", Some("M1/4SM")),
+            ("P6SM", Some("P6SM")),
+            ("<1/4SM", Some("<1/4SM")),
+            ("4 SM", Some("4 SM")),
+            ("1/SM", None),
+            ("/2SM", None),
+            ("1/0SM", None),
+            ("ABCSM", None),
+            ("SM", None),
+        ] {
+            let text = format!("METAR KDSM 070254Z 33007KT {token} CLR=");
+            let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
+            assert!(issues.is_empty(), "{token}");
+            assert_eq!(
+                bulletin.reports[0].visibility.as_deref(),
+                expected,
+                "{token}"
+            );
+            if expected.is_none() {
+                assert!(
+                    !bulletin.reports[0]
+                        .weather
+                        .iter()
+                        .any(|value| value.as_str() == token),
+                    "{token}"
+                );
+            }
         }
     }
 }

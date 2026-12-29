@@ -40,7 +40,7 @@ docker compose up --build
 - `emwin-api`: HTTP/SSE/OpenAPI adapter over `emwin-live`
 - `emwin-cli`: CLI entrypoint for archive queries, live server startup, and relay mode
 - `emwin-db`: persistence runtime and Postgres-backed archive service implementation
-- `emwin-parser`: text product enrichment and parsing
+- `emwin-parser`: strict text product enrichment and parsing ([crate guide](crates/emwin-parser/README.md), [corpus and test guide](crates/emwin-parser/tests/README.md))
 
 ## Use `emwin-protocol` in your app
 

@@ -53,14 +53,14 @@ pub(crate) struct ParsedEnvelope {
     /// Filename-derived metadata for non-text products.
     pub(crate) non_text_meta: Option<NonTextProductMeta>,
     /// Source reference instant used to resolve partial bulletin timestamps.
-    pub(crate) source_reference_time: DateTime<Utc>,
+    pub(crate) source_reference_time: Option<DateTime<Utc>>,
 }
 
 impl ParsedEnvelope {
     /// Builds an envelope anchored at the Unix epoch for deterministic unit-test callers.
     #[cfg(test)]
     pub(crate) fn build(normalized: NormalizedInput) -> Self {
-        Self::build_at(normalized, DateTime::<Utc>::UNIX_EPOCH)
+        Self::build_at(normalized, Some(DateTime::<Utc>::UNIX_EPOCH))
     }
 
     /// Builds an envelope from normalized input anchored at the supplied source reference time.
@@ -74,7 +74,7 @@ impl ParsedEnvelope {
     ///    error so assembly can emit the same issue shape as before.
     pub(crate) fn build_at(
         mut normalized: NormalizedInput,
-        source_reference_time: DateTime<Utc>,
+        source_reference_time: Option<DateTime<Utc>>,
     ) -> Self {
         if normalized.container == "zip" && normalized.is_text_product {
             return Self::unknown(normalized, None, source_reference_time);
@@ -174,7 +174,7 @@ impl ParsedEnvelope {
     fn unknown(
         normalized: NormalizedInput,
         parse_error: Option<ParserError>,
-        source_reference_time: DateTime<Utc>,
+        source_reference_time: Option<DateTime<Utc>>,
     ) -> Self {
         Self {
             normalized,

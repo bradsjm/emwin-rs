@@ -1,10 +1,27 @@
 //! Shared parsing helpers for body submodules.
 //!
 //! This module intentionally stays small and generic. It only contains marker
-//! scanning and WKT formatting utilities that are used by multiple body
+//! scanning, coordinate and WKT formatting utilities that are used by multiple body
 //! parsers; domain-specific parsing stays in the owning parser module.
 
 use memchr::memchr_iter;
+
+/// Scan complete pairs without guessing where a split or fused field belonged.
+pub(super) fn coordinate_tokens<'a>(tokens: impl Iterator<Item = &'a str>) -> Option<Vec<&'a str>> {
+    // Even positions expect latitude or a complete packed pair.
+    let mut fields = Vec::new();
+    for token in tokens {
+        if !token.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        match token.len() {
+            8 if fields.len().is_multiple_of(2) => fields.extend([&token[..4], &token[4..]]),
+            4..=7 => fields.push(token),
+            _ => return None,
+        }
+    }
+    Some(fields)
+}
 
 /// Finds the first ASCII case-insensitive occurrence of `needle` in `haystack`.
 pub(crate) fn ascii_find_case_insensitive(haystack: &str, needle: &str) -> Option<usize> {

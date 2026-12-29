@@ -329,8 +329,26 @@ fn classify_unknown_text_envelope(envelope: &ParsedEnvelope) -> Option<Classific
     if !text::looks_like_dsm_text_product("", text) {
         return None;
     }
-    let reference_time =
-        filename_reference_time(envelope.filename()).unwrap_or(envelope.source_reference_time);
+    // Headerless summaries still require an independent calendar anchor.
+    let Some(reference_time) = envelope
+        .source_reference_time
+        .or_else(|| filename_reference_time(envelope.filename()))
+    else {
+        return Some(malformed_supported_family(
+            ProductEnrichmentSource::Unknown,
+            "dsm_bulletin",
+            "Daily summary message",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "dsm_parse",
+            "missing_reference_time",
+            "Daily summary date requires a UTC reference time.",
+            first_nonempty_line(text),
+        ));
+    };
     let Some((bulletin, issues)) = parse_dsm_bulletin(text, reference_time) else {
         return Some(malformed_supported_family(
             ProductEnrichmentSource::Unknown,

@@ -1,9 +1,7 @@
 //! NWS LAT...LON polygon parsing module.
 //!
 //! LAT...LON blocks define geographic warning areas as polygons using
-//! coordinate pairs. Coordinates use several packed formats that appear in
-//! wrapped and occasionally damaged source text, so the parser preserves the
-//! existing narrow repair heuristics for split and fused tokens.
+//! coordinate pairs. Accept wrapping between coordinates, not inside fields.
 
 use serde::ser::{SerializeSeq, Serializer};
 
@@ -28,7 +26,7 @@ pub struct LatLonPolygon {
 
 impl LatLonPolygon {
     pub(crate) fn from_points(points: Vec<(f64, f64)>) -> Result<Self, ProductParseIssue> {
-        let points = validate_polygon(points, "CAP polygon", &mut Vec::new())?;
+        let points = validate_polygon(points, "CAP polygon")?;
         Ok(Self {
             wkt: format_polygon_wkt(&points),
             points,
@@ -123,37 +121,12 @@ fn collect_latlon_candidate(
         }
         raw.push_str(next_line);
         consumed += 1;
-
-        if marker_has_coordinates(&raw) {
-            if start_index + consumed >= lines.len() {
-                break;
-            }
-            let peek = lines[start_index + consumed].trim();
-            if peek.is_empty()
-                || ascii_find_case_insensitive(peek, MARKER).is_some()
-                || (starts_new_section_header(peek) && !looks_like_coordinate_line(peek))
-            {
-                break;
-            }
-        }
     }
 
     (Some(raw), consumed)
 }
 
-fn marker_has_coordinates(raw: &str) -> bool {
-    let mut tokens = raw.split_whitespace();
-    matches!(
-        (tokens.next(), tokens.next()),
-        (Some(marker), Some(token))
-            if marker.eq_ignore_ascii_case(MARKER)
-                && token
-                    .trim_start_matches('-')
-                    .chars()
-                    .all(|ch| ch.is_ascii_digit())
-    )
-}
-
+/// Validate a complete polygon before exposing any coordinates.
 fn parse_latlon_candidate(
     candidate: &LatLonCandidate<'_>,
     hemisphere: LongitudeHemisphere,
@@ -167,8 +140,10 @@ fn parse_latlon_candidate(
         return (None, vec![invalid_format_issue(raw)]);
     }
 
-    let raw_coords: Vec<&str> = tokens.collect();
-    let Some((coords, mut issues)) = normalize_coordinate_tokens(&raw_coords, hemisphere) else {
+    // A terminator ends the coordinate block, not a damaged token.
+    let Some(coords) =
+        super::support::coordinate_tokens(tokens.take_while(|t| !matches!(*t, "$$" | "&&")))
+    else {
         return (
             None,
             vec![ProductParseIssue::new(
@@ -180,28 +155,16 @@ fn parse_latlon_candidate(
         );
     };
 
-    let points = match parse_points(&coords, raw, hemisphere) {
-        Ok(points) => points,
-        Err(issue) => {
-            issues.push(issue);
-            return (None, issues);
-        }
-    };
-    let points = match validate_polygon(points, raw, &mut issues) {
-        Ok(points) => points,
-        Err(issue) => {
-            issues.push(issue);
-            return (None, issues);
-        }
-    };
-
-    (
-        Some(LatLonPolygon {
-            wkt: format_polygon_wkt(&points),
-            points,
-        }),
-        issues,
-    )
+    match parse_points(&coords, raw, hemisphere).and_then(|points| validate_polygon(points, raw)) {
+        Ok(points) => (
+            Some(LatLonPolygon {
+                wkt: format_polygon_wkt(&points),
+                points,
+            }),
+            Vec::new(),
+        ),
+        Err(issue) => (None, vec![issue]),
+    }
 }
 
 fn invalid_format_issue(raw: &str) -> ProductParseIssue {
@@ -214,7 +177,7 @@ fn invalid_format_issue(raw: &str) -> ProductParseIssue {
 }
 
 fn parse_points(
-    coords: &[String],
+    coords: &[&str],
     raw: &str,
     hemisphere: LongitudeHemisphere,
 ) -> Result<Vec<(f64, f64)>, ProductParseIssue> {
@@ -222,36 +185,6 @@ fn parse_points(
     let mut pending_latitude: Option<f64> = None;
 
     for coord in coords {
-        if coord.len() == 8 && !coord.starts_with('-') && !coord.starts_with('+') {
-            if pending_latitude.is_some() {
-                return Err(ProductParseIssue::new(
-                    "latlon_parse",
-                    "invalid_latlon_coordinate_count",
-                    format!("LAT...LON block has an invalid coordinate count: `{raw}`"),
-                    Some(raw.to_string()),
-                ));
-            }
-
-            let lat = parse_coordinate(&coord[..4], true, hemisphere).ok_or_else(|| {
-                ProductParseIssue::new(
-                    "latlon_parse",
-                    "invalid_latlon_latitude",
-                    format!("could not parse LAT...LON latitude from block: `{raw}`"),
-                    Some(raw.to_string()),
-                )
-            })?;
-            let lon = parse_coordinate(&coord[4..], false, hemisphere).ok_or_else(|| {
-                ProductParseIssue::new(
-                    "latlon_parse",
-                    "invalid_latlon_longitude",
-                    format!("could not parse LAT...LON longitude from block: `{raw}`"),
-                    Some(raw.to_string()),
-                )
-            })?;
-            points.push((lat, lon));
-            continue;
-        }
-
         let value =
             parse_coordinate(coord, pending_latitude.is_none(), hemisphere).ok_or_else(|| {
                 ProductParseIssue::new(
@@ -292,96 +225,6 @@ fn parse_points(
     Ok(points)
 }
 
-fn normalize_coordinate_tokens(
-    tokens: &[&str],
-    hemisphere: LongitudeHemisphere,
-) -> Option<(Vec<String>, Vec<ProductParseIssue>)> {
-    let mut normalized = Vec::new();
-    let mut issues = Vec::new();
-    let mut index = 0;
-
-    while index < tokens.len() {
-        if is_latlon_terminator(tokens[index]) {
-            break;
-        }
-        let token = consume_coordinate_token(tokens, &mut index)?;
-        if let Some((lat, lon)) = split_packed_coordinate_pair(&normalized, &token, hemisphere) {
-            normalized.push(lat);
-            normalized.push(lon);
-            continue;
-        }
-        // Some warning products lose an internal separator and fuse a longitude
-        // token with the following latitude token, e.g. `98112979` instead of
-        // `9811 2979`. Only repair the narrow 4+4 case when the stream is
-        // already in pairwise 4/5-digit mode and a longitude is definitively
-        // expected next.
-        if let Some((lon, lat)) = split_fused_coordinate_token(&normalized, &token, hemisphere) {
-            issues.push(ProductParseIssue::new(
-                "latlon_parse",
-                "latlon_fused_token_repaired",
-                format!("repaired fused LAT...LON coordinate token `{token}` into `{lon}` `{lat}`"),
-                Some(token),
-            ));
-            normalized.push(lon);
-            normalized.push(lat);
-            continue;
-        }
-        normalized.push(token);
-    }
-
-    Some((normalized, issues))
-}
-
-fn is_latlon_terminator(token: &str) -> bool {
-    matches!(token.trim(), "$$" | "&&")
-}
-
-fn split_packed_coordinate_pair(
-    normalized: &[String],
-    token: &str,
-    hemisphere: LongitudeHemisphere,
-) -> Option<(String, String)> {
-    if token.starts_with('-')
-        || token.starts_with('+')
-        || token.len() != 8
-        || !normalized.len().is_multiple_of(2)
-    {
-        return None;
-    }
-
-    let lat = token[..4].to_string();
-    let lon = token[4..].to_string();
-    parse_coordinate(&lat, true, hemisphere)?;
-    parse_coordinate(&lon, false, hemisphere)?;
-
-    Some((lat, lon))
-}
-
-fn consume_coordinate_token(tokens: &[&str], index: &mut usize) -> Option<String> {
-    let mut token = String::new();
-
-    while *index < tokens.len() {
-        token.push_str(tokens[*index].trim());
-        *index += 1;
-
-        if (4..=8).contains(&token.len()) {
-            if !token
-                .trim_start_matches('-')
-                .chars()
-                .all(|character| character.is_ascii_digit())
-            {
-                return None;
-            }
-            return Some(token);
-        }
-        if token.len() > 8 {
-            return None;
-        }
-    }
-
-    None
-}
-
 fn parse_coordinate(
     coord: &str,
     is_latitude: bool,
@@ -408,6 +251,9 @@ fn parse_coordinate(
             let degrees: f64 = coord[0..2].parse().ok()?;
             let minutes: f64 = coord[2..4].parse().ok()?;
             let seconds: f64 = coord[4..6].parse().ok()?;
+            if minutes >= 60.0 || seconds >= 60.0 {
+                return None;
+            }
             degrees + minutes / 60.0 + seconds / 3600.0
         }
         7 => {
@@ -415,14 +261,7 @@ fn parse_coordinate(
             let decimal: f64 = coord[2..7].parse().ok()?;
             degrees + decimal / 100000.0
         }
-        8 => {
-            let degrees: f64 = coord[0..2].parse().ok()?;
-            let minutes: f64 = coord[2..4].parse().ok()?;
-            let seconds: f64 = coord[4..6].parse().ok()?;
-            let hundredths: f64 = coord[6..8].parse().ok()?;
-            degrees + minutes / 60.0 + (seconds + hundredths / 100.0) / 3600.0
-        }
-        _ => coord.parse().ok()?,
+        _ => return None,
     };
 
     if is_latitude {
@@ -432,41 +271,9 @@ fn parse_coordinate(
     }
 }
 
-fn split_fused_coordinate_token(
-    normalized: &[String],
-    token: &str,
-    hemisphere: LongitudeHemisphere,
-) -> Option<(String, String)> {
-    if token.starts_with('-')
-        || token.starts_with('+')
-        || token.len() != 8
-        || normalized.len().is_multiple_of(2)
-    {
-        return None;
-    }
-
-    if normalized
-        .iter()
-        .any(|coord| coord.starts_with('-') || coord.len() > 5)
-    {
-        return None;
-    }
-
-    let lon = token[..4].to_string();
-    let lat = token[4..].to_string();
-    let pending_latitude = normalized.last()?;
-
-    parse_coordinate(pending_latitude, true, hemisphere)?;
-    parse_coordinate(&lon, false, hemisphere)?;
-    parse_coordinate(&lat, true, hemisphere)?;
-
-    Some((lon, lat))
-}
-
 fn validate_polygon(
     mut points: Vec<(f64, f64)>,
     raw: &str,
-    _issues: &mut Vec<ProductParseIssue>,
 ) -> Result<Vec<(f64, f64)>, ProductParseIssue> {
     if points.len() < 3 {
         return Err(ProductParseIssue::new(
@@ -642,24 +449,18 @@ mod tests {
     }
 
     #[test]
-    fn parse_latlon_with_split_coordinate_token() {
-        let text = "LAT...LON 4000 9800 4100 98\n00 4200 9900 4000 9800";
-        let polygons = parse_latlon_polygons(text);
-
-        assert_eq!(polygons.len(), 1);
-        assert_eq!(polygons[0].points.len(), 4);
-    }
-
-    #[test]
-    fn parse_latlon_repairs_fused_middle_token() {
-        let text = "LAT...LON 4000 9800 4100 98112979 4000 9800";
-        let (_polygons, issues) = parse_latlon_polygons_with_issues(text);
-
-        assert!(
-            issues
-                .iter()
-                .any(|issue| issue.code == "latlon_fused_token_repaired")
-        );
+    fn reject_split_and_fused_coordinate_tokens() {
+        for text in [
+            "LAT...LON 4000 9800 4100 98\n00 4200 9900 4000 9800",
+            "LAT...LON 4000 9800 4100 98112979 4000 9800",
+            "LAT...LON 4000 9800 4100 98112979\n42009800",
+        ] {
+            assert!(parse_latlon_polygons(text).is_empty());
+            assert_eq!(
+                parse_latlon_polygons_with_issues(text).1[0].code,
+                "invalid_latlon_coordinate_format"
+            );
+        }
     }
 
     #[test]
@@ -735,18 +536,6 @@ mod tests {
         let polygons = parse_latlon_polygons(text);
 
         assert_eq!(polygons.len(), 2);
-    }
-
-    #[test]
-    fn parse_packed_wrapped_and_fused_tokens_in_same_block() {
-        let text = "LAT...LON 4000 9800 4100 98112979\n42009800";
-        let (_polygons, issues) = parse_latlon_polygons_with_issues(text);
-
-        assert!(
-            issues
-                .iter()
-                .any(|issue| issue.code == "latlon_fused_token_repaired")
-        );
     }
 
     #[test]

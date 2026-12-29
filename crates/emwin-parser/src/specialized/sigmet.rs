@@ -436,7 +436,8 @@ fn parse_header_section(raw: &str) -> Option<SigmetSection> {
     // Validity must carry both DDHHMM endpoints.
     let validity = *tokens.get(index)?;
     let (valid_from, valid_to) = validity.split_once('/')?;
-    if !is_ddhhmm(valid_from) || !is_ddhhmm(valid_to) {
+    // Validate the start and end clocks separately so only ends allow hour 24.
+    if !is_ddhhmm(valid_from, false) || !is_ddhhmm(valid_to, true) {
         return None;
     }
 
@@ -491,38 +492,44 @@ fn extract_fixes_after_fir(compact: &str, is_cancellation: bool) -> Option<Strin
 
 /// Builds a polygon only from coordinates explicitly written after the `WI` marker.
 fn parse_explicit_sigmet_polygon(raw: &str) -> Option<LatLonPolygon> {
-    // Strip punctuation so coordinate tokens can be parsed uniformly.
-    let tokens = raw
+    // Keep separators so a missing vertex cannot disappear between two valid points.
+    let spaced = raw.replace('-', " - ");
+    // The WI marker distinguishes the area from hazard positions in the preamble.
+    let mut tokens = spaced
         .split_whitespace()
-        .map(|token| token.trim_matches(|ch: char| !ch.is_ascii_alphanumeric()))
-        .filter(|token| !token.is_empty())
-        .collect::<Vec<_>>();
-    // Explicit polygons start after the standalone `WI` token, excluding hazard positions.
-    let marker = tokens.iter().position(|token| *token == "WI")?;
-    // Only three or more explicitly written vertices become geometry.
+        .map(|s| s.trim_matches([',', '.', ';', '=']))
+        .peekable();
+    tokens.find(|t| *t == "WI")?;
+    // Require each explicit vertex, including wrapped pairs, in source order.
     let mut points = Vec::new();
-    // Start coordinate scanning immediately after the `WI` marker.
-    let mut index = marker + 1;
-    while index < tokens.len() {
-        if let Some(point) = parse_combined_coordinate(tokens[index]) {
-            points.push(point);
-            index += 1;
+    loop {
+        // Read one packed or two separate hemisphere coordinates.
+        let token = tokens.next()?;
+        points.push(match parse_combined_coordinate(token) {
+            Some(point) => point,
+            None => (
+                parse_sigmet_latitude(token)?,
+                parse_sigmet_longitude(tokens.next()?)?,
+            ),
+        });
+        if tokens.next_if_eq(&"-").is_some() {
             continue;
         }
-        if let Some(lat) = parse_sigmet_latitude(tokens[index])
-            && let Some(lon) = tokens
-                .get(index + 1)
-                .and_then(|token| parse_sigmet_longitude(token))
+        if !tokens
+            .peek()
+            .is_some_and(|t| matches!(t.as_bytes(), [b'N' | b'S', b'0'..=b'9', ..]))
         {
-            points.push((lat, lon));
-            index += 2;
-            continue;
+            // A detached axis cannot be treated as the end of a polygon.
+            if tokens
+                .peek()
+                .is_some_and(|t| matches!(t.as_bytes(), [b'E' | b'W', b'0'..=b'9', ..]))
+            {
+                return None;
+            }
+            break;
         }
-        index += 1;
     }
-    (points.len() >= 3)
-        .then(|| LatLonPolygon::from_points(points).ok())
-        .flatten()
+    LatLonPolygon::from_points(points).ok()
 }
 
 /// Parses a packed coordinate such as `N2220E14456` or `N12E156`.
@@ -674,12 +681,16 @@ fn extract_identifier(upper: &str) -> Option<String> {
     None
 }
 
-fn is_ddhhmm(token: &str) -> bool {
-    token.len() == 6 && token.chars().all(|ch| ch.is_ascii_digit())
+/// Validate a DDHHMM clock with hour 24 allowed only for an end boundary.
+fn is_ddhhmm(token: &str, allow_end_hour: bool) -> bool {
+    super::parse_day_hour_minute(token, allow_end_hour).is_some()
 }
 
+/// Validate an HHMMZ end clock with hour 24 allowed only at midnight.
 fn is_hhmmz(token: &str) -> bool {
-    token.len() == 5 && token.ends_with('Z') && token[..4].chars().all(|ch| ch.is_ascii_digit())
+    token
+        .strip_suffix('Z')
+        .is_some_and(|digits| super::parse_hour_minute(digits, true).is_some())
 }
 
 #[cfg(test)]
@@ -811,5 +822,78 @@ mod tests {
         assert_eq!(geometry.points.first(), geometry.points.last());
         let (_, first_lon) = geometry.points[0];
         assert!((first_lon - (127.0 + 37.0 / 60.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn explicit_polygon_preserves_wrapped_vertices_and_rejects_corruption() {
+        let text = |body: &str| {
+            format!(
+                r#"WAAF SIGMET 05 VALID 090100/090700 WAAA-
+WAAF UJUNG PANDANG FIR VA ERUPTION MT IBU PSN N0129 E12738 VA CLD
+OBS AT 0040Z WI {body} SFC/FL070 MOV SE 10KT NC=
+"#
+            )
+        };
+        let valid = parse_sigmet_bulletin(&text(
+            r#"N0129 E12737 - N0131 E12738 - N0129 E12751 - N0117
+E12744 - N0129 E12737"#,
+        ))
+        .expect("valid SIGMET should parse");
+        let geometry = valid.sections[0]
+            .geometry
+            .as_ref()
+            .expect("explicit polygon");
+        assert_eq!(geometry.points.len(), 5);
+        assert_eq!(geometry.points.first(), geometry.points.last());
+
+        for corrupted in [
+            "N0129 E12737 - N0131 BAD - N0129 E12751 - N0117 E12744 - N0129 E12737",
+            "N0129 E12737 - N0131 - E12738 - N0129 E12751 - N0117 E12744 - N0129 E12737",
+            "N0129 E12737 - N0131 E12738 - N0129 E12751 - N0199 E12744 - N0129 E12737",
+            "N0129 E12737 - N0131 E12738 - N0129 E12751 - N0117 E12744 - BOGUS - N0129 E12737",
+        ] {
+            let bulletin = parse_sigmet_bulletin(&text(corrupted))
+                .expect("corrupted SIGMET section should parse");
+            assert!(
+                bulletin.sections[0].geometry.is_none(),
+                "corrupted vertex should not produce geometry: {corrupted}"
+            );
+        }
+    }
+    #[test]
+    fn rejects_invalid_sigmet_clock_bounds() {
+        let header = |validity: &str| {
+            format!("KZAK SIGMET ALFA 1 VALID {validity} KKCI-\nOAKLAND OCEANIC FIR EMBD TS.")
+        };
+        for validity in [
+            "000100/010200",
+            "320100/010200",
+            "012400/020100",
+            "010100/012460",
+            "010100/012500",
+            "010100/0124X0",
+        ] {
+            assert!(
+                parse_sigmet_bulletin(&header(validity)).is_none(),
+                "{validity}"
+            );
+        }
+        let bulletin = parse_sigmet_bulletin(&header("010100/012400")).unwrap();
+        assert_eq!(bulletin.sections[0].valid_from.as_deref(), Some("010100"));
+        assert_eq!(bulletin.sections[0].valid_to.as_deref(), Some("012400"));
+        for (until, expected) in [
+            ("1355Z", Some("1355Z")),
+            ("2400Z", Some("2400Z")),
+            ("2460Z", None),
+            ("2500Z", None),
+            ("12Z", None),
+            ("1355", None),
+        ] {
+            let text = format!(
+                "CONVECTIVE SIGMET 54E\nVALID UNTIL {until}\nPA\nFROM 10NW EWC-40NNE HNN-20ESE VXV\nLINE EMBD TS 35 NM WIDE MOV FROM 24020KT."
+            );
+            let parsed = parse_sigmet_bulletin(&text).unwrap();
+            assert_eq!(parsed.sections[0].valid_to.as_deref(), expected, "{until}");
+        }
     }
 }

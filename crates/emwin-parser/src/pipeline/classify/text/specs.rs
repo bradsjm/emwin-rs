@@ -90,6 +90,19 @@ pub(crate) const CWA_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     malformed_pil: None,
 };
 
+/// Watch headers establish the family before validation of dates and actions.
+pub(crate) const SAW_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
+    source: ProductEnrichmentSource::TextHeader,
+    family: "saw_bulletin",
+    title: "SPC preliminary notice of watch",
+    issue_kind: "saw_parse",
+    invalid_code: "invalid_saw_bulletin",
+    invalid_message: "Watch bulletin does not match a supported watch format.",
+    missing_reference_code: Some("missing_reference_time"),
+    missing_reference_message: Some("Watch validity requires a UTC reference time."),
+    malformed_pil: None,
+};
+
 pub(crate) const WWP_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     source: ProductEnrichmentSource::TextHeader,
     family: "wwp_bulletin",
