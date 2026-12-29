@@ -38,27 +38,14 @@ pub(super) async fn connect_pool(config: &PostgresConfig) -> PersistResult<PgPoo
         .connect_with(options)
         .await?;
 
-    // Refuse a populated legacy archive before SQLx can run older pending rebuilds.
-    let (legacy, has_events): (bool, bool) = sqlx::query_as(
-        "SELECT to_regclass('products') IS NOT NULL
-          AND to_regclass('incident_area_history') IS NULL,
-          to_regclass('alerting.source_events') IS NOT NULL",
-    )
-    .fetch_one(&pool)
-    .await?;
-    // Source events can outlive their products. Migration 0008 would rewrite those snapshots.
-    if legacy
-        && (sqlx::query_scalar::<_, bool>("SELECT EXISTS (SELECT FROM products)")
-            .fetch_one(&pool)
-            .await?
-            || (has_events
-                && sqlx::query_scalar::<_, bool>(
-                    "SELECT EXISTS (SELECT FROM alerting.source_events)",
-                )
-                .fetch_one(&pool)
-                .await?))
-    {
-        return Err(PersistError::InvalidConfig("Weather history requires a fresh archive database. Keep the previous archive separate.".into()));
+    // Reject previous archives before SQLx touches migration metadata.
+    let previous: bool = sqlx::query_scalar(
+        "SELECT (to_regclass('products') IS NOT NULL OR to_regclass('alerting.source_events') IS NOT NULL)
+            AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid=to_regclass('incident_area_history')
+                AND attname='cyclone_id' AND NOT attisdropped)",
+    ).fetch_one(&pool).await?;
+    if previous {
+        return Err(PersistError::InvalidConfig("Archive database uses a pre-0016 schema. Weather continuity requires a fresh PostgreSQL/PostGIS database and a separate payload path; keep the previous archive untouched.".into()));
     }
     super::MIGRATOR.run(&pool).await?;
     sqlx::query_scalar::<_, String>("SELECT postgis_version()")

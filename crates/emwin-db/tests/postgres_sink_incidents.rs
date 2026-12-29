@@ -340,7 +340,8 @@ async fn incident_projection_tracks_lifecycle_and_lineage() {
     let incident = fetch_incident(&sink, key)
         .await
         .expect("incident should exist after EXP");
-    assert_eq!(incident.current_status, "expired");
+    // An expiration announcement cannot reopen a cancellation.
+    assert_eq!(incident.current_status, "cancelled");
     assert_eq!(incident.latest_vtec_action, "EXP");
     assert_eq!(incident.first_product_id, new_id);
     assert_eq!(incident.latest_product_id, exp_id);
@@ -733,6 +734,49 @@ async fn incident_cleanup_expires_active_rows_with_past_end_utc() {
     assert_eq!(incident.current_status, "expired");
 
     cleanup_rows(&sink, &[filename], &[key]).await;
+}
+
+#[tokio::test]
+async fn same_product_corrected_evidence_emits_once() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let name = "SAME-KEY-EMERGENCY.TXT";
+    cleanup_rows(&sink, &[name], &[]).await;
+    let mut changes = sink.subscribe_incident_changes();
+    for tag in [
+        "",
+        "FLASH FLOOD EMERGENCY FOR HUNT\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC",
+        "FLASH FLOOD EMERGENCY FOR HUNT\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC",
+    ] {
+        persist_metadata(
+            &sink,
+            build_vtec_metadata(
+                name,
+                1_741_175_200,
+                "NEC001-051800-",
+                &[
+                    vtec_line('O', "CON", 5422, "000000T0000Z", "250305T1800Z"),
+                    tag.into(),
+                ],
+            ),
+        )
+        .await;
+    }
+    let original = recv_incident_change(&mut changes).await;
+    let corrected = recv_incident_change(&mut changes).await;
+    assert_eq!(
+        original.incident.latest_product_id,
+        corrected.incident.latest_product_id
+    );
+    assert_eq!(original.incident.emergency, None);
+    assert_eq!(corrected.incident.emergency, Some(true));
+    assert_eq!(
+        corrected.incident.damage_threat.as_deref(),
+        Some("CATASTROPHIC")
+    );
+    assert!(changes.try_recv().is_err());
+    cleanup_rows(&sink, &[name], &[]).await;
 }
 
 #[tokio::test]

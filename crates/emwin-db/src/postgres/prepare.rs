@@ -82,6 +82,12 @@ pub(super) struct ProductIssueRow {
 
 #[derive(Debug)]
 pub(super) struct ProductVtecRow {
+    /// Explicit emergency declaration or lower-level update.
+    pub(super) emergency: Option<bool>,
+    /// Printed damage level.
+    pub(super) damage_threat: Option<String>,
+    /// Verified local advisory identity.
+    pub(super) cyclone: Option<emwin_parser::Cyclone>,
     /// Resolved class for compound status and action selectors.
     pub(super) transmission: &'static str,
     pub(super) segment_index: Option<i32>,
@@ -450,7 +456,7 @@ fn collect_vtec_event_rows(
     for segment in &body.segments {
         let segment_index = Some(usize_to_i32(segment.segment_index, "segment_index")?);
         for vtec in &segment.vtec {
-            push_vtec_row(&mut prepared.vtec, segment_index, vtec);
+            push_vtec_row(&mut prepared.vtec, segment_index, vtec, body);
         }
         for (hvtec_index, hvtec) in segment.hvtec.iter().enumerate() {
             push_hvtec_row(
@@ -637,8 +643,25 @@ fn push_ugc_bucket(
     }
 }
 
-fn push_vtec_row(target: &mut Vec<ProductVtecRow>, segment_index: Option<i32>, vtec: &VtecCode) {
+/// Keep evidence bound to its source segment and operational hazard.
+fn push_vtec_row(
+    target: &mut Vec<ProductVtecRow>,
+    segment_index: Option<i32>,
+    vtec: &VtecCode,
+    body: &VtecEventBody,
+) {
     target.push(ProductVtecRow {
+        emergency: vtec.emergency,
+        damage_threat: vtec.damage_threat.clone(),
+        cyclone: body
+            .cyclone
+            .as_ref()
+            .filter(|_| {
+                vtec.status == 'O'
+                    && matches!(vtec.significance, 'A' | 'W')
+                    && matches!(vtec.phenomena.as_str(), "HU" | "TR" | "SS")
+            })
+            .cloned(),
         segment_index,
         transmission: "unknown",
         status: vtec.status.to_string(),

@@ -71,6 +71,92 @@ fn incident_key(
 }
 
 #[tokio::test]
+async fn scheduled_expiration_is_inclusive_and_cleanup_is_once_only() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = ["SCHEDULED.TXT", "NO-END.TXT", "ELAPSED.TXT"];
+    cleanup_rows(&sink, &names, &[]).await;
+    let end = 1_741_197_600;
+    for (n, until) in ["250305T1800Z", "000000T0000Z", "250305T1700Z"]
+        .into_iter()
+        .enumerate()
+    {
+        let etn = 5300 + n as i64;
+        let key = incident_key("KOAX", "FF", "W", etn, 2025);
+        persist_metadata(
+            &sink,
+            build_vtec_metadata(
+                names[n],
+                end - 540,
+                "NEC001-051751-",
+                &[vtec_line('O', "EXP", etn, "000000T0000Z", until)],
+            ),
+        )
+        .await;
+        assert_eq!(
+            sink.get_incident(&key)
+                .await
+                .unwrap()
+                .unwrap()
+                .current_status,
+            "expired"
+        );
+        assert_eq!(
+            area_rows(&sink, &key).await[0].source_status,
+            if n == 0 { "active" } else { "expired" }
+        );
+        for at in [end - 540, end, end + 1] {
+            let list = sink
+                .list_incidents(IncidentListQuery {
+                    active_at: Some(utc_timestamp(at)),
+                    etn: Some(etn),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(list.items.len(), usize::from(n == 0 && at <= end));
+            let map = sink
+                .list_situation_layer(
+                    emwin_service::SituationLayerQuery::new(
+                        emwin_service::SituationLayer::Warnings,
+                        utc_timestamp(at),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                map.iter().any(|f| f.incident.as_ref() == Some(&key)),
+                n == 0 && at <= end
+            );
+        }
+    }
+    assert_eq!(
+        sink.expire_active_incidents(utc_timestamp(end))
+            .await
+            .unwrap()
+            .expired_count,
+        0
+    );
+    for expected in [1, 0] {
+        assert_eq!(
+            sink.expire_active_incidents(utc_timestamp(end + 1))
+                .await
+                .unwrap()
+                .expired_count,
+            expected
+        );
+    }
+    cleanup_rows(&sink, &names, &[]).await;
+}
+
+#[tokio::test]
 async fn mixed_segment_statement_cancels_only_its_ugc_area() {
     let Some(sink) = connect_test_sink().await else {
         return;
@@ -130,7 +216,14 @@ async fn mixed_segment_statement_cancels_only_its_ugc_area() {
         .await
         .expect("incident query should succeed")
         .expect("mixed statement should create the incident");
-    assert_eq!(incident.current_status, "active");
+    assert_eq!(incident.current_status, "expired");
+    let stored: String =
+        sqlx::query_scalar("SELECT current_status FROM incidents WHERE latest_product_id=$1")
+            .bind(incident.latest_product_id)
+            .fetch_one(&sink.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored, "active");
     assert_eq!(incident.latest_vtec_action, "CON");
     assert_eq!(incident.end_utc, Some(vtec_end));
 
@@ -192,7 +285,14 @@ async fn partial_cancellation_keeps_surviving_area_active_until_all_areas_end() 
         .await
         .expect("incident query should succeed")
         .expect("surviving area should keep incident present");
-    assert_eq!(incident.current_status, "active");
+    assert_eq!(incident.current_status, "expired");
+    let stored: String =
+        sqlx::query_scalar("SELECT current_status FROM incidents WHERE latest_product_id=$1")
+            .bind(incident.latest_product_id)
+            .fetch_one(&sink.pool())
+            .await
+            .unwrap();
+    assert_eq!(stored, "active");
     assert_eq!(incident.latest_vtec_action, "CAN");
     assert_eq!(incident.end_utc, Some(utc_timestamp(1_741_197_600)));
 
@@ -418,14 +518,18 @@ async fn partial_expiry_uses_remaining_active_areas_and_keeps_unknown_end_open()
         .await
         .expect("cleanup before remaining end should succeed");
     assert_eq!(cleanup_19.expired_count, 0);
-    assert_eq!(
-        sink.get_incident(&key)
-            .await
-            .expect("incident query should succeed")
-            .expect("incident should remain")
-            .current_status,
-        "active"
-    );
+    let stored = fetch_incident(
+        &sink,
+        TestIncidentKey {
+            office: "KOAX",
+            phenomena: "FF",
+            significance: "W",
+            etn,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(stored.current_status, "active");
 
     let cleanup_21 = sink
         .expire_active_incidents(utc_timestamp(1_741_208_400))

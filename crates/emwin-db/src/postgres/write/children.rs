@@ -74,7 +74,7 @@ async fn insert_product_vtec(
         return Ok(());
     }
     let mut builder = QueryBuilder::<Postgres>::new(
-        "INSERT INTO product_vtec (product_id, segment_index, status, action, office, phenomena, significance, etn, begin_utc, end_utc, transmission) ",
+        "INSERT INTO product_vtec (product_id, segment_index, status, action, office, phenomena, significance, etn, begin_utc, end_utc, transmission, emergency, damage_threat, cyclone_id, cyclone_name) ",
     );
     builder.push_values(rows, |mut row, vtec| {
         row.push_bind(product_id)
@@ -87,7 +87,11 @@ async fn insert_product_vtec(
             .push_bind(vtec.etn)
             .push_bind(vtec.begin_utc)
             .push_bind(vtec.end_utc)
-            .push_bind(vtec.transmission);
+            .push_bind(vtec.transmission)
+            .push_bind(vtec.emergency)
+            .push_bind(&vtec.damage_threat)
+            .push_bind(vtec.cyclone.as_ref().map(|c| &c.id))
+            .push_bind(vtec.cyclone.as_ref().map(|c| &c.name));
     });
     builder.build().execute(&mut **tx).await?;
     Ok(())

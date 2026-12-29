@@ -36,10 +36,11 @@ pub(crate) async fn list_incidents_query(
                 AND (start_utc IS NULL OR start_utc<=at_time) AND (end_utc IS NULL OR end_utc>=at_time)
               GROUP BY office,phenomena,significance,etn,event_year
             ) SELECT * FROM (
-              SELECT active.*,s.latest_vtec_action,'active'::text AS current_status,
+              SELECT active.*,e.*,s.latest_vtec_action,'active'::text AS current_status,
                 to_timestamp(s.source_timestamp_utc) AS issued_at,to_timestamp(s.source_timestamp_utc) AS last_updated_at,
                 s.product_id AS latest_product_id,s.first_product_id,to_timestamp(s.source_timestamp_utc) AS latest_product_timestamp_utc
-              FROM sources s JOIN active USING(office,phenomena,significance,etn,event_year)
+              FROM sources s JOIN active USING(office,phenomena,significance,etn,event_year),cutoff
+              CROSS JOIN LATERAL incident_evidence(s.office,s.phenomena,s.significance,s.etn,s.event_year,at_time) e
             ) snapshot");
         sql
     } else {
@@ -149,7 +150,8 @@ pub(crate) async fn list_incident_products_query(
          CROSS JOIN LATERAL (
              SELECT jsonb_agg(jsonb_build_object('ugc_code',ugc_code,'action',action,
                  'source_status',source_status,'segment_index',segment_index,
-                 'start_utc',start_utc,'end_utc',end_utc) ORDER BY segment_index,ugc_code) AS changes
+                 'start_utc',start_utc,'end_utc',end_utc,'emergency',emergency,'damage_threat',damage_threat,
+                 'cyclone',CASE WHEN cyclone_id IS NOT NULL THEN jsonb_build_object('id',cyclone_id,'name',cyclone_name) END) ORDER BY segment_index,ugc_code) AS changes
              FROM incident_area_history a WHERE a.product_id=products.product_id AND office = ",
              archived_product_summary_select_sql()),
     );

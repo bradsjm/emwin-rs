@@ -191,6 +191,12 @@ pub(crate) struct FilesResponse {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct IncidentSummaryPayload {
+    /// Explicit emergency declaration or lower-level update.
+    pub(crate) emergency: Option<bool>,
+    /// Printed damage level.
+    pub(crate) damage_threat: Option<String>,
+    /// Verified local advisory identity.
+    pub(crate) cyclone: Option<emwin_service::CycloneIdentity>,
     pub(crate) office: String,
     pub(crate) phenomena: String,
     pub(crate) significance: String,
@@ -223,6 +229,9 @@ impl IncidentSummaryPayload {
             etn: incident.etn,
             event_year: incident.event_year,
             current_status: incident.current_status,
+            emergency: incident.emergency,
+            damage_threat: incident.damage_threat,
+            cyclone: incident.cyclone,
             latest_vtec_action: incident.latest_vtec_action,
             issued_at: incident.issued_at,
             start_utc: incident.start_utc,
@@ -240,6 +249,12 @@ impl IncidentSummaryPayload {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct IncidentDetailPayload {
+    /// Explicit emergency declaration or lower-level update.
+    pub(crate) emergency: Option<bool>,
+    /// Printed damage level.
+    pub(crate) damage_threat: Option<String>,
+    /// Verified local advisory identity.
+    pub(crate) cyclone: Option<emwin_service::CycloneIdentity>,
     pub(crate) office: String,
     pub(crate) phenomena: String,
     pub(crate) significance: String,
@@ -272,6 +287,9 @@ impl IncidentDetailPayload {
             etn: incident.etn,
             event_year: incident.event_year,
             current_status: incident.current_status,
+            emergency: incident.emergency,
+            damage_threat: incident.damage_threat,
+            cyclone: incident.cyclone,
             latest_vtec_action: incident.latest_vtec_action,
             issued_at: incident.issued_at,
             start_utc: incident.start_utc,

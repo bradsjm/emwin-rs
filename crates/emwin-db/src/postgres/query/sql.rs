@@ -2,12 +2,13 @@ use emwin_service::FacetDimension;
 
 pub(crate) fn incident_select_sql() -> String {
     String::from(
-        "SELECT
+        "SELECT * FROM (SELECT
             office,
             phenomena,
             significance,
             etn, event_year,
-            current_status,
+            CASE WHEN current_status='active' AND end_utc<statement_timestamp()
+                THEN 'expired' ELSE current_status END AS current_status,
             latest_vtec_action,
             issued_at,
             start_utc,
@@ -15,8 +16,8 @@ pub(crate) fn incident_select_sql() -> String {
             last_updated_at,
             first_product_id,
             latest_product_id,
-            latest_product_timestamp_utc
-         FROM incidents",
+            latest_product_timestamp_utc,e.*
+         FROM incidents i CROSS JOIN LATERAL incident_evidence(office,phenomena,significance,etn,event_year,statement_timestamp()) e) snapshot",
     )
 }
 

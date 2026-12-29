@@ -20,7 +20,9 @@ WITH params AS (
     SELECT h.*, (h.office,h.phenomena,h.significance,h.etn,h.event_year) AS event_key,
            shape.states, coalesce(shape.geom,watch.geom) AS geom,
            jsonb_build_object('areas',shape.areas, 'start_utc',shape.valid_from, 'end_utc',shape.valid_to,
-             'motion',shape.motion,'measurements',shape.measurements, 'watch_product_id',watch.id,
+             'cyclone',incident_cyclone(h.office,h.phenomena,h.significance,h.etn,h.event_year,
+                CASE WHEN h.active THEN ends ELSE to_timestamp(h.source_timestamp_utc) END),
+             'emergency',shape.emergency,'damage_threat',shape.damage_threat,'motion',shape.motion,'measurements',shape.measurements, 'watch_product_id',watch.id,
              'geometry_sources',CASE WHEN shape.geom IS NULL AND watch.geom IS NOT NULL
                               THEN ARRAY['approximate_watch'] ELSE shape.sources END) AS weather
     FROM selected h CROSS JOIN params
@@ -45,6 +47,7 @@ WITH params AS (
             SELECT a.product_id,a.segment_index, ST_Union(a.geom) AS coverage,
                    count(*) AS remaining,
                    jsonb_agg(jsonb_build_object('ugc_code',a.ugc_code,'action',a.action,
+                       'emergency',a.emergency,'damage_threat',a.damage_threat,
                        'product_id',a.product_id,'segment',a.segment_index,'boundary_edition',a.edition,
                        'start_utc',a.start_utc,'end_utc',a.end_utc) ORDER BY a.ugc_code) AS details
             FROM areas a GROUP BY a.product_id,a.segment_index
@@ -98,6 +101,9 @@ WITH params AS (
         SELECT (SELECT array_agg(DISTINCT left(ugc_code,2)) FILTER (WHERE ugc_code IS NOT NULL) FROM areas) AS states,
                (SELECT jsonb_agg(detail ORDER BY detail->>'ugc_code') FROM segments s,
                    jsonb_array_elements(s.details) detail) AS areas,
+               (SELECT bool_or(emergency) FROM areas WHERE source_status='active') AS emergency,
+               (SELECT damage_threat FROM areas WHERE source_status='active'
+                  ORDER BY threat_rank(damage_threat) DESC NULLS LAST LIMIT 1) AS damage_threat,
                (SELECT min(start_utc) FROM areas) AS valid_from,
                (SELECT CASE WHEN count(end_utc)=count(*) THEN max(end_utc) END FROM areas) AS valid_to,
                (SELECT jsonb_agg(jsonb_build_object('time_utc',m.time_utc,'direction_degrees',m.direction_degrees,

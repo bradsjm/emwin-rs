@@ -51,7 +51,7 @@ pub(super) async fn reconcile_incidents(
     for (office, phenomena, significance, etn) in keys {
         // The migration and live path share one area-history and rollup reducer.
         let rows = sqlx::query(
-            "SELECT (snapshot).*, created FROM rebuild_incident_history($1,$2,$3,$4,$5)",
+            "SELECT (snapshot).*, created, previous_areas,current_areas,emergency,damage_threat,cyclone FROM rebuild_incident_history($1,$2,$3,$4,$5)",
         )
         .bind(office)
         .bind(phenomena)

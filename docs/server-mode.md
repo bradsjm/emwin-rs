@@ -107,13 +107,15 @@ Use the event year after the event tracking number (ETN). For example, request `
 
 Only operational VTEC records (status `O`) contribute to incidents. A `NEW` record uses the UTC year of issue. For other actions, a matching start time takes precedence. Otherwise, a continuing event can keep its year across January 1 if its validity includes the issue time. If neither rule applies, the server uses the start year or, without a start, the issue year.
 
-**Migration 0009 requires a fresh archive.** Do not point this version at a populated older database. The new area history, observation times and alert snapshots cannot be recovered from the old projections.
+Scheduled `EXP` bulletins keep the `EXP` action and use the VTEC end time, not the UGC purge time. An incident stays active through its inclusive VTEC end time and projects as `expired` in current reads once that finite end passes. `CAN` and `UPG` end scope immediately. A missing or past `EXP` end is terminal, and `EXP` never reopens a cancelled, upgraded, or expired scope.
 
-1. Stop the old writers and alert workers. Keep the old database, payloads and configuration together for rollback.
-2. Configure an empty PostgreSQL database with PostGIS and a separate payload location. Use the same new database for the server, queries and alert worker.
-3. Start the server. Verify the archive status at `/v1/health` and check a known product and its location. A new archive has no historical coverage until it receives source products.
-4. Recreate the alert configuration. Check rule simulations before enabling deliveries. Replayed products create source events. A new archive does not retain previous delivery keys.
-5. To roll back, stop the new processes. Restart the previous version with its original database and payload location.
+**Migration 0016 requires a fresh archive and a separate payload path.** Do not point this version at a populated older database. Startup detects existing EMWIN tables without the new schema and refuses to start before SQLx runs migrations. Reconnecting to a database already on migration 0016 succeeds.
+
+1. Stop all previous writers and alert workers. Leave the previous database, payload storage, and configuration untouched for rollback.
+2. Create an empty PostgreSQL database with PostGIS and a separate payload path. Point the server, query CLI, and alert worker to the new database. Do not import old alert queues.
+3. Start the server. Verify `/v1/health` and check a known product. A fresh archive has no historical coverage until it receives source products.
+4. Recreate alert rules, contact points, and silences. Simulate rules before enabling deliveries.
+5. If startup or migration fails, keep new alert workers stopped. To roll back, stop the new processes and start the previous binaries with the untouched previous database and payload path.
 
 ### Weather Wire archive upgrade
 

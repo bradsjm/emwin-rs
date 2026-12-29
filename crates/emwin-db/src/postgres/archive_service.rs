@@ -49,7 +49,8 @@ impl PostgresMetadataSink {
                     last_updated_at,
                     first_product_id,
                     latest_product_id,
-                    latest_product_timestamp_utc",
+                    latest_product_timestamp_utc,NULL::boolean AS emergency, NULL::text AS damage_threat,
+                    incident_cyclone(office,phenomena,significance,etn,event_year,$1) AS cyclone",
             )
             .bind(now)
             .map(|row| IncidentChange {

@@ -11,6 +11,11 @@ use sqlx::types::Json as SqlxJson;
 
 pub(crate) fn incident_summary_from_row(row: &PgRow) -> IncidentSummary {
     IncidentSummary {
+        emergency: row.get("emergency"),
+        damage_threat: row.get("damage_threat"),
+        cyclone: row
+            .get::<Option<SqlxJson<emwin_service::CycloneIdentity>>, _>("cyclone")
+            .map(|c| c.0),
         office: row.get("office"),
         phenomena: row.get("phenomena"),
         significance: row.get("significance"),

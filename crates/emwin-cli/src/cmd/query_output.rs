@@ -498,6 +498,9 @@ mod tests {
 
     fn incident_summary() -> IncidentSummary {
         IncidentSummary {
+            emergency: None,
+            damage_threat: None,
+            cyclone: None,
             office: "KOAX".to_string(),
             phenomena: "FF".to_string(),
             significance: "W".to_string(),

@@ -42,9 +42,24 @@ pub struct IncidentChange {
     pub incident: IncidentSummary,
 }
 
+/// Verified cyclone from a local warning statement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CycloneIdentity {
+    /// Official basin, number and year.
+    pub id: String,
+    /// Source name, not a matching key.
+    pub name: String,
+}
+
 /// Summary row for one active or historical incident.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct IncidentSummary {
+    /// Explicit emergency declaration or lower-level update.
+    pub emergency: Option<bool>,
+    /// Printed damage level.
+    pub damage_threat: Option<String>,
+    /// Verified local advisory identity.
+    pub cyclone: Option<CycloneIdentity>,
     /// UTC issue year of the originating event.
     pub event_year: i32,
     pub office: String,
@@ -67,6 +82,12 @@ pub type IncidentDetail = IncidentSummary;
 /// One source segment's action for an area in the selected incident timeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct IncidentAreaChange {
+    /// Explicit emergency declaration or lower-level update.
+    pub emergency: Option<bool>,
+    /// Printed damage level.
+    pub damage_threat: Option<String>,
+    /// Verified local advisory identity.
+    pub cyclone: Option<CycloneIdentity>,
     /// Preserve source order and the link to the product body.
     pub segment_index: Option<i32>,
     /// A missing UGC means no area was specified.
