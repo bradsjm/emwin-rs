@@ -1,3 +1,4 @@
+import { Fragment } from 'preact'
 import { useState } from 'preact/hooks'
 import {
   CircleAlert,
@@ -363,11 +364,11 @@ export function Rows({ rows, open, areas, end, unavailable }) {
       {sorted.slice(offset, offset + 30).map((f, i, page) => {
         // Repeat the name on a page break.
         const storm = f.properties.weather?.cyclone
-        return <>
+        return <Fragment key={f.layer + f.id}>
           {storm && page[i-1]?.properties.weather?.cyclone?.id !== storm.id &&
             <h3 class="pad">{storm.name} ({storm.id})</h3>}
-          <FeatureRow key={f.layer + f.id} {...{ f, areas, open, end }} />
-        </>
+          <FeatureRow {...{ f, areas, open, end }} />
+        </Fragment>
       })}
       {rows.length > 30 && (
         <div class="pager">

@@ -443,3 +443,77 @@ pub struct CellAggregateResult {
     pub completeness: AggregateCompleteness,
     pub items: Vec<CellAggregateBucket>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{ChangeFacts, ChangeReason, ScopeFacts};
+
+    #[test]
+    fn material_changes_are_local_to_the_affected_scope() {
+        let mut scope = ScopeFacts {
+            ugc_code: Some("TXC265".into()),
+            source_status: "active".into(),
+            start_utc: Some("2025-07-04T06:14:00Z".parse().unwrap()),
+            end_utc: Some("2025-07-04T12:00:00Z".parse().unwrap()),
+            emergency: Some(true),
+            damage_threat: Some("CATASTROPHIC".into()),
+        };
+        let sibling = ScopeFacts {
+            ugc_code: Some("TXC019".into()),
+            ..scope.clone()
+        };
+        let compare = |prior: &ScopeFacts, next: ScopeFacts| {
+            ChangeFacts::compare(
+                false,
+                vec![prior.clone(), sibling.clone()],
+                vec![sibling.clone(), next],
+            )
+        };
+        for (next, reason) in [
+            (
+                ScopeFacts {
+                    emergency: Some(false),
+                    ..scope.clone()
+                },
+                ChangeReason::EmergencyExited,
+            ),
+            (
+                ScopeFacts {
+                    damage_threat: Some("CONSIDERABLE".into()),
+                    ..scope.clone()
+                },
+                ChangeReason::ThreatDecreased,
+            ),
+            (
+                ScopeFacts {
+                    source_status: "cancelled".into(),
+                    ..scope.clone()
+                },
+                ChangeReason::CoverageRemoved,
+            ),
+        ] {
+            let facts = compare(&scope, next.clone());
+            assert_eq!(facts.reasons, [reason].into());
+            assert_eq!(facts.previous, [scope.clone()]);
+            assert_eq!(facts.current, [next]);
+            assert!(!facts.escalated());
+        }
+        let omitted = ScopeFacts {
+            start_utc: None,
+            emergency: None,
+            damage_threat: None,
+            ..scope.clone()
+        };
+        assert!(compare(&scope, omitted).reasons.is_empty());
+        scope.emergency = None;
+        scope.damage_threat = Some("SIGNIFICANT".into());
+        let added = ChangeFacts::compare(false, vec![], vec![scope.clone()]);
+        assert_eq!(added.reasons, [ChangeReason::CoverageAdded].into());
+        assert!(!added.escalated());
+        let ended = ChangeFacts::compare(false, vec![scope], vec![]);
+        assert_eq!(
+            ended.reasons,
+            [ChangeReason::CoverageRemoved, ChangeReason::Terminal].into()
+        );
+    }
+}

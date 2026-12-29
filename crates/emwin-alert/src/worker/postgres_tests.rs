@@ -1096,7 +1096,23 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
         ("0903", "CON", "1200", true, 3),
         ("0904", "CON", "1200", true, 3),
         ("0905", "CON", "1200", false, 3),
+        ("0906", "CON", "1200", true, 3),
     ] {
+        if t == "0906" {
+            // A renewed emergency would bypass cooldown, but not this explicit silence.
+            let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
+                .fetch_one(&sink.pool())
+                .await
+                .unwrap();
+            sink.create_alert_silence(AlertSilenceInput {
+                criteria: saved.criteria.clone(),
+                starts_at: now - chrono::Duration::minutes(1),
+                ends_at: now + chrono::Duration::minutes(1),
+                reason: "worker-test-silence".into(),
+            })
+            .await
+            .unwrap();
+        }
         let hazard = if emergency {
             "...FLASH FLOOD EMERGENCY FOR HUNT...\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC"
         } else {
@@ -1148,7 +1164,8 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
         })
         .await
         .unwrap();
-    assert_eq!(simulation.total_matches, 4);
+    assert_eq!(stats.snapshot().alert_matches_silenced_total, 1);
+    assert_eq!(simulation.total_matches, 5);
     cleanup(&sink).await;
 }
 

@@ -1,4 +1,4 @@
-//! The three archive reads must share authentication, reject bad selectors before SQL,
+//! The archive reads must share authentication, reject bad selectors before SQL,
 //! and distinguish missing storage from an empty archive. Direct query tests cannot
 //! verify router middleware, URL decoding, OpenAPI registration or GeoJSON envelopes.
 use super::{build_state, test_state, test_state_with_auth};
@@ -56,6 +56,20 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
                 .iter()
                 .any(|tag| tag["name"] == "situation")
         );
+        get(
+            &app,
+            "/v1/incidents/KPAH/TO/W/38/2021/context",
+            if auth {
+                StatusCode::UNAUTHORIZED
+            } else {
+                StatusCode::SERVICE_UNAVAILABLE
+            },
+        )
+        .await;
+        let context = &spec["paths"]["/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/context"]
+            ["get"];
+        assert_eq!(context["tags"][0], "incidents");
+        assert_eq!(context["security"].is_array(), auth);
         for route in ROUTES {
             get(
                 &app,
@@ -100,6 +114,12 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
 #[tokio::test]
 async fn situation_rejects_unknown_layers_invalid_windows_and_partial_bounds() {
     let app = build_router(test_state(10), None).unwrap();
+    for path in [
+        "/v1/incidents/KPAH/TO/W/38/0/context",
+        "/v1/incidents/KPAH/TO/W/38/2021/context?at=bad",
+    ] {
+        get(&app, path, StatusCode::BAD_REQUEST).await;
+    }
     for suffix in [
         "point?lat=99&lon=0",
         "point?lat=1&lon=NaN",
@@ -155,6 +175,12 @@ async fn situation_empty_archive_has_valid_collections_and_zero_counts() {
         assert!(body["generated_at"].is_string());
         assert_eq!(body["features"], json!([]));
     }
+    get(
+        &app,
+        "/v1/incidents/KPAH/TO/W/38/2021/context?at=1900-01-01T00:00:00Z",
+        StatusCode::NOT_FOUND,
+    )
+    .await;
     let point = get(
         &app,
         "/v1/situation/point?lat=41&lon=-96&at=1900-01-01T00:00:00Z",
