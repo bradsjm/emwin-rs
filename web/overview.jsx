@@ -418,6 +418,20 @@ function cellLabel([west, east, south, north], towns) {
     ? town[0] + ', ' + town[4]
     : ((south + north) / 2).toFixed(2) + '°, ' + ((west + east) / 2).toFixed(2) + '°'
 }
+// Display published labels consistently in the report list and inspector.
+export const reportLabels = {
+  tree_damage: 'Tree damage',
+  building_damage: 'Building damage',
+  power_equipment_damage: 'Power equipment damage',
+  power_outage: 'Power outage',
+  human_harm: 'Injury or death',
+  delayed_report: 'Delayed report',
+  estimated_time: 'Estimated event time',
+  road_closed: 'Road closed',
+  road_obstructed: 'Road obstructed',
+  road_water: 'Water on the road',
+  road_hazardous_surface: 'Hazardous road surface',
+}
 // Present both point observations and incident records in the map's activity dock.
 export function Activity({
   q,
@@ -436,6 +450,8 @@ export function Activity({
 }) {
   // A report cluster can contain several records from the same bulletin.
   const tab = q.feed || 'all'
+  // Keep list-only filters out of the map URL, severe counts and layer requests.
+  const [label, setLabel] = useState('')
   if (!snapshot?.end)
     return (
       <p class="empty" role="status">
@@ -493,12 +509,18 @@ export function Activity({
         ))}
       </>
     )
+  // A changed viewport can remove the previous selection from the available options.
+  const labels = tab === 'lsr'
+    ? [...new Set(rows.filter(f => f.layer === 'lsr').flatMap(f => f.properties.weather?.lsr_labels || []))].sort()
+    : []
+  // Ignore the filter when no longer applicable.
+  const activeLabel = labels.includes(label) ? label : ''
   // Use explicitly selected list scopes, not implicit office or time filters.
   const filtered = rows.filter(
     (f) =>
       tab === 'all' ||
       (tab === 'incidents' && f.properties.incident) ||
-      f.layer === tab ||
+      (f.layer === tab && (!activeLabel || f.properties.weather?.lsr_labels?.includes(activeLabel))) ||
       (tab === 'guidance' && !f.properties.incident && f.layer !== 'lsr') ||
       (tab === 'severe' &&
         f.layer === 'lsr' &&
@@ -531,7 +553,7 @@ export function Activity({
       <Tabs
         items={{ all: 'All', incidents: 'Incidents', lsr: 'Reports', hotspots: 'Hotspots' }}
         value={tab}
-        change={(feed) => change({ feed })}
+        change={(feed) => { setLabel(''); change({ feed }) }}
       />
       {tab === 'hotspots' ? (
         <>
@@ -563,6 +585,17 @@ export function Activity({
         </>
       ) : (
         <>
+          {labels.length > 0 && (
+            <div class="pad fields">
+              <label>
+                Jev classification in visible reports
+                <select value={activeLabel} onChange={e => setLabel(e.currentTarget.value)}>
+                  <option value="">All reports</option>
+                  {labels.map(id => <option value={id}>{reportLabels[id]}</option>)}
+                </select>
+              </label>
+            </div>
+          )}
           {tab === 'severe' && (
             <p class="pad">
               The ribbon counts severe products in the time window. This list shows visible reports and active
@@ -587,7 +620,7 @@ export function Activity({
           )}
           <Rows
             unavailable={unavailable(tab)}
-            key={tab + q.order}
+            key={tab + q.order + activeLabel}
             {...{ open, areas, end }}
             rows={q.order ? filtered.reverse() : filtered}
           />

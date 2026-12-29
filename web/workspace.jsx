@@ -17,7 +17,7 @@ import {
 } from './ui.jsx'
 import { demo, demoTime, queries } from './api.js'
 import { Inset } from './map.jsx'
-import { caps, Rows } from './overview.jsx'
+import { caps, reportLabels, Rows } from './overview.jsx'
 import { countOf, utc, human, hazard, identity, boundsOf, locationName } from './weather.js'
 import { productShapes } from './geometry.js'
 
@@ -454,6 +454,34 @@ function Related({ state, change }) {
     {truncated && <p class="notice">Response limit reached. Some entries are omitted.</p>}
   </section>
 }
+// Attribute each narrative finding to its source bulletin, not the official warning status.
+function Narrative({ item, openProduct }) {
+  if (!item.warning_evolution?.length) return null
+  return (
+    <section class="stat narrative">
+      <h3>Jev classifications</h3>
+      {item.warning_evolution.map(change => (
+        <div class="stat">
+          <b>{human(change.topic)} · {human(change.change)}</b>
+          {change.ugc_codes.length > 0 && <small>Bulletin coverage: {change.ugc_codes.join(', ')}</small>}
+          {change.history_incomplete && <small>Earlier reports may be missing.</small>}
+          {change.change === 'omitted' && (
+            <p>Bulletin #{item.product_id} no longer mentions this. It does not say the situation ended.</p>
+          )}
+          {[change.current_evidence, change.previous_evidence].map((source, i) => source && (
+            <div>
+              <button class="link" onClick={() => openProduct(source.product_id)}>
+                {i ? 'Previous' : 'Current'} source #{source.product_id} · {utc(source.source_timestamp_utc)}
+              </button>
+              <p>{source.text}</p>
+              <small>Classification confidence: {source.confidence_percent}%</small>
+            </div>
+          ))}
+        </div>
+      ))}
+    </section>
+  )
+}
 // Preserve the matching event identity even if many events share a product.
 export function Incident({
   q,
@@ -691,6 +719,8 @@ export function Incident({
                       <Threat evidence={p.area_changes} phenomena={phenomena} />
                     </button>
                     {n === index && <Areas phenomena={phenomena} rows={p.area_changes} areas={areas} />}
+                    {n === index && !pending && !timeline.error && !detail.error && !source.error &&
+                      <Narrative item={p} openProduct={openProduct} />}
                     <ProductRow product={p} open={openProduct} />
                   </section>
                 ))}
@@ -854,7 +884,7 @@ function Observation({ row }) {
   )
 }
 // Interpret bulletin types without flattening geographic segments.
-function Parsed({ data, reportIndex }) {
+function Parsed({ data, reportIndex, findings }) {
   // Specialized bulletins wrap the projections in artifact.data.
   const body = data.body,
     artifact = data.artifact?.data
@@ -914,6 +944,7 @@ function Parsed({ data, reportIndex }) {
                   .join(' · ')}
               </summary>
               {data.family === 'metar_collective' ? <Observation row={r} /> : <Scalars data={r} />}
+              {n !== reportIndex && <ReportFindings findings={findings} index={n} />}
             </details>
           ))}
           {['sections', 'observations', 'rows', 'documents', 'summaries', 'forecasts'].map((k) =>
@@ -949,12 +980,26 @@ function Parsed({ data, reportIndex }) {
     </>
   )
 }
+// Show scores only beside the remark at its original source index.
+function ReportFindings({ findings, index }) {
+  // A selected report can have several independent impacts.
+  const matched = findings?.filter(f => f.source_index === index)
+  if (!matched?.length) return null
+  return (
+    <div class="stat">
+      <h3>Jev classification confidence</h3>
+      {matched.map(f => <div>{reportLabels[f.label]} · {f.confidence_percent}%</div>)}
+    </div>
+  )
+}
 // Represent source geometry independently of any incident-wide union.
-export function Inspector({ q, at, change, focus, atlas, back, close, locate, openProduct }) {
+export function Inspector({ q, at, rev, change, focus, atlas, back, close, locate, openProduct }) {
   // Reject path-shaped or nonnumeric product parameters before requesting data.
   const valid = /^[1-9][0-9]*$/.test(q.product)
   // Do not silently swap out a bulletin while a reader inspects it.
-  const state = useRequest(valid ? 'products/' + q.product : null)
+  const state = useRequest(valid ? 'products/' + q.product : null, {}, rev)
+  // Omit cached classifications when a refresh fails.
+  const findings = !state.error ? state.data?.product.lsr_enrichment : null
   // The server flattens archive metadata alongside the full parser output.
   const p = state.data?.product,
     d = p?.product_json,
@@ -1010,6 +1055,7 @@ export function Inspector({ q, at, change, focus, atlas, back, close, locate, op
                 <section class="stat">
                   <h3>{['Selected report', report.event_text].filter(Boolean).join(' · ')}</h3>
                   <Scalars data={report} />
+                  <ReportFindings findings={findings} index={reportIndex} />
                 </section>
               )}
               <Facts
@@ -1025,7 +1071,7 @@ export function Inspector({ q, at, change, focus, atlas, back, close, locate, op
               {!shapes.length && <p class="notice">No source geometry. See the office and area codes.</p>}
               <h3>Bulletin header</h3>
               <Scalars data={d.header} />
-              <Parsed data={d} reportIndex={reportIndex} />
+              <Parsed data={d} reportIndex={reportIndex} findings={findings} />
             </div>
           )}
           {tab === 'geometry' && (

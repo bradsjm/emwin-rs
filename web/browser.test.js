@@ -504,6 +504,70 @@ test('point selection uses paused time without serializing the location',async()
   await p.locator('.selected-point').waitFor({state:'detached'})
   await p.close()
 },15000)
+test('Jev findings stay with visible reports and the selected warning step', async () => {
+  for (const width of [390, 1366]) {
+    const p = await open('?mode=demo', width)
+    try {
+      const reports = [{event_text:'Hail',remark:'Measured hail.'},{event_text:'Wind',remark:'Tree down.'}]
+      await p.route('**/v1/situation/layers/lsr?*', r => r.fulfill({json:{features:reports.map((report,i)=>({
+        type:'Feature', id:'lsr_bulletin:8:'+i, geometry:{type:'Point',coordinates:[-97.5+i*0.1,35.2]},
+        properties:{product_id:8,source_timestamp_utc:1750000000, weather:{...report,lsr_labels:i?['tree_damage']:[]}},
+      }))}}))
+      await p.route('**/v1/products/8?*', r => r.fulfill({json:{product:{
+        product_id:8,filename:'LSR.txt',source_timestamp_utc:1750000000,
+        product_json:{artifact:{kind:'lsr',data:{reports}}},
+        lsr_enrichment:[{source_index:1,label:'tree_damage',confidence_percent:97}],
+      }}}))
+      await p.goto(origin+'?feed=lsr&view=35.5,-97.8,6&at=1750000100000')
+      const selector = p.getByLabel('Jev classification in visible reports')
+      await selector.selectOption('tree_damage')
+      await see(p,'1 in view')
+      await selector.selectOption('')
+      await see(p,'2 in view')
+      await selector.selectOption('tree_damage')
+      await p.locator('#workspace .item').first().click()
+      await see(p, 'Selected report · Wind')
+      await see(p, 'Tree damage · 97%')
+      expect(await p.getByText('Tree damage · 97%').count()).toBe(1)
+      await p.goto(origin+'?product=8')
+      await p.getByText('Wind',{exact:true}).first().click()
+      await see(p, 'Tree damage · 97%')
+      const other={...key, phenomena:'FF'}
+      const path='incidents/'+identity(other)
+      await p.route('**/v1/'+path+'?*',r=>r.fulfill({json:{incident:{...other,current_status:'active',latest_product_id:3}}}))
+      await p.route('**/v1/incidents?*',r=>r.fulfill({json:{items:[{...other,current_status:'active',latest_product_id:3}]}}))
+      await p.route('**/v1/'+path+'/products?*',r=>r.fulfill({json:{items:[
+        {product_id:4,filename:'Observed.txt',source_timestamp_utc:1749999900},
+        {product_id:3,filename:'Second.txt',source_timestamp_utc:1750000000,warning_evolution:[
+          {topic:'rescues',change:'omitted',ugc_codes:['OKC027'],previous_evidence:{
+            product_id:4,source_timestamp_utc:1749999900,confidence_percent:98,text:'Rescues are underway.',
+          }},
+        ]},
+      ]}}))
+      const url=origin+'?incident='+identity(other)
+      await p.goto(url)
+      await see(p,'Rescues are underway.')
+      await see(p,'Bulletin #3 no longer mentions this')
+      expect(await p.locator('.narrative').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
+      await click(p,'Earlier bulletin')
+      await see(p,'Bulletin 1 of 2')
+      expect(await p.locator('.narrative').count()).toBe(0)
+      await click(p,'Later bulletin')
+      await p.getByRole('button',{name:/Previous source #4/}).click()
+      await see(p,'Observed wind')
+      expect(new URL(p.url()).searchParams.get('product')).toBe('4')
+      await p.goto(url+'&at=1749999900000&step=3')
+      await see(p,'Selected bulletin unavailable')
+      expect(await p.locator('.narrative').count()).toBe(0)
+      await p.goto(origin+'?incident='+identity(key))
+      await see(p,'Tornado warning')
+      expect(await p.locator('.narrative').count()).toBe(0)
+    } finally {
+      await p.close()
+    }
+  }
+},30000)
+
 test('selected bulletin motion replaces the map motion and never falls back', async()=>{
   for (const width of [390,1366]) {
     const p=await open('?incident='+identity(key),width)

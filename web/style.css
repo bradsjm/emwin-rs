@@ -918,6 +918,17 @@ dd {
   border-color: var(--teal);
   background: #f2faf8;
 }
+.narrative {
+  overflow-wrap: anywhere;
+}
+.narrative p {
+  white-space: pre-wrap;
+  margin: 4px 0;
+}
+.narrative .link {
+  text-align: left;
+  margin-top: 6px;
+}
 .timeline .item {
   padding: 9px;
 }
