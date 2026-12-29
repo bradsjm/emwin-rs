@@ -95,7 +95,7 @@ export function Operations({ paused, change, ...props }) {
       <h2><Icon icon={RadioTower} size={19} />Operations</h2>
       <Tool icon={PanelRightClose} label="Collapse operations" onClick={() => change({collapsed: '1'})} />
     </div>
-    {paused ? <p class="empty">Operations are available in live mode only.</p> : <Monitoring {...props} />}
+    {paused ? <p class="empty">Available in live mode only.</p> : <Monitoring {...props} />}
   </>
 }
 // Pair operational totals with a named reporting interval.
