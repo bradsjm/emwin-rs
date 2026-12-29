@@ -336,6 +336,16 @@ pub(crate) fn parse(
     Some(finalize(sections, issues))
 }
 
+/// Report a matched table with no observations, including an empty sibling.
+fn missing_rows() -> ProductParseIssue {
+    ProductParseIssue::new(
+        "local_parse",
+        "missing_local_observation_rows",
+        "No local observation rows follow the printed headers.",
+        None,
+    )
+}
+
 /// Keeps only decoded sections and reports a header with no usable rows.
 fn finalize(
     sections: Vec<LocalObservationSection>,
@@ -344,12 +354,7 @@ fn finalize(
     // Empty sections are rejected so the pipeline reports a malformed family.
     if sections.is_empty() || !sections.iter().any(section_has_rows) {
         if issues.is_empty() {
-            issues.push(ProductParseIssue::new(
-                "local_parse",
-                "missing_local_observation_rows",
-                "No local observation rows follow the printed headers.",
-                None,
-            ));
+            issues.push(missing_rows());
         }
         return None;
     }
@@ -1071,6 +1076,10 @@ fn parse_buoy_reports(
             .filter(|line| !line.trim().is_empty());
         // A blank table still establishes the family for the missing-row diagnostic.
         let sections = sections.get_or_insert_with(Vec::new);
+        if lines.clone().next().is_none() {
+            issues.push(missing_rows());
+            continue;
+        }
         // Derive field starts and units from the same headings used for regional roundups.
         let layout = MarineLayout::new(table[0], table[1], table[2], lines.clone())?;
         // Diagnose bad stations individually, retaining the other readings.
@@ -1105,9 +1114,12 @@ fn parse_buoy_row(layout: &MarineLayout<'_>, line: &str) -> Option<RwrMarineObse
     if !time.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    // Wind is blank or a complete group with slashes separating the three readings.
+    // The shared decoder validates CALM and its optional gust. Only numeric groups need both separators.
     let wind = line.get(31..42)?;
-    if !wind.trim().is_empty() && (wind.as_bytes()[3] != b'/' || wind.as_bytes()[7] != b'/') {
+    if !wind.trim().is_empty()
+        && !wind.trim_start().starts_with("CALM")
+        && (wind.as_bytes()[3] != b'/' || wind.as_bytes()[7] != b'/')
+    {
         return None;
     }
     layout.parse(line).ok()
@@ -1535,7 +1547,35 @@ $$
             crate::ExtractionOutcome::Malformed
         );
 
+        let calm = row.replace("220/  8/ 11", " CALM      ");
+        let gust = row.replace("220/  8/ 11", " CALM  /  3");
+        let valid = parse_body("OMRXYZ", &format!("{head}{calm}\n{gust}\n{row}"));
+        let LocalObservationSection::BuoyReports { rows } = &valid.sections[0] else {
+            panic!("expected buoy observations");
+        };
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].speed_kt, rows[0].gust_kt), (Some(0), None));
+        assert_eq!((rows[1].speed_kt, rows[1].gust_kt), (Some(0), Some(3)));
+        assert_eq!(rows[1].pressure_mb, Some(1009.1));
+        let repeated = head.split_once("OMRXYZ\n").unwrap().1;
+        let short = enrich(
+            "OMRXYZ",
+            &format!("{head}{calm}\n{gust}\n{row}\n$$\n{repeated}$$"),
+        );
+        assert_eq!(
+            short.extraction_quality().outcome,
+            crate::ExtractionOutcome::Partial
+        );
+        assert_eq!(short.issues.len(), 1);
+        assert_eq!(short.issues[0].code, "missing_local_observation_rows");
+        assert_eq!(
+            short.parsed,
+            Some(ProductArtifact::LocalObservations(valid))
+        );
+
         for bad in [
+            gust.replace("  3", "  ?"),
+            calm.replace("CALM ", "CALMX"),
             row.replace("2130", "2460"),
             row.replace("2130", "    "),
             row.replace("50 50", "50150"),
