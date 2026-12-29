@@ -9,7 +9,6 @@ homepage.workspace = true
 
 [dependencies]
 emwin-db = { path = "../emwin-db" }
-emwin-service = { path = "../emwin-service" }
 emwin-parser = { path = "../emwin-parser" }
 chrono.workspace = true
 reqwest.workspace = true
@@ -21,6 +20,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+emwin-service = { path = "../emwin-service" }
 flate2.workspace = true
 sqlx.workspace = true
 wiremock.workspace = true

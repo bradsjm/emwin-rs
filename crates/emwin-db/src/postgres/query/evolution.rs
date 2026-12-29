@@ -31,42 +31,41 @@ struct History {
     ended: bool,
     /// Emit at most one omission per run of absent statements.
     just_affirmed: bool,
-    /// No reliable comparison exists after an abstention.
-    gap: bool,
 }
 
 impl History {
     /// Evaluate the current bulletin before applying any terminal reset.
     fn advance(
         &mut self,
-        mention: Mention,
-        new: bool,
-        terminal: bool,
+        row: &sqlx::postgres::PgRow,
         issued: i64,
-        end: Option<DateTime<Utc>>,
         topic: NarrativeTopic,
-        segment_index: i32,
     ) -> Option<WarningEvolution> {
+        // The source row, not a model answer, controls continuity.
+        let new = row.get::<&str, _>("action") == "NEW";
+        // Announced expirations can still be active at issue time.
+        let terminal = row.get::<&str, _>("source_status") != "active";
+        // Remember validity even when a classification is missing.
+        let end = row.get("end_utc");
         if new || self.end.is_some_and(|time| time.timestamp() < issued) {
             *self = Self::default();
         }
         self.end = end;
         // Distinguish an initial continuation from a known official opening.
-        let history_incomplete = !new && (!self.comparable || self.gap);
+        let history_incomplete = !new && !self.comparable;
         // Preserve the earlier passage even when the current report omits it.
         let previous_evidence = self.last.clone();
         // An unknown breaks continuity, including any earlier affirmative source.
-        let change = match mention {
+        let change = match mention(row).unwrap_or(Mention::Gap) {
             Mention::Gap => {
                 *self = Self {
-                    gap: true,
                     end,
                     ..Self::default()
                 };
                 None
             }
             Mention::Absent => {
-                // Do not infer an introduction across an earlier unclassified gap.
+                // Confident absence restores a known baseline after a gap.
                 let omitted = self.just_affirmed;
                 self.just_affirmed = false;
                 self.comparable = true;
@@ -76,7 +75,7 @@ impl History {
                 // Reappearance after omission is not a new event.
                 let change = if ended {
                     Change::ExplicitlyEnded
-                } else if !self.comparable || self.gap {
+                } else if !self.comparable {
                     Change::FirstSeen
                 } else if self.last.is_some() && !self.ended {
                     Change::Repeated
@@ -87,7 +86,6 @@ impl History {
                 self.ended = ended;
                 self.just_affirmed = !ended;
                 self.comparable = true;
-                self.gap = false;
                 Some(change)
             }
         };
@@ -95,7 +93,9 @@ impl History {
         let result = change.map(|change| WarningEvolution {
             topic,
             change,
-            segment_index,
+            segment_index: row
+                .get::<Option<i32>, _>("segment_index")
+                .unwrap_or_default(),
             ugc_codes: Vec::new(),
             history_incomplete,
             previous_evidence,
@@ -197,16 +197,7 @@ pub(super) async fn compare_narratives(
         // Keep rows without a published classification as gaps.
         let history = histories.entry((area.clone(), topic)).or_default();
         // Missing segment indexes cannot carry evidence or produce a timeline item.
-        let Some(mut event) = history.advance(
-            mention(&row).unwrap_or(Mention::Gap),
-            row.get::<&str, _>("action") == "NEW",
-            row.get::<&str, _>("source_status") != "active",
-            issued,
-            row.get("end_utc"),
-            topic,
-            row.get::<Option<i32>, _>("segment_index")
-                .unwrap_or_default(),
-        ) else {
+        let Some(mut event) = history.advance(&row, issued, topic) else {
             continue;
         };
         // Use earlier pages only as comparison input.

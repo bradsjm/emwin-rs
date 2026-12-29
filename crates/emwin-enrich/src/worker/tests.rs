@@ -54,6 +54,15 @@ async fn bounded_run_then_resume_checks_auth_only() {
 
 #[test]
 fn retry_policy_stops_global_and_exhausted_work() {
+    for status in [401, 402, 403, 404] {
+        assert!(matches!(
+            disposition(
+                &EnrichmentError::Http(reqwest::StatusCode::from_u16(status).unwrap(), None),
+                1
+            ),
+            (EnrichmentFailure::Retry("provider_access", 0), true)
+        ));
+    }
     for (attempt, delay) in [(1, 5), (2, 30), (3, 120)] {
         assert!(
             matches!(disposition(&EnrichmentError::Timeout,attempt),(EnrichmentFailure::Retry(_,n),false) if n==delay)

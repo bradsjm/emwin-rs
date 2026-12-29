@@ -82,6 +82,88 @@ async fn two_pass_scope_and_grouping() {
 }
 
 #[tokio::test]
+async fn controlled_warning_cases_use_only_the_hazard_topics() {
+    let cases: Value =
+        serde_json::from_str(include_str!("../../tests/fixtures/warnings.json")).unwrap();
+    for c in cases["authored"].as_array().unwrap() {
+        let profiles: &[&str] = if c["phenomena"] == "SV" {
+            &["sv-w-v1", "to-w-v1"]
+        } else {
+            &["ff-w-v1"]
+        };
+        for &profile in profiles {
+            let s = server().await;
+            let client = JevClient::local(&s).await;
+            let case = c.clone();
+            Mock::given(method("POST"))
+                .respond_with(move |req: &Request| {
+                    let body: Value = req.body_json().unwrap();
+                    let first = body["state"]["paragraphs"].is_object();
+                    let mut answers = json!({});
+                    for (topic, q) in body["questions"].as_object().unwrap() {
+                        let id = match (
+                            first,
+                            topic == &case["topic"],
+                            case["value"].as_str().unwrap(),
+                        ) {
+                            (_, false, _) | (_, _, "not_mentioned") => "none",
+                            (_, _, "unknown") => "unclear",
+                            (true, _, _) => "p001",
+                            (false, _, verdict) => verdict,
+                        };
+                        answers[topic] = selected(q, id, 0.97);
+                    }
+                    ResponseTemplate::new(200).set_body_json(reply(answers))
+                })
+                .mount(&s)
+                .await;
+            let mut calls = Requests::default();
+            let result = classify_segment(
+                &client,
+                profile,
+                &json!({}),
+                c["text"].as_str().unwrap(),
+                &mut calls,
+            )
+            .await
+            .unwrap();
+            let expected: &[&str] = if profile == "ff-w-v1" {
+                &[
+                    "camper_guidance",
+                    "evacuation_order",
+                    "flooded_crossings",
+                    "flooding",
+                    "higher_ground",
+                    "rescues",
+                ]
+            } else {
+                &["reported_damage", "rescues", "shelter_now"]
+            };
+            assert_eq!(
+                result
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            let answer = &result[c["topic"].as_str().unwrap()];
+            assert_eq!(answer["value"], c["value"]);
+            if matches!(
+                c["value"].as_str().unwrap(),
+                "affirmed" | "explicitly_ended"
+            ) {
+                assert_eq!(answer["evidence"]["text"], c["text"]);
+                assert_eq!(calls.count, 2);
+            } else {
+                assert_eq!(calls.count, 1);
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn kerr_evidence_replay_with_controlled_answers() {
     let sources: Value = serde_json::from_reader(GzDecoder::new(
         &include_bytes!("../../../../web/audit/sources.json.gz")[..],

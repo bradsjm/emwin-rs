@@ -93,7 +93,7 @@ Check these read paths:
 - `GET /v1/situation/layers/lsr?lsr_label=tree_damage` filters before the layer limit. Specify one positive label. Use a road label instead of `road_condition`. Stormscope filters only the visible report list, not the map.
 - `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products` returns `items[].warning_evolution` when comparisons exist. The API omits empty lists.
 
-The timeline compares warning text in source order within one incident and area. Coverage does not imply that every location experienced the impact. `first_seen` means the first comparable report, not new onset. `introduced` follows absence or withdrawal. `repeated` can follow an omission. `omitted` cites the previous passage and does not establish resolution. Only express cessation or withdrawal supports `explicitly_ended`. A missing predecessor can set `history_incomplete`. The cutoff applies to bulletin time, not classification time. Corrections can change historical comparisons.
+The timeline compares warning text in source order within one incident and area. Coverage does not imply that every location experienced the impact. `first_seen` means the first comparable bulletin, not new onset. `introduced` follows absence or withdrawal. `repeated` can follow an omission. `omitted` cites the previous passage and does not establish resolution. Only express cessation or withdrawal supports `explicitly_ended`. A missing predecessor can set `history_incomplete`. The cutoff applies to bulletin time, not classification time. Corrections can change historical comparisons.
 
 To withdraw the reviewed revision, run:
 

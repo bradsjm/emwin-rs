@@ -23,11 +23,13 @@ WITH candidates AS (
     WHERE p.content_sha256 IS NOT NULL AND p.ingested_at >= $1
       AND (r.product_id IS NULL OR r.next_attempt_at<=now() OR (r.lease_until<=now() AND r.attempts<4))
     ORDER BY p.ingested_at, p.id, s.source_index, s.profile LIMIT 32
+), candidate AS (
+    SELECT * FROM candidates ORDER BY ingested_at,id,source_index,profile LIMIT 1
 ), claimed AS (
     INSERT INTO enrichment_results AS r
         (product_id,enrichment_generation,profile,source_index,model,pack_sha256,content_sha256,state,attempts,lease_until)
     SELECT id,enrichment_generation,profile,source_index,$2,pack,content_sha256,'running',1,now()+interval '180 seconds'
-    FROM candidates ORDER BY ingested_at,id,source_index,profile LIMIT 1
+    FROM candidate
     ON CONFLICT (product_id,enrichment_generation,profile,source_index,model,pack_sha256)
     DO UPDATE SET state='running',attempts=r.attempts+1,lease_until=EXCLUDED.lease_until,
                   next_attempt_at=NULL,failure_code=NULL
@@ -39,4 +41,5 @@ SELECT c.*,p.source_timestamp_utc,
          ELSE (SELECT jsonb_agg(jsonb_build_array(v.office,v.phenomena,v.significance,v.etn,v.action) ORDER BY v.id)
                FROM product_vtec v WHERE v.product_id=p.id AND v.segment_index=c.source_index)
     END AS subject
-FROM claimed c JOIN products p ON p.id=c.product_id
+-- A NULL claim means another worker won. Only an empty candidate means idle.
+FROM candidate LEFT JOIN claimed c ON true JOIN products p ON p.id=candidate.id

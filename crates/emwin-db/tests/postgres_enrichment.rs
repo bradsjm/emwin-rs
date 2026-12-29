@@ -17,6 +17,30 @@ fn result(results: serde_json::Value) -> EnrichmentResult {
 }
 
 #[tokio::test]
+async fn concurrent_claims_do_not_confuse_contention_with_idle() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let since = Utc::now();
+    let file = "JEV-CONTENTION.txt";
+    let metadata = emwin_db::build_completed_file_metadata(
+        file,
+        1374623640,
+        emwin_service::SourceKind::Qbt,
+        include_bytes!("../../emwin-parser/tests/fixtures/products/specialized/lsr/LSR-LSR.txt"),
+    );
+    let id = persist_metadata(&sink, metadata).await;
+    let packs = BTreeMap::from([("lsr-v1".to_owned(), "pack".to_owned())]);
+    let claim = || sink.claim_enrichment(since, "test-model", &packs);
+    let (a, b) = tokio::join!(claim(), claim());
+    let mut claims = [a.unwrap().unwrap(), b.unwrap().unwrap()]
+        .map(|c| (c.product_id, c.source_index, c.attempt));
+    claims.sort();
+    assert_eq!(claims, [(id, 0, 1), (id, 1, 1)]);
+    cleanup_rows(&sink, &[file], &[]).await;
+}
+
+#[tokio::test]
 async fn generation_and_attempt_fence_every_outcome() {
     let Some(sink) = connect_test_sink().await else {
         return;
@@ -226,7 +250,13 @@ async fn compare_source_pages_and_late_evidence() {
         .unwrap();
     let corrected = all().await.unwrap().items;
     assert!(corrected[2].warning_evolution.is_empty());
-    assert_eq!(corrected[4].warning_evolution[0].change, C::FirstSeen);
+    assert_eq!(corrected[4].warning_evolution[0].change, C::Introduced);
+    assert!(!corrected[4].warning_evolution[0].history_incomplete);
+    assert!(
+        corrected[4].warning_evolution[0]
+            .previous_evidence
+            .is_none()
+    );
     sqlx::query(
         "DELETE FROM enrichment_publications WHERE model='test-model' AND profile='ff-w-v1'",
     )

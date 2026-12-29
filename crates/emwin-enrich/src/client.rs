@@ -15,7 +15,7 @@ pub const PROFILES: [&str; 4] = ["lsr-v1", "ff-w-v1", "to-w-v1", "sv-w-v1"];
 #[derive(Debug, thiserror::Error)]
 pub enum EnrichmentError {
     /// An archive failure stops the worker without publishing partial answers.
-    #[error("archive access failed")]
+    #[error("archive access failed ({})", .0.failure_class())]
     Archive(#[from] emwin_db::PersistError),
     /// A subject exceeded its processing budget.
     #[error("classification exceeded 150 seconds")]

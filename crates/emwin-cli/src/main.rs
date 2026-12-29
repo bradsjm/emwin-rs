@@ -125,7 +125,7 @@ enum Commands {
         /// Postgres archive to read and enrich.
         #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL", hide_env_values = true)]
         database_url: String,
-        /// Choose Local Storm Reports or warning updates.
+        /// Choose Local Storm Reports or warning segments.
         #[arg(long,value_parser=["lsr","warning"])]
         family: String,
         /// Include products ingested at or after this RFC3339 timestamp.

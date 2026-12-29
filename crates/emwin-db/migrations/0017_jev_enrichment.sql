@@ -64,4 +64,3 @@ WHERE r.state='complete' AND r.returned_model=r.model
     AND jsonb_typeof(f.finding->'answer')='object'
     AND jsonb_typeof(f.finding->'score')='number'
     AND f.finding->'score' BETWEEN '0.90'::jsonb AND '1'::jsonb;
-

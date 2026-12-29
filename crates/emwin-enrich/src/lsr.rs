@@ -117,6 +117,114 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn controlled_report_cases_match_the_archived_source_index() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/lsr.json")).unwrap();
+        let manifest: Value = serde_json::from_str(include_str!(
+            "../../emwin-parser/tests/fixtures/manifest.json"
+        ))
+        .unwrap();
+        let s = server().await;
+        let client = JevClient::local(&s).await;
+        for c in cases["fixtures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(cases["authored"].as_array().unwrap())
+        {
+            let report = if let Some(path) = c["path"].as_str() {
+                let record = &manifest[path];
+                let filename = record["filename"].as_str().unwrap();
+                let time = record["reference_time"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<chrono::DateTime<chrono::Utc>>()
+                    .unwrap();
+                let bytes = std::fs::read(
+                    std::path::Path::new("../emwin-parser/tests/fixtures/products").join(path),
+                )
+                .unwrap();
+                let meta = emwin_db::build_completed_file_metadata(
+                    filename,
+                    time.timestamp() as u64,
+                    emwin_service::SourceKind::Qbt,
+                    &bytes,
+                );
+                assert_eq!(meta.content_sha256, record["sha256"]);
+                let detail = serde_json::to_value(meta.product_detail()).unwrap();
+                detail["artifact"]["data"]["reports"][c["source_index"].as_u64().unwrap() as usize]
+                    .clone()
+            } else {
+                json!({"remark":c["text"]})
+            };
+            assert!(
+                report["remark"]
+                    .as_str()
+                    .unwrap()
+                    .contains(c["text"].as_str().unwrap()),
+                "{c}"
+            );
+            let labels = c["labels"].as_array().unwrap();
+            let condition = labels
+                .iter()
+                .find_map(|id| id.as_str()?.strip_prefix("road_"))
+                .unwrap_or(if c["path"] == "specialized/lsr/LSRAKQVA.TXT" {
+                    "location_only"
+                } else {
+                    "none"
+                });
+            let mut stub = dows();
+            for (id, a) in stub["answers"].as_object_mut().unwrap() {
+                if id == "road_condition" {
+                    a["choice"] = json!(condition);
+                    for (k, p) in a["probabilities"].as_object_mut().unwrap() {
+                        *p = json!(u8::from(k == condition));
+                    }
+                } else {
+                    a["noul"] = if labels.contains(&json!(id)) {
+                        json!(0.98)
+                    } else {
+                        json!(0.02)
+                    };
+                }
+            }
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(stub))
+                .up_to_n_times(1)
+                .expect(1)
+                .mount(&s)
+                .await;
+            let result = classify_report(&client, &report, &mut Requests::default())
+                .await
+                .unwrap()
+                .unwrap();
+            let request: Value = s
+                .received_requests()
+                .await
+                .unwrap()
+                .last()
+                .unwrap()
+                .body_json()
+                .unwrap();
+            assert_eq!(request["state"]["remark"], report["remark"]);
+            assert_eq!(result["road_condition"]["value"], condition);
+            for (expected, ids) in [(true, labels), (false, c["exclude"].as_array().unwrap())] {
+                for id in ids {
+                    let id = id.as_str().unwrap();
+                    if let Some(road) = id.strip_prefix("road_") {
+                        assert_eq!(result["road_condition"]["value"] == road, expected);
+                    } else {
+                        assert_eq!(
+                            result[id]["value"],
+                            if expected { "affirmed" } else { "negative" }
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn one_remark_one_batch() {
         let s = server().await;
         let client = JevClient::local(&s).await;

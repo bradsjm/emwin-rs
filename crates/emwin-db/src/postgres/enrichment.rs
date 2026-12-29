@@ -67,25 +67,35 @@ impl PostgresMetadataSink {
         let pool = self.ensure_pool().await?;
         sqlx::query("UPDATE enrichment_results SET state='failed', failure_code='lease_expired', lease_until=NULL WHERE state='running' AND attempts>=4 AND lease_until<=now()")
             .execute(&pool).await?;
-        // A conflicting worker may have taken this candidate since discovery.
-        let row = sqlx::query(include_str!("claim_enrichment.sql"))
-            .bind(since)
-            .bind(model)
-            .bind(sqlx::types::Json(packs))
-            .fetch_optional(&pool)
-            .await?;
-        Ok(row.map(|r| EnrichmentClaim {
-            product_id: r.get("product_id"),
-            generation: r.get("enrichment_generation"),
-            profile: r.get("profile"),
-            source_index: r.get("source_index"),
-            model: r.get("model"),
-            pack: r.get("pack_sha256"),
-            content_sha256: r.get("content_sha256"),
-            attempt: r.get("attempts"),
-            source_timestamp_utc: r.get("source_timestamp_utc"),
-            subject: r.get::<Option<Value>, _>("subject").unwrap_or_default(),
-        }))
+        // A new statement sees the winner's lease and advances to the next due subject.
+        loop {
+            // No candidate means idle; a candidate without ownership means contention.
+            let Some(r) = sqlx::query(include_str!("claim_enrichment.sql"))
+                .bind(since)
+                .bind(model)
+                .bind(sqlx::types::Json(packs))
+                .fetch_optional(&pool)
+                .await?
+            else {
+                return Ok(None);
+            };
+            // Only the successful RETURNING row contains an issued claim.
+            let Some(product_id) = r.get::<Option<i64>, _>("product_id") else {
+                continue;
+            };
+            return Ok(Some(EnrichmentClaim {
+                product_id,
+                generation: r.get("enrichment_generation"),
+                profile: r.get("profile"),
+                source_index: r.get("source_index"),
+                model: r.get("model"),
+                pack: r.get("pack_sha256"),
+                content_sha256: r.get("content_sha256"),
+                attempt: r.get("attempts"),
+                source_timestamp_utc: r.get("source_timestamp_utc"),
+                subject: r.get::<Option<Value>, _>("subject").unwrap_or_default(),
+            }));
+        }
     }
 
     /// Commit a complete response only if the claim still owns this source.
