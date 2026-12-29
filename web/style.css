@@ -920,7 +920,7 @@ dd {
 }
 .report-filter {
   display: grid;
-  grid-template-columns: 2fr 3fr;
+  grid-template-columns: 1fr 2.3fr;
   align-items: center;
   gap: 8px;
   padding: 4px 12px;
@@ -1159,7 +1159,8 @@ pre {
   }
   .search input,
   .fields input,
-  .fields select {
+  .fields select,
+  .report-filter select {
     font-size: 16px;
   }
   .zoom {
@@ -1262,6 +1263,10 @@ pre {
   }
 }
 @media (max-width: 370px) {
+  .report-filter {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
   h1 span {
     display: none;
   }

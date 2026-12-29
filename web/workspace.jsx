@@ -475,7 +475,11 @@ function Narrative({ item, areas, openProduct }) {
               <button class="link" onClick={() => openProduct(source.product_id)}>
                 {i ? 'Previous' : 'Current'} source #{source.product_id} · {utc(source.source_timestamp_utc)}
               </button>
-              {(!i || source.text !== change.current_evidence?.text) && <blockquote>{source.text}</blockquote>}
+              {i && source.text === change.current_evidence?.text ? (
+                <small>Same wording as the current source.</small>
+              ) : (
+                <blockquote>{source.text}</blockquote>
+              )}
               <small>Classification confidence: {source.confidence_percent}%</small>
             </div>
           ))}

@@ -594,7 +594,7 @@ export function Activity({
         <>
           {labels.length > 0 && (
             <label class="report-filter">
-              Jev classification in visible reports
+              Visible reports by Jev label
               <select value={activeLabel} onChange={e => setLabel(e.currentTarget.value)}>
                 <option value="">All reports</option>
                 {labels.map(id => <option value={id}>{reportLabels[id]}</option>)}

@@ -512,7 +512,7 @@ test('Jev findings stay with visible reports and the selected warning step', asy
       const reports = [{event_text:'Hail',remark:'Measured hail.'},{event_text:'Wind',remark:'Tree down.'}]
       await p.route('**/v1/situation/layers/lsr?*', r => r.fulfill({json:{features:reports.map((report,i)=>({
         type:'Feature', id:'lsr_bulletin:8:'+i, geometry:{type:'Point',coordinates:[-97.5+i*0.1,35.2]},
-        properties:{product_id:8,source_timestamp_utc:1750000000, weather:{...report,lsr_labels:matching && i?['tree_damage']:[]}},
+        properties:{product_id:8,source_timestamp_utc:1750000000, weather:{...report,lsr_labels:matching && i?['tree_damage','power_equipment_damage','road_hazardous_surface']:[]}},
       }))}}))
       await p.route('**/v1/products/8?*', r => fail ? r.fulfill({status:503}) : r.fulfill({json:{product:{
         product_id:8,family:'lsr_bulletin',filename:'LSR.txt',source_timestamp_utc:1750000000,
@@ -520,7 +520,20 @@ test('Jev findings stay with visible reports and the selected warning step', asy
         lsr_enrichment:[{source_index:1,label:'tree_damage',confidence_percent:97}],
       }}}))
       await p.goto(origin+'?feed=lsr&view=35.5,-97.8,6&at=1750000100000')
-      const selector = p.getByLabel('Jev classification in visible reports')
+      const selector = p.getByLabel('Visible reports by Jev label')
+      for (const option of ['power_equipment_damage', 'road_hazardous_surface']) {
+        await selector.selectOption(option)
+        await see(p, '1 in view')
+        const {fontSize, room} = await selector.evaluate(el => {
+          const style = getComputedStyle(el)
+          const ctx = document.createElement('canvas').getContext('2d')
+          ctx.font = style.font
+          const width = ctx.measureText(el.selectedOptions[0].text).width
+          return {fontSize: parseFloat(style.fontSize), room: el.clientWidth - width}
+        })
+        if (width === 390) expect(fontSize).toBeGreaterThanOrEqual(16)
+        expect(room).toBeGreaterThanOrEqual(32)
+      }
       await selector.selectOption('tree_damage')
       await see(p,'1 in view')
       await selector.selectOption('')
@@ -558,25 +571,44 @@ test('Jev findings stay with visible reports and the selected warning step', asy
       await p.route('**/v1/'+path+'/products?*',r=>r.fulfill({json:{items:[
         {product_id:4,filename:'Observed.txt',source_timestamp_utc:1749999900},
         {product_id:3,filename:'Second.txt',source_timestamp_utc:1750000000,warning_evolution:[
+          {topic:'flooding',change:'repeated',ugc_codes:['OKC027'],
+            current_evidence:{product_id:3,source_timestamp_utc:1750000000,confidence_percent:97,text:'Flooding continues.'},
+            previous_evidence:{product_id:4,source_timestamp_utc:1749999900,confidence_percent:96,text:'Flooding continues.'}},
           {topic:'rescues',change:'omitted',ugc_codes:['OKC027'],previous_evidence:{
             product_id:4,source_timestamp_utc:1749999900,confidence_percent:98,text:'Rescues are underway.',
           }},
         ]},
       ]}}))
+      let warningLoads = 0
+      p.on('request', req => {
+        if (new URL(req.url()).pathname === '/v1/products/4') warningLoads++
+      })
       const url=origin+'?incident='+identity(other)
       await p.goto(url)
       await see(p,'Rescues are underway.')
       await see(p,'This segment of bulletin #3 no longer mentions this')
       await see(p,'Rescues · omitted')
+      const repeated = p.locator('.narrative .stat').filter({hasText:'Flooding · repeated'})
+      await repeated.getByText('Same wording as the current source.').waitFor()
+      expect(await repeated.locator('blockquote').allTextContents()).toEqual(['Flooding continues.'])
+      expect(await repeated.getByRole('button',{name:/Current source #3/}).count()).toBe(1)
+      expect(await repeated.getByRole('button',{name:/Previous source #4/}).count()).toBe(1)
       await see(p,'Segment coverage: OKC027')
       expect(await p.locator('.narrative').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await click(p,'Earlier bulletin')
       await see(p,'Bulletin 1 of 2')
       expect(await p.locator('.narrative').count()).toBe(0)
       await click(p,'Later bulletin')
-      await p.getByRole('button',{name:/Previous source #4/}).click()
+      const omission = p.locator('.narrative .stat').filter({hasText:'Rescues · omitted'})
+      const before = warningLoads
+      await omission.getByRole('button',{name:/Previous source #4/}).click()
       await see(p,'Observed wind')
       expect(new URL(p.url()).searchParams.get('product')).toBe('4')
+      expect(warningLoads).toBe(before + 1)
+      const refreshed = p.waitForResponse(r => r.url().includes('/summary?'))
+      await click(p, 'Refresh')
+      await refreshed
+      expect(warningLoads).toBe(before + 1)
       await p.goto(url+'&at=1749999900000&step=3')
       await see(p,'Selected bulletin unavailable')
       expect(await p.locator('.narrative').count()).toBe(0)
