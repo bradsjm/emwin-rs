@@ -115,6 +115,14 @@ python3 scripts/bulletin_corpus.py verify corpus/2026-12-29.json
   encode bug history.
 - Split large suites by parser family or body model, not by date.
 
+## Scheduled and Release Checks
+
+On a recurring schedule and before each release, run the validation commands below. On a machine with the retained packs, run `verify <index>`. Replay every retained pack with `check <baseline.jsonl.gz> --pack <pack.zip>`. If required inputs are missing, stop. CI cannot access local packs.
+
+Seal a fresh NOAA or live capture from a different time window as a holdout pack. Create a `candidate` snapshot from the previous reviewed binary with `--pack <pack.zip>` and `--binary <path>`. Replay the proposed binary against that snapshot with `check` and the same pack. Keep the original pack and snapshots. Check changes against raw evidence, format specifications, and independent reference decoders. Record the reason for each difference.
+
+Block a release on unexplained changes, cross-record associations, crashes, or guessed values. Test malformed boundaries, controls, and truncation. Compare throughput, latency, and allocations on the same input. Promote new variants and negative cases before approval.
+
 ## Validation
 
 Run from the repository root:

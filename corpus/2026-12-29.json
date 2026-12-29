@@ -27,6 +27,19 @@
     "last": "2026-12-29T14:41:00Z",
     "after_sha256": "458acdc6ee69afb12ebde49dbc9b5fe24b278c10a6b2e2cececd5c8722b423c3"
   },
+  "holdout-1654": {
+    "before_revision": "50f486f",
+    "count": 117,
+    "pack_sha256": "7fa777de403c9c5af08abe66de6c41cd224e9127d3ee9ee7595ca7b0532d7a07",
+    "manifest_sha256": "c0d7fe2fa8bace69df1df282da18c98cbbf0d7b76ffe3738186f0f0902efd562",
+    "before_sha256": "1049f3f82a7e337a83795bae76dc096fa2085ca196f7fd0b7605cff84470b22b",
+    "source": [
+      "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txtmin06.zip"
+    ],
+    "first": "2026-12-29T16:54:00+00:00",
+    "last": "2026-12-29T16:59:55+00:00",
+    "after_sha256": "1049f3f82a7e337a83795bae76dc096fa2085ca196f7fd0b7605cff84470b22b"
+  },
   "txthrs03": {
     "before_revision": "50f486f",
     "count": 3055,
@@ -38,7 +51,7 @@
     ],
     "first": "2026-12-29T13:00:02+00:00",
     "last": "2026-12-29T15:59:51+00:00",
-    "after_sha256": "36595516718558f6241d7e55fc2b5d60bb1dc71eb773ad3c595f8b2635692ed4"
+    "after_sha256": "08eca784fdde4d69e861a8dac14ed263da160d814d242cdb52a129ea269ed037"
   },
   "txtmin02": {
     "before_revision": "50f486f",

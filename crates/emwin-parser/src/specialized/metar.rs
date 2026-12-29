@@ -143,23 +143,32 @@ pub(crate) fn explicit_header(line: &str) -> Option<(MetarReportKind, &str, &str
                 .strip_prefix("SPECI")
                 .map(|s| (MetarReportKind::Speci, s))
         })?;
-    // COR may precede or follow the station.
-    let mut station = if suffix.is_empty() {
+    // A compact prefix already includes the station, so retain its suffix.
+    let first = if suffix.is_empty() {
         words.next()?
     } else {
         suffix
     };
-    if station == "COR" {
-        station = words.next()?;
-    }
-    // Use the same clock portion as the observation parser for attached suffixes.
-    let mut time = words.next()?;
-    if time == "COR" {
-        time = words.next()?;
-    }
-    // A recognizable clock slot separates reports even if its value fails validation.
-    let time = time.get(..7)?;
-    (is_metar_station(station) && time.ends_with('Z')).then_some((kind, station, time))
+    // Require the same station and clock slots as in a bare collective report.
+    let (station, time) = station_clock(std::iter::once(first).chain(words))?;
+    Some((kind, station, time))
+}
+
+/// Recognize report boundaries independently of the clock's calendar validity.
+fn station_clock<'a>(words: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+    // COR can precede or follow the station.
+    let mut fields = words.filter(|word| *word != "COR");
+    // Do not classify free text as a dropped collective observation.
+    let station = fields.next()?;
+    // Attached fields may follow Z. A shortened clock still identifies a failed report.
+    let clock = fields.next()?;
+    // Keep the clock only, not the attached field.
+    let end = clock.find('Z')?;
+    // One intact slot is enough evidence to diagnose the other, not to decode it.
+    let clock = &clock[..=end];
+    ((is_metar_station(station) && (5..=6).contains(&end))
+        || (station.len() == 4 && is_observation_time(clock)))
+    .then_some((station, clock))
 }
 
 /// Parser family selected for one source fragment inside a bulletin.
@@ -362,6 +371,8 @@ pub(crate) fn parse_metar_with_header(
                     continue;
                 }
                 if inherited_marker.is_some()
+                    || (collective_kind.is_some()
+                        && station_clock(normalized.split_ascii_whitespace()).is_some())
                     || normalized
                         .split_whitespace()
                         .take_while(|token| !starts_remarks(token))
@@ -745,22 +756,28 @@ fn parse_sky_condition(token: &str) -> Option<MetarSkyCondition> {
     })
 }
 
+/// Only project a temperature when the full group has temperature syntax.
 fn parse_temperature_pair(token: &str) -> Option<(i16, Option<i16>)> {
+    // A slash can also belong to a visibility or runway range.
     let (temperature, dewpoint) = token.split_once('/')?;
-    Some((
-        parse_signed_temperature(temperature)?,
-        parse_signed_temperature(dewpoint),
-    ))
+    // Omitted dewpoints are empty or marked with two slashes.
+    let dewpoint = match dewpoint {
+        "" | "//" => None,
+        value => Some(parse_signed_temperature(value)?),
+    };
+    Some((parse_signed_temperature(temperature)?, dewpoint))
 }
 
+/// Decode two digits with at most one minus marker.
 fn parse_signed_temperature(token: &str) -> Option<i16> {
-    if token.is_empty() || token == "//" || token.contains('/') {
+    // The minus marker is not part of the digit count.
+    let digits = token.strip_prefix(['M', '-']).unwrap_or(token);
+    if digits.len() != 2 || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    let negative = token.starts_with('M') || token.starts_with('-');
-    let digits = token.trim_start_matches('M').trim_start_matches('-');
+    // Apply the sign only after the magnitude has passed validation.
     let value = digits.parse::<i16>().ok()?;
-    Some(if negative { -value } else { value })
+    Some(if digits == token { value } else { -value })
 }
 
 fn is_altimeter_token(token: &str) -> bool {
@@ -1180,6 +1197,29 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
     }
 
     #[test]
+    fn bare_reports_reject_bad_clocks_without_losing_collective_siblings() {
+        for clock in ["991500Z", "091560Z", "092500Z", "09150Z"] {
+            let text =
+                format!("METAR KDSM 091455Z 10SM CLR=MHRO {clock} 1500 RA=KSEA 091505Z NIL=");
+            let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
+            assert_eq!(bulletin.reports.len(), 2);
+            assert_eq!(bulletin.reports[1].station, "KSEA");
+            assert_eq!(issues.len(), 1, "{clock}");
+            assert_eq!(issues[0].code, "invalid_metar_report");
+        }
+    }
+
+    #[test]
+    fn temperature_requires_a_complete_pair_or_a_missing_dewpoint() {
+        for token in ["1/2", "12/X", "12/12SM", "12/M-03", "--12/04", "012/04"] {
+            assert_eq!(super::parse_temperature_pair(token), None, "{token}");
+        }
+        assert_eq!(super::parse_temperature_pair("M03/"), Some((-3, None)));
+        assert_eq!(super::parse_temperature_pair("01///"), Some((1, None)));
+        assert_eq!(super::parse_temperature_pair("01/M03"), Some((1, Some(-3))));
+    }
+
+    #[test]
     fn validates_metar_statute_mile_visibility() {
         for (token, expected) in [
             ("10SM", Some("10SM")),
@@ -1188,6 +1228,8 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             ("<1/4SM", Some("<1/4SM")),
             ("4 SM", Some("4 SM")),
             ("1/SM", None),
+            ("M1/SM", None),
+            ("12/0SM", None),
             ("/2SM", None),
             ("1/0SM", None),
             ("ABCSM", None),
@@ -1201,6 +1243,8 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
                 expected,
                 "{token}"
             );
+            assert_eq!(bulletin.reports[0].temperature_c, None, "{token}");
+            assert_eq!(bulletin.reports[0].dewpoint_c, None, "{token}");
             if expected.is_none() {
                 assert!(
                     !bulletin.reports[0]

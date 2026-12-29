@@ -211,6 +211,47 @@ fn delivered_reports_preserve_local_variants_and_reject_packet_damage() {
 }
 
 #[test]
+fn reject_damaged_station_and_clock_but_keep_adjacent_reports() {
+    let parsed = enrich_product_at(
+        "collective.txt",
+        include_bytes!("fixtures/products/wmo/metar_collective/collective.txt"),
+        "2026-12-08T14:00:00Z".parse().unwrap(),
+    );
+    let reports = &parsed.parsed.as_ref().unwrap().as_metar().unwrap().reports;
+    assert_eq!(reports.len(), 12);
+    assert_eq!(reports[11].observation_time, "081354Z");
+    let invalid: Vec<_> = parsed
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "invalid_metar_report")
+        .map(|issue| issue.line.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        invalid,
+        [
+            "QQQQ O81354Z AUTO 17027G37KT",
+            "1QQQ 081354Z AUTO 17027G37KT"
+        ]
+    );
+}
+
+#[test]
+fn fused_temperature_and_pressure_do_not_supply_partial_values() {
+    let parsed = enrich_product_at(
+        "SAHOURLY.TXT",
+        include_bytes!("fixtures/products/wmo/metar_collective/SAHOURLY-1340.TXT"),
+        "2026-12-29T13:40:02Z".parse().unwrap(),
+    );
+    let reports = &parsed.parsed.as_ref().unwrap().as_metar().unwrap().reports;
+    let report = reports.iter().find(|r| r.station == "KGZL").unwrap();
+    assert!(
+        report.temperature_c.is_none() && report.dewpoint_c.is_none() && report.altimeter.is_none()
+    );
+    assert_eq!(report.visibility.as_deref(), Some("10SM"));
+    assert_eq!(report.remarks.as_deref(), Some("AO2"));
+}
+
+#[test]
 fn damaged_surface_wind_does_not_turn_an_observation_into_a_forecast() {
     let parsed = enrich_product_at(
         "SAHOURLY.TXT",
