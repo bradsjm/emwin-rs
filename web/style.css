@@ -918,14 +918,34 @@ dd {
   border-color: var(--teal);
   background: #f2faf8;
 }
+.report-filter {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 580;
+}
+.report-filter select {
+  min-width: 0;
+}
 .narrative {
   overflow-wrap: anywhere;
 }
-.narrative p {
-  white-space: pre-wrap;
+.narrative h4,
+.narrative p,
+.narrative blockquote {
   margin: 4px 0;
 }
+.narrative blockquote {
+  white-space: pre-wrap;
+  color: var(--ink);
+  border-left: 3px solid #a7b5bb;
+  padding-left: 9px;
+}
 .narrative .link {
+  padding-inline: 0;
   text-align: left;
   margin-top: 6px;
 }

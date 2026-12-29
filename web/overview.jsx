@@ -434,6 +434,7 @@ export const reportLabels = {
 }
 // Present both point observations and incident records in the map's activity dock.
 export function Activity({
+  pages,
   q,
   change,
   rows,
@@ -451,7 +452,12 @@ export function Activity({
   // A report cluster can contain several records from the same bulletin.
   const tab = q.feed || 'all'
   // Keep list-only filters out of the map URL, severe counts and layer requests.
-  const [label, setLabel] = useState('')
+  const [label, selectLabel] = useState(pages.reportLabel || '')
+  // Restore the same visible-report filter when the inspector closes.
+  function setLabel(value) {
+    pages.reportLabel = value
+    selectLabel(value)
+  }
   if (!snapshot?.end)
     return (
       <p class="empty" role="status">
@@ -509,12 +515,13 @@ export function Activity({
         ))}
       </>
     )
-  // A changed viewport can remove the previous selection from the available options.
+  // Keep the selected option even when a refresh removes the last match.
+  const activeLabel = tab === 'lsr' ? label : ''
+  // Only offer published labels from the report layer.
   const labels = tab === 'lsr'
-    ? [...new Set(rows.filter(f => f.layer === 'lsr').flatMap(f => f.properties.weather?.lsr_labels || []))].sort()
+    ? [...new Set(rows.filter(f => f.layer === 'lsr').flatMap(f => f.properties.weather?.lsr_labels || [])
+      .concat(activeLabel).filter(Boolean))].sort()
     : []
-  // Ignore the filter when no longer applicable.
-  const activeLabel = labels.includes(label) ? label : ''
   // Use explicitly selected list scopes, not implicit office or time filters.
   const filtered = rows.filter(
     (f) =>
@@ -586,15 +593,13 @@ export function Activity({
       ) : (
         <>
           {labels.length > 0 && (
-            <div class="pad fields">
-              <label>
-                Jev classification in visible reports
-                <select value={activeLabel} onChange={e => setLabel(e.currentTarget.value)}>
-                  <option value="">All reports</option>
-                  {labels.map(id => <option value={id}>{reportLabels[id]}</option>)}
-                </select>
-              </label>
-            </div>
+            <label class="report-filter">
+              Jev classification in visible reports
+              <select value={activeLabel} onChange={e => setLabel(e.currentTarget.value)}>
+                <option value="">All reports</option>
+                {labels.map(id => <option value={id}>{reportLabels[id]}</option>)}
+              </select>
+            </label>
           )}
           {tab === 'severe' && (
             <p class="pad">

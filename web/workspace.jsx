@@ -455,25 +455,27 @@ function Related({ state, change }) {
   </section>
 }
 // Attribute each narrative finding to its source bulletin, not the official warning status.
-function Narrative({ item, openProduct }) {
+function Narrative({ item, areas, openProduct }) {
   if (!item.warning_evolution?.length) return null
   return (
     <section class="stat narrative">
       <h3>Jev classifications</h3>
       {item.warning_evolution.map(change => (
         <div class="stat">
-          <b>{human(change.topic)} · {human(change.change)}</b>
-          {change.ugc_codes.length > 0 && <small>Bulletin coverage: {change.ugc_codes.join(', ')}</small>}
-          {change.history_incomplete && <small>Earlier reports may be missing.</small>}
+          <h4>{human(change.topic).replace(/^./, (c) => c.toUpperCase())} · {human(change.change)}</h4>
+          {change.ugc_codes.length > 0 && (
+            <small>Segment coverage: {change.ugc_codes.map(code => [code, areas[code]].filter(Boolean).join(' ')).join(', ')}</small>
+          )}
+          {change.history_incomplete && <small>Earlier bulletin history is incomplete.</small>}
           {change.change === 'omitted' && (
-            <p>Bulletin #{item.product_id} no longer mentions this. It does not say the situation ended.</p>
+            <p>This segment of bulletin #{item.product_id} no longer mentions this. It does not say the situation ended.</p>
           )}
           {[change.current_evidence, change.previous_evidence].map((source, i) => source && (
             <div>
               <button class="link" onClick={() => openProduct(source.product_id)}>
                 {i ? 'Previous' : 'Current'} source #{source.product_id} · {utc(source.source_timestamp_utc)}
               </button>
-              <p>{source.text}</p>
+              {(!i || source.text !== change.current_evidence?.text) && <blockquote>{source.text}</blockquote>}
               <small>Classification confidence: {source.confidence_percent}%</small>
             </div>
           ))}
@@ -720,7 +722,7 @@ export function Incident({
                     </button>
                     {n === index && <Areas phenomena={phenomena} rows={p.area_changes} areas={areas} />}
                     {n === index && !pending && !timeline.error && !detail.error && !source.error &&
-                      <Narrative item={p} openProduct={openProduct} />}
+                      <Narrative item={p} areas={areas} openProduct={openProduct} />}
                     <ProductRow product={p} open={openProduct} />
                   </section>
                 ))}
@@ -996,8 +998,15 @@ function ReportFindings({ findings, index }) {
 export function Inspector({ q, at, rev, change, focus, atlas, back, close, locate, openProduct }) {
   // Reject path-shaped or nonnumeric product parameters before requesting data.
   const valid = /^[1-9][0-9]*$/.test(q.product)
-  // Do not silently swap out a bulletin while a reader inspects it.
-  const state = useRequest(valid ? 'products/' + q.product : null, {}, rev)
+  // Refresh LSR classifications without replacing unrelated bulletins during inspection.
+  const [reportRevision, refreshReport] = useState(rev)
+  // The inspector remounts for each selected product.
+  const state = useRequest(valid ? 'products/' + q.product : null, {}, reportRevision)
+  // Reuse the ordinary refresh cadence without a new timer.
+  const family = state.data?.product.family
+  useEffect(() => {
+    if (family === 'lsr_bulletin') refreshReport(rev)
+  }, [family, rev])
   // Omit cached classifications when a refresh fails.
   const findings = !state.error ? state.data?.product.lsr_enrichment : null
   // The server flattens archive metadata alongside the full parser output.
@@ -1027,6 +1036,7 @@ export function Inspector({ q, at, rev, change, focus, atlas, back, close, locat
         <p class="notice">Product issued after the cutoff. Choose a later cutoff to inspect it.</p>
       ) : (
         <>
+          {state.error && <Pending state={state} />}
           <div class="pad">
             <div class="row">
               <span class="eyebrow">

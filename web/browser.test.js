@@ -508,13 +508,14 @@ test('Jev findings stay with visible reports and the selected warning step', asy
   for (const width of [390, 1366]) {
     const p = await open('?mode=demo', width)
     try {
+      let matching = true, fail = false
       const reports = [{event_text:'Hail',remark:'Measured hail.'},{event_text:'Wind',remark:'Tree down.'}]
       await p.route('**/v1/situation/layers/lsr?*', r => r.fulfill({json:{features:reports.map((report,i)=>({
         type:'Feature', id:'lsr_bulletin:8:'+i, geometry:{type:'Point',coordinates:[-97.5+i*0.1,35.2]},
-        properties:{product_id:8,source_timestamp_utc:1750000000, weather:{...report,lsr_labels:i?['tree_damage']:[]}},
+        properties:{product_id:8,source_timestamp_utc:1750000000, weather:{...report,lsr_labels:matching && i?['tree_damage']:[]}},
       }))}}))
-      await p.route('**/v1/products/8?*', r => r.fulfill({json:{product:{
-        product_id:8,filename:'LSR.txt',source_timestamp_utc:1750000000,
+      await p.route('**/v1/products/8?*', r => fail ? r.fulfill({status:503}) : r.fulfill({json:{product:{
+        product_id:8,family:'lsr_bulletin',filename:'LSR.txt',source_timestamp_utc:1750000000,
         product_json:{artifact:{kind:'lsr',data:{reports}}},
         lsr_enrichment:[{source_index:1,label:'tree_damage',confidence_percent:97}],
       }}}))
@@ -529,6 +530,24 @@ test('Jev findings stay with visible reports and the selected warning step', asy
       await see(p, 'Selected report · Wind')
       await see(p, 'Tree damage · 97%')
       expect(await p.getByText('Tree damage · 97%').count()).toBe(1)
+      expect(await p.locator('.narrative').count()).toBe(0)
+      fail = true
+      await click(p, 'Refresh')
+      await p.getByRole('alert').getByText('Retry').waitFor()
+      expect(await p.getByText('Tree damage · 97%').count()).toBe(0)
+      fail = false
+      await p.getByRole('alert').getByText('Retry').click()
+      await see(p, 'Tree damage · 97%')
+      await click(p, 'Back')
+      await see(p, '1 in view')
+      expect(await selector.inputValue()).toBe('tree_damage')
+      expect((await p.locator('.report-filter').boundingBox()).height).toBeLessThan(66)
+      matching = false
+      await click(p, 'Refresh')
+      await see(p, '0 in view')
+      expect(await selector.inputValue()).toBe('tree_damage')
+      await selector.selectOption('')
+      await see(p,'2 in view')
       await p.goto(origin+'?product=8')
       await p.getByText('Wind',{exact:true}).first().click()
       await see(p, 'Tree damage · 97%')
@@ -547,7 +566,9 @@ test('Jev findings stay with visible reports and the selected warning step', asy
       const url=origin+'?incident='+identity(other)
       await p.goto(url)
       await see(p,'Rescues are underway.')
-      await see(p,'Bulletin #3 no longer mentions this')
+      await see(p,'This segment of bulletin #3 no longer mentions this')
+      await see(p,'Rescues · omitted')
+      await see(p,'Segment coverage: OKC027')
       expect(await p.locator('.narrative').evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
       await click(p,'Earlier bulletin')
       await see(p,'Bulletin 1 of 2')
