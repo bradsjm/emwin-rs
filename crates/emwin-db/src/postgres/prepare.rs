@@ -27,6 +27,8 @@ pub(super) struct PreparedProduct {
 pub(super) struct ProductRow {
     /// Transmission class when no VTEC is present.
     pub(super) transmission: &'static str,
+    /// Bind enrichment to the exact received bytes.
+    pub(super) content_sha256: String,
     pub(super) filename: String,
     pub(super) source_timestamp_utc: i64,
     pub(super) source_receiver: String,
@@ -215,6 +217,7 @@ impl PreparedProduct {
 
         let row = ProductRow {
             transmission: emwin_service::transmission_class(&metadata.product, None),
+            content_sha256: metadata.content_sha256.clone(),
             filename: metadata.filename.clone(),
             source_timestamp_utc: i64::try_from(metadata.timestamp_utc).map_err(|_| {
                 PersistError::InvalidRequest(format!(

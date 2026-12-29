@@ -52,13 +52,13 @@ pub(super) async fn upsert_product(
             issue_count,
             states,
             ugc_codes,
-            product_json, transmission
+            product_json, transmission, content_sha256
         ) VALUES (
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18, $19, $20,
             $21, $22, $23, $24, $25, $26, $27, $28, $29, $30,
             $31, $32, $33, $34, $35, $36, $37, $38, $39, $40,
-            $41, $42, $43, $44
+            $41, $42, $43, $44, $45
         ) ON CONFLICT (filename, source_timestamp_utc,
             (CASE WHEN source_receiver = 'wxwire' THEN COALESCE(source_message_id, '') ELSE '' END)) DO UPDATE SET
             source_receiver = EXCLUDED.source_receiver,
@@ -102,6 +102,10 @@ pub(super) async fn upsert_product(
             issue_count = EXCLUDED.issue_count,
             states = EXCLUDED.states,
             ugc_codes = EXCLUDED.ugc_codes,
+            enrichment_generation = products.enrichment_generation + CASE WHEN
+                products.content_sha256 IS DISTINCT FROM EXCLUDED.content_sha256 OR
+                products.product_json IS DISTINCT FROM EXCLUDED.product_json THEN 1 ELSE 0 END,
+            content_sha256 = EXCLUDED.content_sha256,
             product_json = EXCLUDED.product_json,
             transmission = EXCLUDED.transmission
         RETURNING id",
@@ -150,6 +154,7 @@ pub(super) async fn upsert_product(
     .bind(&row.ugc_codes)
     .bind(&row.product_json)
     .bind(row.transmission)
+    .bind(&row.content_sha256)
     .fetch_one(&mut **tx)
     .await?
     .get::<i64, _>("id");

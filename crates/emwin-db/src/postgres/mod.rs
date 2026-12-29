@@ -30,6 +30,9 @@ mod archive_service;
 /// Resolve administrative display boundaries.
 mod boundaries;
 mod connection;
+/// Claim and fence asynchronous classifications.
+mod enrichment;
+pub use enrichment::{EnrichmentClaim, EnrichmentFailure, EnrichmentResult};
 mod prepare;
 mod query;
 /// Implement the archive query trait for direct use of the Postgres sink.
