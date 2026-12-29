@@ -786,7 +786,7 @@ function measurement(value, unit) {
 function Observation({ row }) {
   // Keep station tokens distinct from resolved UTC observation times.
   const { station, observation_time, temperature_c, temperature_f, dewpoint_c, dewpoint_f,
-    wind, pressure_inhg, parameter, observed_at, value, units, ...rest } = row
+    wind, pressure_inhg, six_hour_precipitation, parameter, observed_at, value, units, ...rest } = row
   return (
     <>
       <Facts rows={{
@@ -803,6 +803,9 @@ function Observation({ row }) {
         Wind: measurement(wind?.speed_mph, 'mph') ?? measurement(wind?.speed_kt, 'kt'),
         'Wind gust': measurement(wind?.gust_mph, 'mph') ?? measurement(wind?.gust_kt, 'kt'),
         Pressure: measurement(pressure_inhg, 'inHg'),
+        '6-hour precipitation': six_hour_precipitation?.kind === 'trace'
+          ? 'Trace'
+          : measurement(six_hour_precipitation?.inches, 'in'),
       }} />
       <Scalars data={rest} />
     </>

@@ -75,14 +75,21 @@ beforeAll(async () => {
         if (failMetrics) return new Response(null, {status: 503})
         const counts = {
           parsed: 3, partial: 1, unsupported: 1, unstructured: 0, malformed: 0, unknown: 0,
-          missing_required_geometry_total: 1, required_geometry_total: 2, ugc_identifiers_total: 0,
-          metar_source_reports_total: 0, unresolved_stations_total: 2,
+          missing_required_geometry_total: 1, required_geometry_total: 2,
+          unknown_ugc_identifiers_total: 3, ugc_identifiers_total: 11,
+          metar_missing_reports_total: 4, metar_source_reports_total: 21, unresolved_stations_total: 2,
         }
         return Response.json({
+          event_queue_drop_total: 1,
           processing_queue_len: 0, processing_queue_capacity: 50, processing_evicted_total: 3,
+          processing_rejected_total: 8, processing_failed_total: 6,
+          persistence_evicted_total: 9, persistence_rejected_total: 10,
           persistence_queue_len: 1, persistence_queue_capacity: 50, persistence_failed_total: 7,
           persistence_retry_exhausted_total: 4, persistence_unconfirmed_commit_total: 2,
-          extraction_totals: counts, extraction_families: {rwr_bulletin: counts},
+          extraction_totals: counts,
+          extraction_families: {
+            rwr_bulletin: {...counts, metar_missing_reports_total: 0, metar_source_reports_total: 0},
+          },
         })
       }
       if (route === '/v1/alerting/status') return Response.json({
@@ -120,6 +127,18 @@ beforeAll(async () => {
             },
           },
         })
+      if (route === '/v1/products/44')
+        return Response.json({ product: {
+          product_id: 44, filename: 'RWR.txt', source_timestamp_utc: 1750000000,
+          product_json: { family: 'rwr_bulletin', artifact: { kind: 'rwr', data: {
+            sections: [{ observations: [
+              { station: 'A', six_hour_precipitation: {kind: 'measured', inches: 0} },
+              { station: 'B', six_hour_precipitation: {kind: 'trace'} },
+              { station: 'C', six_hour_precipitation: {kind: 'measured', inches: 0.11} },
+              { station: 'D' },
+            ] }],
+          } } },
+        } })
       if (route === '/v1/products/3')
         return Response.json({
           product: {
@@ -550,6 +569,17 @@ test('truncated links, bounded dense reports, request timeouts and HTML gateway 
     await p.close()
   }
 }, 20000)
+test('regional precipitation distinguishes zero, trace, measured and absent values', async () => {
+  const p = await open('?product=44&at=1750000001000')
+  try {
+    await p.locator('#workspace details summary').click()
+    const values = p.locator('#workspace dt').filter({hasText: /precipitation/i}).locator('..').locator('dd')
+    expect(await values.allInnerTexts()).toEqual(['0 in', 'Trace', '0.11 in'])
+  } finally {
+    await p.close()
+  }
+})
+
 test('operations distinguishes feed stalls, losses, health failures and worker inactivity', async () => {
   for (const width of [390, 1366]) {
     const p = await browser.newPage({viewport: {width, height: 830}})
@@ -568,7 +598,15 @@ test('operations distinguishes feed stalls, losses, health failures and worker i
       expect(await fact('Other persistence failures').innerText()).toBe('5')
       expect(await fact('Retries exhausted').innerText()).toBe('4')
       expect(await fact('Missing required geometry').first().innerText()).toBe('1 / 2')
-      expect(await fact('Missing METAR reports').first().innerText()).toBe('N/A')
+      expect(await fact('Unknown UGC codes').first().innerText()).toBe('3 / 11')
+      expect(await fact('Missing METAR reports').first().innerText()).toBe('4 / 21')
+      for (const [label, expected] of [
+        ['Receiver queue drops', '1'], ['Processing evicted', '3'], ['Processing rejected', '8'],
+        ['Processing failed', '6'], ['Persistence evicted', '9'], ['Persistence rejected', '10'],
+        ['Unconfirmed commits', '2'],
+      ]) expect(await fact(label).innerText()).toBe(expected)
+      await p.getByText('rwr_bulletin', {exact:true}).click()
+      expect(await fact('Missing METAR reports').last().innerText()).toBe('N/A')
       feed = 'stale'
       poll = '2020-01-01T12:00:00Z'
       await p.clock.fastForward(30000)
