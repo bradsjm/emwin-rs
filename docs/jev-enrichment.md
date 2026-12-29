@@ -20,7 +20,7 @@ cargo run -p emwin-cli -- enrich-worker --family warning --since "$SINCE" --limi
 
 The worker checks authentication once per run. The model list can contain only aliases. Each classification must return `jev-1.16.0`. The worker rejects any other version. Neither the server nor the alert worker starts this process.
 
-**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most ten LSR requests or seventy warning requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
+**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most ten LSR requests or eighty warning requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
 
 The worker reads committed products with a stored content digest. Older rows without this digest remain ineligible. Do not replay archive writes to fill these gaps. A correction that changes the digest or parsed JSON starts a new generation. Readers immediately ignore results for older generations. Identical deliveries reuse completed work for the same model and question pack.
 
@@ -36,7 +36,7 @@ Requests also include shared interpretation rules, examples and question definit
 
 LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. A road name alone does not establish an obstruction.
 
-The second-generation question sets keep the existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. Reusing an earlier `--since` time can incur new charges for previously classified products.
+The second-generation question packs keep the existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
 
@@ -46,7 +46,7 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation yields `unknown`, not an omission. Missing and unknown results break comparison continuity. The end of rain alone does not establish the end of flooding.
+The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation produces `unknown`, not an omission. Missing and unknown results break comparison continuity. The end of rain alone does not establish the end of flooding.
 
 ## Inspect a trial
 
