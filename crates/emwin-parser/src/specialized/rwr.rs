@@ -1,7 +1,7 @@
 //! Parsing for Regional Weather Roundup (RWR) observation tables.
 
 mod marine;
-use marine::MarineLayout;
+pub(super) use marine::MarineLayout;
 pub use marine::RwrMarineObservation;
 
 use chrono::{DateTime, FixedOffset, NaiveDate, NaiveDateTime, TimeZone, Utc};

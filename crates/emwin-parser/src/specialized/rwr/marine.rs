@@ -48,7 +48,7 @@ pub struct RwrMarineObservation {
 }
 
 /// Only use the marine decoder when the subheadings and units agree with the layout.
-pub(super) struct MarineLayout<'a> {
+pub(in crate::specialized) struct MarineLayout<'a> {
     /// Column labels and their starting byte positions.
     columns: Vec<(&'a str, usize)>,
     /// Timed tables require an observation beyond a bare station label.
@@ -57,7 +57,7 @@ pub(super) struct MarineLayout<'a> {
 
 impl<'a> MarineLayout<'a> {
     /// Match optional columns without shifting adjacent values into a blank column.
-    pub(super) fn new(
+    pub(in crate::specialized) fn new(
         header: &'a str,
         detail: &str,
         units: &str,
@@ -154,7 +154,7 @@ impl<'a> MarineLayout<'a> {
     }
 
     /// Read only the fields present in this edition of the table.
-    pub(super) fn parse(&self, line: &str) -> Result<RwrMarineObservation, String> {
+    pub(in crate::specialized) fn parse(&self, line: &str) -> Result<RwrMarineObservation, String> {
         // A missing report is distinct from an observation of calm wind.
         let mut row = RwrMarineObservation {
             raw: line.trim_end().to_string(),

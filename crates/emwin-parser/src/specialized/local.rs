@@ -3,6 +3,7 @@
 //! Each supported layout keeps its printed sections and aligned or grouped rows.
 //! Field names include units only when the source header states them.
 
+use super::rwr::{MarineLayout, RwrMarineObservation};
 use crate::ProductParseIssue;
 use serde::Serialize;
 
@@ -35,6 +36,11 @@ pub enum LocalObservationSection {
         name: String,
         /// Observations in source order, including repeated station times.
         rows: Vec<MarineSiteObservation>,
+    },
+    /// One fixed-width OMR marine and buoy report table.
+    BuoyReports {
+        /// Stations in printed order, including repeated observations.
+        rows: Vec<RwrMarineObservation>,
     },
     /// OSOILM marine observations.
     MarineObservations {
@@ -321,7 +327,7 @@ pub(crate) fn parse(
             _ => return None,
         }
     } else if afos.starts_with("OMR") {
-        parse_omr(&lines, issues)?
+        parse_buoy_reports(&lines, issues).or_else(|| parse_omr(&lines, issues))?
     } else if looks_like_rrmewx(&lines) {
         parse_rrmewx(text, issues)
     } else {
@@ -356,6 +362,7 @@ fn section_has_rows(section: &LocalObservationSection) -> bool {
         LocalObservationSection::SelectedCoastal { rows } => !rows.is_empty(),
         LocalObservationSection::CountyMesonet { rows, .. } => !rows.is_empty(),
         LocalObservationSection::MarineSites { rows, .. } => !rows.is_empty(),
+        LocalObservationSection::BuoyReports { rows } => !rows.is_empty(),
         LocalObservationSection::MarineObservations { rows } => !rows.is_empty(),
         LocalObservationSection::OceanWaterTemperatures { rows } => !rows.is_empty(),
         LocalObservationSection::SoilTemperatures { rows, .. } => !rows.is_empty(),
@@ -1039,6 +1046,73 @@ fn parse_hfo(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObserv
     }]
 }
 
+/// OMR can repeat the same timed buoy layout after a section delimiter.
+fn parse_buoy_reports(
+    lines: &[&str],
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<Vec<LocalObservationSection>> {
+    // An unrelated layout must not claim the product, even if it contains a station heading.
+    let mut sections = None;
+    for block in lines.split(|line| line.trim() == "$$") {
+        // Match the printed columns and units before sharing the roundup decoder.
+        let Some(start) = block.windows(3).position(|h| {
+            h[0].trim_end() == "STATION/POSITION TIME  TEMP    WIND        PRES    WAVE"
+                && h[1].trim_end() == "                       AIR SEA DIR/SP/G            HT"
+                && h[2].trim_end() == "                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT)"
+        }) else {
+            continue;
+        };
+        // Discard the envelope before the first table.
+        let table = &block[start..];
+        // Ignore padding but preserve leading spaces and the original station label.
+        let lines = table[3..]
+            .iter()
+            .copied()
+            .filter(|line| !line.trim().is_empty());
+        // A blank table still establishes the family for the missing-row diagnostic.
+        let sections = sections.get_or_insert_with(Vec::new);
+        // Derive field starts and units from the same headings used for regional roundups.
+        let layout = MarineLayout::new(table[0], table[1], table[2], lines.clone())?;
+        // Diagnose bad stations individually, retaining the other readings.
+        let mut rows = Vec::new();
+        for line in lines {
+            if let Some(row) = parse_buoy_row(&layout, line) {
+                rows.push(row);
+            } else {
+                push_invalid_row(issues, line);
+            }
+        }
+        if !rows.is_empty() {
+            sections.push(LocalObservationSection::BuoyReports { rows });
+        }
+    }
+    sections
+}
+
+/// Reject fused columns before the shared decoder trims their padding.
+fn parse_buoy_row(layout: &MarineLayout<'_>, line: &str) -> Option<RwrMarineObservation> {
+    if line.len() < 43
+        || !line.is_ascii()
+        || line.bytes().any(|b| b.is_ascii_control())
+        || [16, 21, 22, 26, 29, 30, 42, 50]
+            .iter()
+            .any(|&i| line.as_bytes().get(i).is_some_and(|b| *b != b' '))
+    {
+        return None;
+    }
+    // Each timed observation has a four-digit clock, not an inferred issue time.
+    let time = line.get(17..21)?;
+    if !time.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Wind is blank or a complete group with slashes separating the three readings.
+    let wind = line.get(31..42)?;
+    if !wind.trim().is_empty() && (wind.as_bytes()[3] != b'/' || wind.as_bytes()[7] != b'/') {
+        return None;
+    }
+    layout.parse(line).ok()
+}
+
 /// Match the fixed column positions and units before accepting any OMR measurements.
 fn parse_omr(
     lines: &[&str],
@@ -1437,6 +1511,58 @@ $$
         // Public pipeline test input uses the normal AFOS envelope.
         let source = format!("{body}\n");
         enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn buoy_reports_require_aligned_columns_and_keep_valid_neighbors() {
+        let head = "SXUS81 KXYZ 292210\nOMRXYZ\nSTATION/POSITION TIME  TEMP    WIND        PRES    WAVE\n                       AIR SEA DIR/SP/G            HT\n                 (UTC) (F)     (DEG/KT/KT) (MB)    (FT)\n";
+        let row = "OCEAN CITY INLET 2130   50 50  220/  8/ 11 1009.1";
+        for other in [
+            head.replace("(FT)", "(M)"),
+            head.replace("AIR SEA", "SEA AIR"),
+            head.replace("TEMP    WIND", "TEMP   WIND"),
+            head.replace("OMRXYZ", "OSOXYZ"),
+        ] {
+            assert_eq!(
+                enrich("OMRXYZ", &format!("{other}{row}")).family,
+                Some("nws_text_product")
+            );
+        }
+        let empty = enrich("OMRXYZ", &format!("{head}$$"));
+        assert_eq!(empty.family, Some("local_observations_bulletin"));
+        assert_eq!(
+            empty.extraction_quality().outcome,
+            crate::ExtractionOutcome::Malformed
+        );
+
+        for bad in [
+            row.replace("2130", "2460"),
+            row.replace("2130", "    "),
+            row.replace("50 50", "50150"),
+            row.replace("220", "361"),
+            row.replace(" 8/ 11", " 81111"),
+            row.replace("11 1009", "1111009"),
+            row.replace("1009.1", "   NaN"),
+            row.replace("CITY", "C\0TY"),
+            row[..41].into(),
+            row[..42].into(),
+        ] {
+            let mixed = enrich("OMRXYZ", &format!("{head}{row}\n{bad}\n{row}\n$$\n{row}"));
+            assert_eq!(
+                mixed.extraction_quality().outcome,
+                crate::ExtractionOutcome::Partial,
+                "{bad}"
+            );
+            assert_eq!(mixed.issues.len(), 1, "{bad}");
+            assert_eq!(mixed.issues[0].code, "invalid_local_observation_row");
+            assert_eq!(
+                mixed.parsed,
+                Some(ProductArtifact::LocalObservations(parse_body(
+                    "OMRXYZ",
+                    &format!("{head}{row}\n{row}")
+                )))
+            );
+        }
     }
 
     #[test]

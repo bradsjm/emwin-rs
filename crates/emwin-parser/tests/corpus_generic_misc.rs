@@ -1,3 +1,5 @@
+//! Verify real bulletin routing and printed values that replay snapshots cannot certify.
+//! OMR buoy tables formerly fell through as unstructured text, unlike the other marine tables.
 mod common;
 
 use common::{assert_family, assert_generic_body, enrich, fixture_cases};
@@ -517,6 +519,80 @@ fn water_temperature_only_tables_keep_missing_readings_distinct_from_zero() {
     assert_eq!(rows[1].sea_f, None);
     assert_eq!(rows[2].sea_f, Some(52));
 }
+
+#[test]
+fn omr_buoy_reports_preserve_printed_measurements_and_table_boundaries() {
+    for case in fixture_cases("specialized", "buoy_reports") {
+        let product = enrich(&case);
+        let table = common::assert_specialized(&product, "local_observations_bulletin", &case, &[])
+            .as_local_observations()
+            .unwrap();
+        assert_eq!(
+            product.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Parsed,
+            "{}",
+            case.name
+        );
+        let groups = table
+            .sections
+            .iter()
+            .map(|section| {
+                let emwin_parser::LocalObservationSection::BuoyReports { rows } = section else {
+                    panic!("{}: expected a buoy report table", case.name)
+                };
+                rows
+            })
+            .collect::<Vec<_>>();
+        let counts = groups.iter().map(|rows| rows.len()).collect::<Vec<_>>();
+        let first = &groups[0][0];
+        if case.name.ends_with("OMRLWXMD.TXT") {
+            assert_eq!(counts, [19], "{}: one complete table", case.name);
+            assert_eq!(first.station, "CHESAPEAKE CITY");
+            assert_eq!(first.time_utc.as_deref(), Some("2130"));
+            assert_eq!((first.air_f, first.sea_f), (Some(45), Some(45)));
+            assert_eq!(
+                (first.direction_degrees, first.speed_kt, first.gust_kt),
+                (Some(360), Some(5), Some(8))
+            );
+            assert_eq!(first.pressure_mb, Some(1009.0));
+            assert_eq!(first.wave_height_ft, None);
+            assert_eq!(groups[0][18].station, "DELAWARE BAY");
+        } else if case.name.ends_with("OMRAKQVA.TXT") {
+            assert_eq!(counts, [17, 26], "{}: repeated header after $$", case.name);
+            assert_eq!(first.station, "LEWES DE");
+            assert_eq!(groups[0][16].station, "BUOY 44072 YORK");
+            assert_eq!(groups[0][16].wave_height_ft, Some(1));
+            assert_eq!(groups[1][0].station, "BALTIMORE HARBOR");
+            let sparse = &groups[1][16];
+            assert_eq!(sparse.station, "CAPE HENRY BUOY");
+            assert_eq!((sparse.air_f, sparse.sea_f), (None, Some(54)));
+            assert_eq!(
+                (sparse.direction_degrees, sparse.speed_kt, sparse.gust_kt),
+                (None, None, None)
+            );
+            assert_eq!((sparse.pressure_mb, sparse.wave_height_ft), (None, Some(3)));
+            let offshore = &groups[1][24];
+            assert_eq!(offshore.station, "BUOY 41025");
+            assert_eq!(offshore.time_utc.as_deref(), Some("2150"));
+            assert_eq!(
+                (
+                    offshore.direction_degrees,
+                    offshore.speed_kt,
+                    offshore.gust_kt
+                ),
+                (Some(260), Some(16), Some(21))
+            );
+            assert_eq!(
+                (offshore.pressure_mb, offshore.wave_height_ft),
+                (Some(1009.6), Some(5))
+            );
+            assert_eq!(groups[1][25].station, "CAPE LOOKOUT NC");
+        } else {
+            panic!("{}: add independent buoy expectations", case.name);
+        }
+    }
+}
+
 #[test]
 fn marine_site_tables_preserve_groups_duplicate_times_and_sparse_columns() {
     for case in fixture_cases("specialized", "local_observations") {
