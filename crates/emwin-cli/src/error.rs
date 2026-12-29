@@ -25,7 +25,16 @@ pub enum CliError {
     #[cfg(feature = "relay")]
     #[error(transparent)]
     QbtReceiver(#[from] emwin_protocol::qbt_receiver::QbtReceiverError),
-    #[cfg(any(feature = "query", feature = "server", feature = "alert-worker"))]
+    /// Standalone classifier configuration and provider failures.
+    #[cfg(feature = "enrich-worker")]
+    #[error(transparent)]
+    Enrichment(#[from] emwin_enrich::EnrichmentError),
+    #[cfg(any(
+        feature = "query",
+        feature = "server",
+        feature = "alert-worker",
+        feature = "enrich-worker"
+    ))]
     #[error(transparent)]
     Persistence(#[from] emwin_db::PersistError),
     #[cfg(feature = "query")]

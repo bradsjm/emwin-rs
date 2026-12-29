@@ -14,6 +14,15 @@ pub const PROFILES: [&str; 4] = ["lsr-v1", "ff-w-v1", "to-w-v1", "sv-w-v1"];
 /// Keep provider bodies and request credentials out of error reports.
 #[derive(Debug, thiserror::Error)]
 pub enum EnrichmentError {
+    /// An archive failure stops the worker without publishing partial answers.
+    #[error("archive access failed")]
+    Archive(#[from] emwin_db::PersistError),
+    /// A subject exceeded its processing budget.
+    #[error("classification exceeded 150 seconds")]
+    Timeout,
+    /// The payload could not be read.
+    #[error("archive payload unavailable")]
+    Payload,
     /// Configuration failed before any claim.
     #[error("TYPESAFE_API_KEY is missing or blank")]
     MissingKey,
@@ -187,10 +196,15 @@ impl JevClient {
         let response: Response = request.bearer_auth(&self.key).send().await?;
         if response.status() != StatusCode::OK {
             // Respect the provider's retry interval in seconds.
-            let delay = response
-                .headers()
-                .get("retry-after")
-                .and_then(|h| h.to_str().ok()?.parse().ok());
+            let delay = response.headers().get("retry-after").and_then(|h| {
+                // Retry-After permits seconds or an absolute HTTP date.
+                let value = h.to_str().ok()?;
+                value.parse().ok().or_else(|| {
+                    // Round the remaining time up to the next second.
+                    let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+                    u64::try_from(date.timestamp() - chrono::Utc::now().timestamp()).ok()
+                })
+            });
             return Err(EnrichmentError::Http(response.status(), delay));
         }
         serde_json::from_slice(&response.bytes().await?)

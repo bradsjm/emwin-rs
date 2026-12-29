@@ -700,6 +700,7 @@ dependencies = [
  "emwin-alert",
  "emwin-api",
  "emwin-db",
+ "emwin-enrich",
  "emwin-live",
  "emwin-protocol",
  "emwin-service",

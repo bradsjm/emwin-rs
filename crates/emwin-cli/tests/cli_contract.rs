@@ -16,9 +16,12 @@ fn help_omits_configured_credentials() {
         "server",
         #[cfg(feature = "alert-worker")]
         "alert-worker",
+        #[cfg(feature = "enrich-worker")]
+        "enrich-worker",
     ] {
         let mut cmd = command();
         for name in [
+            "TYPESAFE_API_KEY",
             "EMWIN_OUTPUT_DIR",
             "EMWIN_PASSWORD",
             "EMWIN_DATABASE_URL",
@@ -39,6 +42,33 @@ fn help_omits_configured_credentials() {
                 "{command_name}"
             );
         }
+    }
+}
+
+#[cfg(feature = "enrich-worker")]
+#[test]
+fn enrichment_rejects_unbounded_or_invalid_inputs() {
+    for (family, since, limit) in [
+        ("other", "2025-01-01T00:00:00Z", "1"),
+        ("lsr", "yesterday", "1"),
+        ("warning", "2025-01-01T00:00:00Z", "0"),
+    ] {
+        let output = command()
+            .args([
+                "enrich-worker",
+                "--family",
+                family,
+                "--since",
+                since,
+                "--limit",
+                limit,
+                "--database-url",
+                "postgres://localhost/unused",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
     }
 }
 

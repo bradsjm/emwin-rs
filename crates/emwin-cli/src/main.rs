@@ -9,10 +9,11 @@
     feature = "query",
     feature = "server",
     feature = "alert-worker",
+    feature = "enrich-worker",
     feature = "relay"
 )))]
 compile_error!(
-    "emwin-cli requires at least one command feature: query, server, alert-worker, or relay"
+    "emwin-cli requires at least one command feature: query, server, alert-worker, enrich-worker, or relay"
 );
 
 #[cfg(feature = "query")]
@@ -118,6 +119,22 @@ enum Commands {
         #[arg(long, env = "EMWIN_APPRISE_API_URL", hide_env_values = true)]
         alerting_apprise_api_url: Option<String>,
     },
+    /// Classify archived reports or warning segments with TypeSafe Jev.
+    #[cfg(feature = "enrich-worker")]
+    EnrichWorker {
+        /// Postgres archive to read and enrich.
+        #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL", hide_env_values = true)]
+        database_url: String,
+        /// Choose Local Storm Reports or warning updates.
+        #[arg(long,value_parser=["lsr","warning"])]
+        family: String,
+        /// Include products ingested at or after this RFC3339 timestamp.
+        #[arg(long,value_parser=chrono::DateTime::parse_from_rfc3339)]
+        since: chrono::DateTime<chrono::FixedOffset>,
+        /// Stop after this many claims or when no work is due.
+        #[arg(long,value_parser=clap::value_parser!(u64).range(1..))]
+        limit: Option<u64>,
+    },
     /// Run the alert worker against Postgres-backed alerting state.
     #[cfg(feature = "alert-worker")]
     AlertWorker {
@@ -197,6 +214,8 @@ impl Commands {
             Self::Server { .. } => "server",
             #[cfg(feature = "alert-worker")]
             Self::AlertWorker { .. } => "alert-worker",
+            #[cfg(feature = "enrich-worker")]
+            Self::EnrichWorker { .. } => "enrich-worker",
             #[cfg(feature = "relay")]
             Self::Relay { .. } => "relay",
         }
@@ -284,6 +303,45 @@ async fn main() -> crate::error::CliResult<()> {
             emwin_api::serve(options, services)
                 .await
                 .map_err(Into::into)
+        }
+        #[cfg(feature = "enrich-worker")]
+        Commands::EnrichWorker {
+            database_url,
+            family,
+            since,
+            limit,
+        } => {
+            // Authenticate before touching the archive.
+            let client = emwin_enrich::JevClient::connect().await?;
+            // Identify the standalone worker in database sessions.
+            let mut config = emwin_db::PostgresConfig::new(database_url);
+            config.application_name = "emwin-enrich-worker".into();
+            // Reuse the normal archive migration and storage boundary.
+            let sink = emwin_db::PostgresMetadataSink::connect(config).await?;
+            // Stop between bounded claims on Ctrl+C.
+            let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+            // Keep both exit paths joined, including signal errors.
+            let mut worker = tokio::spawn(emwin_enrich::run_worker(
+                sink,
+                client,
+                if family == "lsr" {
+                    emwin_enrich::Family::Lsr
+                } else {
+                    emwin_enrich::Family::Warning
+                },
+                since.to_utc(),
+                limit,
+                shutdown_rx,
+            ));
+            tokio::select! {
+                result=&mut worker=>result??,
+                signal=tokio::signal::ctrl_c()=>{
+                    let _=shutdown_tx.send(true);
+                    worker.await??;
+                    signal?;
+                }
+            }
+            Ok(())
         }
         #[cfg(feature = "alert-worker")]
         Commands::AlertWorker {
