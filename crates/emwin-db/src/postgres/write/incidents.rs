@@ -45,6 +45,7 @@ pub(super) async fn reconcile_incidents(
     tx: &mut Transaction<'_, Postgres>,
     product_id: i64,
     keys: BTreeSet<SourceKey>,
+    vtec: &[super::super::prepare::ProductVtecRow],
 ) -> PersistResult<Vec<IncidentChange>> {
     // Keep transaction snapshots in deterministic publication order.
     let mut changes = Vec::new();
@@ -53,25 +54,41 @@ pub(super) async fn reconcile_incidents(
         let rows = sqlx::query(
             "SELECT (snapshot).*, created, previous_areas,current_areas,emergency,damage_threat,cyclone FROM rebuild_incident_history($1,$2,$3,$4,$5)",
         )
-        .bind(office)
-        .bind(phenomena)
-        .bind(significance)
+        .bind(&office)
+        .bind(&phenomena)
+        .bind(&significance)
         .bind(etn)
         .bind(product_id)
         .fetch_all(&mut **tx)
         .await?;
         for row in rows {
             // Deserialize snapshots from the same locked reduction.
-            let facts = emwin_service::ChangeFacts::compare(
-                row.get("created"),
+            let created = row.get("created");
+            // Capture the same evidence for the stream and durable alert source.
+            let mut facts = emwin_service::ChangeFacts::compare(
+                created,
                 row.try_get::<sqlx::types::Json<_>, _>("previous_areas")?.0,
                 row.try_get::<sqlx::types::Json<_>, _>("current_areas")?.0,
             );
+            if created {
+                // The reducer assigns all operational rows for this product and key to one event year.
+                let actions = vtec
+                    .iter()
+                    .filter(|v| {
+                        v.status == "O"
+                            && v.office == office
+                            && v.phenomena == phenomena
+                            && v.significance == significance
+                            && v.etn == etn
+                    })
+                    .map(|v| v.action.as_str());
+                facts.first_observation = emwin_service::FirstObservation::from_actions(actions);
+            }
             changes.push(IncidentChange {
                 change_facts_v1: Some(facts),
                 incident: query::incident_summary_from_row(&row),
                 trigger: IncidentChangeTrigger::Persist,
-                action: if row.get("created") {
+                action: if created {
                     IncidentChangeAction::Created
                 } else {
                     IncidentChangeAction::Updated

@@ -275,8 +275,9 @@ This is the persisted incident projection SSE stream.
 Behavior:
 
 - Changes use `event: incident_change`. A loss sends an unnumbered `warning` regardless of filters. Its fields are `message`, `peer`, `source` and `dropped`. For `upstream`, the count measures missed source changes. For `client`, it measures missed queue messages. A missed warning counts as one message. Refresh the snapshot in either case.
-- `data` is a JSON object with `action`, `trigger`, `incident`, and `change_facts_v1` (typed material-change reasons and affected area codes). Routine non-material updates remain in the incident timeline and stream.
-- Incident actions are `created` and `updated`.
+- `data` is a JSON object with `action`, `trigger`, `incident`, and `change_facts_v1` (typed material-change reasons, affected area codes, and optional `first_observation`). Routine non-material updates remain in the incident timeline and stream.
+- Incident actions are `created` and `updated`. `created` means the archive observed the incident for the first time, not necessarily a new issuance.
+- On `created` events, `change_facts_v1.first_observation` classifies the first observed VTEC action when known: `new_issuance` (`NEW`), `existing_discovered` (`CON`), `existing_updated` (`EXT`, `EXA`, `EXB`, including combinations with `CON`), `expiration_announced` (`EXP`; announces scheduled expiration and does not prove the incident elapsed), `cancelled` (`CAN`), `upgraded` (`UPG`), or `mixed` (conflicting known actions). The field is absent on `updated` events, older events, and missing or unsupported actions.
 - Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
 - The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot from `/v1/incidents` after a reconnect or lag warning.
 

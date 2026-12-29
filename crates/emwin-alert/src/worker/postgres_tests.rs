@@ -1084,6 +1084,8 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
     });
     input.trigger_policy.cooldown_secs = 3600;
     input.template.title = "{{ source_event.change_facts_v1.reasons }}".into();
+    input.template.body =
+        "{{ source_event.change_facts_v1.first_observation | default('update') }}".into();
     let saved = sink.create_alert_rule(input).await.unwrap();
     let config = AlertWorkerConfig::default();
     let client = build_client(config.http_timeout).unwrap();
@@ -1150,7 +1152,19 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
         );
     }
     let requests = server.received_requests().await.unwrap();
+    let first: serde_json::Value = requests[0].body_json().unwrap();
+    assert_eq!(first["body"], "new_issuance");
+    assert_eq!(
+        first["payload"]["change_facts_v1"]["first_observation"],
+        "new_issuance"
+    );
     let last: serde_json::Value = requests[2].body_json().unwrap();
+    assert_eq!(last["body"], "update");
+    assert!(
+        last["payload"]["change_facts_v1"]
+            .get("first_observation")
+            .is_none()
+    );
     assert!(
         last["title"]
             .as_str()

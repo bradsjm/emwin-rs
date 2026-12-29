@@ -126,6 +126,7 @@ fn incident_change_with_etn(etn: i64) -> IncidentChange {
     IncidentChange {
         change_facts_v1: Some(emwin_service::ChangeFacts {
             reasons: [emwin_service::ChangeReason::Created].into(),
+            first_observation: Some(emwin_service::FirstObservation::NewIssuance),
             ..Default::default()
         }),
         action: IncidentChangeAction::Created,

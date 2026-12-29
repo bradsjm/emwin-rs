@@ -55,7 +55,7 @@ pub struct ScopeFacts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ChangeReason {
-    /// First bulletin.
+    /// First observation in this archive, not necessarily a new issuance.
     Created,
     /// Newly covered scope.
     CoverageAdded,
@@ -75,9 +75,60 @@ pub enum ChangeReason {
     ThreatDecreased,
 }
 
+/// What the official actions describe when this archive first sees an incident.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstObservation {
+    /// The office issued a new event.
+    NewIssuance,
+    /// The archive joined an existing event at a continuation.
+    ExistingDiscovered,
+    /// The office extended the duration or expanded the area.
+    ExistingUpdated,
+    /// The office announced expiration, possibly before the scheduled end.
+    ExpirationAnnounced,
+    /// The office cancelled the event.
+    Cancelled,
+    /// The office upgraded the event.
+    Upgraded,
+    /// The matching actions cannot share a single description.
+    Mixed,
+}
+
+impl FirstObservation {
+    /// Combine all operational segments without giving the last printed action precedence.
+    pub fn from_actions<'a>(actions: impl IntoIterator<Item = &'a str>) -> Option<Self> {
+        // Leave missing or unrecognized evidence unclassified.
+        let mut result = None;
+        for action in actions {
+            // An extension updates an existing event even if other areas only continue.
+            let next = match action {
+                "NEW" => Self::NewIssuance,
+                "CON" => Self::ExistingDiscovered,
+                "EXT" | "EXA" | "EXB" => Self::ExistingUpdated,
+                "EXP" => Self::ExpirationAnnounced,
+                "CAN" => Self::Cancelled,
+                "UPG" => Self::Upgraded,
+                _ => return None,
+            };
+            result = Some(match (result, next) {
+                (None, value) => value,
+                (Some(prior), value) if prior == value => value,
+                (Some(Self::ExistingDiscovered), Self::ExistingUpdated)
+                | (Some(Self::ExistingUpdated), Self::ExistingDiscovered) => Self::ExistingUpdated,
+                _ => Self::Mixed,
+            });
+        }
+        result
+    }
+}
+
 /// Only changed scopes appear in these immutable snapshots.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ChangeFacts {
+    /// Official meaning when the archive creates this incident, if all matching actions are known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_observation: Option<FirstObservation>,
     /// Distinct changes, including incident-level transitions.
     pub reasons: std::collections::BTreeSet<ChangeReason>,
     /// Previous evidence.
@@ -446,7 +497,45 @@ pub struct CellAggregateResult {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChangeFacts, ChangeReason, ScopeFacts};
+    use super::{ChangeFacts, ChangeReason, FirstObservation, ScopeFacts};
+
+    #[test]
+    fn first_observation_describes_the_bulletin_not_archive_creation() {
+        for (actions, expected) in [
+            ("NEW", "new_issuance"),
+            ("CON", "existing_discovered"),
+            ("EXT", "existing_updated"),
+            ("EXA", "existing_updated"),
+            ("EXB", "existing_updated"),
+            ("CON EXB CON", "existing_updated"),
+            ("EXA EXT CON", "existing_updated"),
+            ("EXP EXP", "expiration_announced"),
+            ("CAN", "cancelled"),
+            ("UPG", "upgraded"),
+            ("CAN CON", "mixed"),
+            ("NEW EXP NEW", "mixed"),
+        ] {
+            let meaning = FirstObservation::from_actions(actions.split_whitespace());
+            assert_eq!(
+                serde_json::to_value(meaning).unwrap(),
+                expected,
+                "{actions}"
+            );
+            assert_eq!(
+                FirstObservation::from_actions(actions.split_whitespace().rev()),
+                meaning
+            );
+        }
+        for actions in ["", "COR", "NEW COR", "CAN CON UNK"] {
+            assert_eq!(
+                FirstObservation::from_actions(actions.split_whitespace()),
+                None
+            );
+        }
+        let legacy = serde_json::json!({"reasons":["created"],"previous":[],"current":[]});
+        let facts: ChangeFacts = serde_json::from_value(legacy.clone()).unwrap();
+        assert_eq!(serde_json::to_value(facts).unwrap(), legacy);
+    }
 
     #[test]
     fn material_changes_are_local_to_the_affected_scope() {

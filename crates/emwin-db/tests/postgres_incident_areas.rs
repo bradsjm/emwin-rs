@@ -117,6 +117,7 @@ async fn scheduled_expiration_is_inclusive_and_cleanup_is_once_only() {
     let Some(sink) = connect_test_sink().await else {
         return;
     };
+    let mut events = sink.subscribe_incident_changes();
     let names = ["SCHEDULED.TXT", "NO-END.TXT", "ELAPSED.TXT"];
     cleanup_rows(&sink, &names, &[]).await;
     let end = 1_741_197_600;
@@ -136,6 +137,17 @@ async fn scheduled_expiration_is_inclusive_and_cleanup_is_once_only() {
             ),
         )
         .await;
+        let first = serde_json::to_value(events.try_recv().unwrap()).unwrap();
+        assert_eq!(first["action"], "created");
+        assert_eq!(
+            first["change_facts_v1"]["first_observation"],
+            "expiration_announced"
+        );
+        assert_eq!(first["incident"]["latest_vtec_action"], "EXP");
+        assert_eq!(
+            first["incident"]["current_status"],
+            if n == 0 { "active" } else { "expired" }
+        );
         assert_eq!(
             sink.get_incident(&key)
                 .await
@@ -195,6 +207,54 @@ async fn scheduled_expiration_is_inclusive_and_cleanup_is_once_only() {
             expected
         );
     }
+    cleanup_rows(&sink, &names, &[]).await;
+}
+
+#[tokio::test]
+async fn first_observation_uses_only_matching_operational_actions() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = ["FIRST-MIXED.TXT", "FOLLOWUP.TXT"];
+    cleanup_rows(&sink, &names, &[]).await;
+    let mut events = sink.subscribe_incident_changes();
+    // Expansion is printed before the continuation. Neither a test nor a sibling is evidence of issuance.
+    let code = |status, action, etn| vtec_line(status, action, etn, "000000T0000Z", "250305T1800Z");
+    persist_metadata(
+        &sink,
+        build_vtec_metadata(
+            names[0],
+            1_741_176_000,
+            "NEC001-051800-",
+            &[
+                code('O', "EXB", 5305),
+                code('T', "NEW", 5305),
+                code('O', "NEW", 5306),
+                format!("\n$$\n\nNEC002-051800-\n{}", code('O', "CON", 5305)),
+            ],
+        ),
+    )
+    .await;
+    for (etn, expected) in [(5305, "existing_updated"), (5306, "new_issuance")] {
+        let event = events.try_recv().unwrap();
+        assert_eq!(event.incident.etn, etn);
+        let facts = serde_json::to_value(event.change_facts_v1).unwrap();
+        assert_eq!(facts["first_observation"], expected);
+    }
+    persist_metadata(
+        &sink,
+        build_vtec_metadata(
+            names[1],
+            1_741_176_060,
+            "NEC002-051800-",
+            &[code('O', "CON", 5305)],
+        ),
+    )
+    .await;
+    let update = serde_json::to_value(events.try_recv().unwrap()).unwrap();
+    assert_eq!(update["action"], "updated");
+    assert_eq!(update["change_facts_v1"]["reasons"], serde_json::json!([]));
+    assert!(update["change_facts_v1"].get("first_observation").is_none());
     cleanup_rows(&sink, &names, &[]).await;
 }
 

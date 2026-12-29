@@ -21,7 +21,7 @@ pub use archive::{
     ArchivedProductSummary, CellAggregateBucket, CellAggregateQuery, CellAggregateResult,
     CellMeasure, ChangeFacts, ChangeReason, ContextEntry, CycloneIdentity, FacetAggregateBucket,
     FacetAggregateQuery, FacetAggregateResult, FacetDimension, FeatureCursor, FeatureKind,
-    FeatureListQuery, IncidentAreaChange, IncidentChange, IncidentChangeAction,
+    FeatureListQuery, FirstObservation, IncidentAreaChange, IncidentChange, IncidentChangeAction,
     IncidentChangeTrigger, IncidentCleanupResult, IncidentContext, IncidentCursor, IncidentDetail,
     IncidentKey, IncidentListQuery, IncidentProductsCursor, IncidentProductsQuery, IncidentSummary,
     MotionLink, PaginatedResponse, PointContext, PointContextQuery, ProductCursor,

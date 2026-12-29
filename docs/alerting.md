@@ -211,6 +211,33 @@ During `insert_alert_match`, a newly declared emergency or a newly elevated thre
 
 Incident templates and webhook payloads read `change_facts_v1` from the frozen source event. The worker does not reload mutable incident tables during rule evaluation.
 
+An incident `created` event means the archive observed the incident for the first time, not necessarily a new issuance. Creation stays a material reason even when the first bulletin is `EXP`, and material filtering does not change. On `created` events, optional `change_facts_v1.first_observation` classifies the first observed VTEC action when known:
+
+- `new_issuance`: `NEW`
+- `existing_discovered`: `CON`
+- `existing_updated`: `EXT`, `EXA`, or `EXB` (including combinations with `CON`)
+- `expiration_announced`: `EXP` (announces scheduled expiration; it does not prove the incident elapsed)
+- `cancelled`: `CAN`
+- `upgraded`: `UPG`
+- `mixed`: conflicting known actions
+
+The field is absent on `updated` events, older events, and missing or unsupported actions. Read `source_event.change_facts_v1.first_observation` in MiniJinja templates and `payload.change_facts_v1.first_observation` in webhook payloads.
+
+Example MiniJinja title that avoids labeling every `created` event as new:
+
+```jinja2
+{%- set obs = source_event.change_facts_v1.first_observation -%}
+{%- if source_event.action == "created" -%}
+  {%- if obs == "new_issuance" -%}New
+  {%- elif obs == "existing_discovered" -%}Continued
+  {%- elif obs == "existing_updated" -%}Updated
+  {%- elif obs == "expiration_announced" -%}Expiration announced
+  {%- elif obs == "cancelled" -%}Cancelled
+  {%- elif obs == "upgraded" -%}Upgraded
+  {%- else -%}Observed{%- endif -%}
+{%- else -%}Updated{%- endif %} {{ source_event.incident.office }} {{ source_event.incident.phenomena }}.{{ source_event.incident.significance }} #{{ source_event.incident.etn }}
+```
+
 `cooldown_secs` applies to the same rule and source identity. Zero disables cooldown. Rule writes reject values that put the start of the window outside the supported timestamp range. For a positive cooldown, the worker locks the rule in a `READ COMMITTED` transaction. A separate query uses the PostgreSQL clock to check for a recent firing before the worker renders the template.
 
 ### 4. Logical Alert Event Creation

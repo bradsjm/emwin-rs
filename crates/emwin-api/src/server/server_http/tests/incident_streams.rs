@@ -110,6 +110,7 @@ async fn incident_events_handler_warns_on_client_lag_before_next_change() {
         .expect("event data");
     let json: serde_json::Value = serde_json::from_str(data).expect("incident JSON");
     assert_eq!(json["incident"]["etn"], 2001);
+    assert_eq!(json["change_facts_v1"]["first_observation"], "new_issuance");
     assert_eq!(
         json["change_facts_v1"]["reasons"],
         serde_json::json!(["created"])
