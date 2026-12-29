@@ -3,15 +3,70 @@ mod common;
 use common::{assert_family, assert_vtec_body, enrich, fixture_cases};
 
 #[test]
-fn severe_thunderstorm_warning_corpus_uses_vtec_event_body() {
-    for case in fixture_cases("generic", "severe_thunderstorm_warning") {
-        let enrichment = enrich(&case);
-        if enrichment.body.is_none() {
-            assert_family(&enrichment, "nws_text_product", &case);
-            continue;
+fn warnings_match_transcribed_events_and_counties() {
+    // Independent source expectations: one tuple per segment, in printed order.
+    let expectations: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/warnings.json")).unwrap();
+    let mut seen = 0;
+    for family in ["tornado_warning", "severe_thunderstorm_warning"] {
+        for case in fixture_cases("generic", family) {
+            let parsed = enrich(&case);
+            assert_family(&parsed, "nws_text_product", &case);
+            let expected = expectations[&case.name]
+                .as_array()
+                .expect("case not reviewed");
+            seen += 1;
+            if expected.is_empty() {
+                assert!(parsed.body.is_none(), "{}", case.name);
+                continue;
+            }
+            let body = parsed
+                .body
+                .as_ref()
+                .and_then(|body| body.as_vtec_event())
+                .expect("missing warning body");
+            assert_eq!(body.segments.len(), expected.len(), "{}", case.name);
+            for (i, (segment, want)) in body.segments.iter().zip(expected).enumerate() {
+                assert_eq!(segment.segment_index, i);
+                let [code] = segment.vtec.as_slice() else {
+                    panic!("{} event count", case.name)
+                };
+                let [section] = segment.ugc_sections.as_slice() else {
+                    panic!("{} UGC count", case.name)
+                };
+                let counties = section
+                    .counties
+                    .iter()
+                    .flat_map(|(state, areas)| {
+                        areas
+                            .iter()
+                            .map(move |area| format!("{state}C{:03}", area.id))
+                    })
+                    .collect::<Vec<_>>();
+                let signature = format!(
+                    "{}.{}.{}.{}.{}.{:04}",
+                    code.status,
+                    code.action,
+                    code.office,
+                    code.phenomena,
+                    code.significance,
+                    code.etn
+                );
+                assert_eq!(
+                    &serde_json::json!([
+                        signature,
+                        counties.join(" "),
+                        segment.polygons.len(),
+                        segment.time_mot_loc.len()
+                    ]),
+                    want,
+                    "{} segment {i}",
+                    case.name
+                );
+            }
         }
-        assert_vtec_body(&enrichment, &case);
     }
+    assert_eq!(seen, expectations.as_object().unwrap().len());
 }
 
 #[test]
@@ -51,18 +106,6 @@ fn severe_weather_statement_corpus_uses_vtec_event_body() {
                 case.name
             );
         }
-    }
-}
-
-#[test]
-fn tornado_warning_corpus_uses_vtec_event_body() {
-    for case in fixture_cases("generic", "tornado_warning") {
-        let enrichment = enrich(&case);
-        if enrichment.body.is_none() {
-            assert_family(&enrichment, "nws_text_product", &case);
-            continue;
-        }
-        assert_vtec_body(&enrichment, &case);
     }
 }
 

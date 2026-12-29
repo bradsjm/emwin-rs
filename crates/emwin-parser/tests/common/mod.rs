@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use emwin_parser::{
-    ProductArtifact, ProductBody, ProductEnrichment, ProductParseIssue, enrich_product,
+    ProductArtifact, ProductBody, ProductEnrichment, ProductParseIssue, enrich_product_at,
 };
 
 #[derive(Debug, Clone)]
@@ -29,7 +29,27 @@ pub fn fixture_cases(domain: &str, family: &str) -> Vec<FixtureCase> {
 }
 
 pub fn enrich(case: &FixtureCase) -> ProductEnrichment {
-    enrich_product(&case.name, &case.bytes)
+    static MANIFEST: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../fixtures/manifest.json")).unwrap()
+    });
+    let key = case
+        .path
+        .strip_prefix(fixture_dir("", ""))
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .replace('\\', "/");
+    let meta = &MANIFEST[&key];
+    let reference_time = meta["reference_time"]
+        .as_str()
+        .expect("missing UTC reference")
+        .parse()
+        .unwrap();
+    enrich_product_at(
+        meta["filename"].as_str().unwrap(),
+        &case.bytes,
+        reference_time,
+    )
 }
 
 pub fn issue_codes(issues: &[ProductParseIssue]) -> BTreeSet<&str> {

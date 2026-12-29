@@ -1,0 +1,72 @@
+{
+  "archives": {
+    "count": 115,
+    "pack_sha256": "64b277818caa53dd95c495ed8011e87d5f918514a016224d2ec46b17781b1b2c",
+    "manifest_sha256": "6cbe3a2e1500c91b89d7aaf64cd307293a1542330f91e82350fe4a7296609620",
+    "before_sha256": "458acdc6ee69afb12ebde49dbc9b5fe24b278c10a6b2e2cececd5c8722b423c3",
+    "source": [
+      "https://mesonet.agron.iastate.edu/cgi-bin/afos/retrieve.py?pil=RWR&fmt=text&limit=100&sdate=2026-12-29T12:00Z&edate=2026-12-29T15:00Z",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KBIX.202402082004.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202404082116.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202406171829.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202407011708.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202407232149.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202408130122.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202409082237.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202409250635.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202410171708.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KNHC.202411051447.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202401071844.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202407020911.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202408121148.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202409240840.txt",
+      "https://www.nhc.noaa.gov/archive/recon/2024/AHONT1/AHONT1-KWBC.202410091145.txt"
+    ],
+    "first": "2024-01-07T18:44:00Z",
+    "last": "2026-12-29T14:41:00Z"
+  },
+  "txthrs03": {
+    "count": 3055,
+    "pack_sha256": "729486aac2dc301e425ddcf4834cce84fa94aa6a278398a85be61564e25bf079",
+    "manifest_sha256": "9c6aaa31a81a861c829d43bcdf414019a1a044308e2df359ba67395788b4f6b7",
+    "before_sha256": "bda5464d3409c56461f7ee988a68f61ad46f30e9fc765b9142ae1536bfba4c15",
+    "source": [
+      "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txthrs03.zip"
+    ],
+    "first": "2026-12-29T13:00:02+00:00",
+    "last": "2026-12-29T15:59:51+00:00"
+  },
+  "txtmin02": {
+    "count": 50,
+    "pack_sha256": "39204d191054299b026b9cd42498523966c34db0da5d7ae1b3e261e556f2b9cd",
+    "manifest_sha256": "7af3b4b3829db92bb7d9536691eadcd16a0013a72f8800801ebf95b04593af7d",
+    "before_sha256": "1613defa066dee07e322a2c4e18659667d06142fd5e6c2e42651a8dba39ce43b",
+    "source": [
+      "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txtmin02.zip"
+    ],
+    "first": "2026-12-29T16:32:01+00:00",
+    "last": "2026-12-29T16:33:51+00:00"
+  },
+  "txtmin20": {
+    "count": 469,
+    "pack_sha256": "aa2ed95e615ba4a742d25690acca624b51271af5106e48be10d234794a7022ed",
+    "manifest_sha256": "57d5c9a3a76a0f86392efda7fe5fd83efc3c5b27dce38f1d4535ef7e8eb9bea1",
+    "before_sha256": "f048adfc29dbbad697711405319c48c8d5bb4d5d54c13ef36f25b4b7cb9f772e",
+    "source": [
+      "https://tgftp.nws.noaa.gov/SL.us008001/CU.EMWIN/DF.xt/DC.gsatR/OPS/txtmin20.zip"
+    ],
+    "first": "2026-12-29T16:00:01+00:00",
+    "last": "2026-12-29T16:19:42+00:00"
+  },
+  "weather-wire": {
+    "count": 51,
+    "pack_sha256": "70db822fc35e6bdd321ba528af88a8bd6713701e83a7484628543effebaaa531",
+    "manifest_sha256": "ff9c28f6156c2d49b46a1ccb9e9890524eb1db16728911b2eb382300dcd0e0f8",
+    "before_sha256": "128bdb5f672f0297f2b738b7b4dbb56cee291cdb08ced3fda65671bc669920c5",
+    "source": [
+      "wxwire:20261229"
+    ],
+    "first": "2026-12-29T14:15:00+00:00",
+    "last": "2026-12-29T16:39:00+00:00"
+  }
+}

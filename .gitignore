@@ -1,5 +1,7 @@
 # Rust
 /target/
+# Immutable local audit payloads. Keep their inventory in corpus/.
+/.bulletin-archive/
 **/*.rs.bk
 
 # Cargo.lock - committed for reproducible builds
