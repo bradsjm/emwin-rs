@@ -12,7 +12,7 @@ pub use rainfall::{RainfallAmount, RainfallBulletin, RainfallStation};
 /// Decode typed local observation tables.
 pub mod local;
 pub use local::{
-    CoastalObservation, HawaiiWindObservation, HourlyReport, LakeObservation,
+    CoastGuardReport, CoastalObservation, HawaiiWindObservation, HourlyReport, LakeObservation,
     LocalObservationSection, LocalObservations, MarineObservation, MarineSiteObservation,
     MesonetObservation, PressureStation, PressureValues, SoilTemperatureObservation,
     WaterTemperatureObservation,

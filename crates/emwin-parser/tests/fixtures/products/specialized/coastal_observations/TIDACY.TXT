@@ -1,0 +1,69 @@
+337
+SOUS41 KPHI 292245
+TIDACY
+
+Coastal Observations
+National Weather Service Mount Holly NJ
+0545 PM EST Tue Dec 29 2026
+
+Here are some coastal observations.
+
+For the Atlantic City Marina at 09 AM Monday:
+The air temperature was 50.
+The bay water temperature was 58.
+The wind speed was 6 mph.
+The wind direction was 48 degrees.
+Winds gusted to 12 mph.
+
+For the Atlantic City Steel Pier at 09 AM Monday:
+The ocean water temperature was 58.
+
+For Keansburg at 09 AM Monday:
+The air temperature was 49.
+The wind speed was 8 mph.
+The wind direction was 328 degrees.
+Winds gusted to 11 mph.
+
+For Sandy Hook at 09 AM Monday:
+The air temperature was 49.
+The water temperature was 54.
+The wind speed was 9 mph.
+The wind direction was 58 degrees.
+
+For Manasquan at 09 AM Monday:
+The water temperature was 60.
+
+For Barnegat Light at 09 AM Monday:
+The air temperature was 54.
+The inlet water temperature was 56.
+The wind speed was 6 mph.
+The wind direction was 59 degrees.
+Winds gusted to 28 mph.
+
+For the Cape May Coast Guard Base at 09 AM Monday:
+The air temperature was 51.
+The inlet water temperature was 56.
+The wind speed was 12 mph.
+The wind direction was 7 degrees.
+Winds gusted to 14 mph.
+
+For the Cape May Ferry at 09 AM Monday:
+The air temperature was 53.
+The wind speed was 9 mph.
+The wind direction was 41 degrees.
+
+For Cambridge Maryland at 09 AM Monday:
+The air temperature was 51.
+The bay water temperature was 57.
+The wind speed was 6 mph.
+The wind direction was 89 degrees.
+
+For Tolchester Beach Maryland at 09 AM Monday:
+The air temperature was 50.
+The bay water temperature was missing.
+The wind speed was 7 mph.
+The wind direction was 87 degrees.
+Winds gusted to 9 mph.
+
+$$
+

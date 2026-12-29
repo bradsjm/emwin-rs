@@ -255,6 +255,44 @@ fn shef_corpus_routes_to_structured_bulletins() {
                 case.name
             );
         }
+        if case.name == "RRAHFO.TXT" {
+            assert!(
+                enrichment.issues.is_empty(),
+                "{}: outage notice is not a bad measurement",
+                case.name
+            );
+            let observations = &bulletin.observations;
+            assert_eq!(
+                observations.len(),
+                198 * 4,
+                "{}: four durations per reporting station",
+                case.name
+            );
+            assert!(
+                observations
+                    .iter()
+                    .all(|o| !matches!(o.station.as_str(), "HNL" | "HJR"))
+            );
+            assert_eq!(
+                observations
+                    .iter()
+                    .filter(|o| o.value == ShefValue::Missing)
+                    .count(),
+                37
+            );
+            assert_eq!(
+                observations
+                    .iter()
+                    .filter(|o| o.value == ShefValue::Measured { value: 0.0 })
+                    .count(),
+                496
+            );
+            assert_eq!(observations[0].station, "MKAH1");
+            assert_eq!(observations[3].parameter, "PPD");
+            assert_eq!(observations[3].value, ShefValue::Measured { value: 0.07 });
+            assert_eq!(observations[791].station, "PLAH1");
+            assert_eq!(observations[791].value, ShefValue::Measured { value: 0.02 });
+        }
         if case.name.contains("RR6TOP") {
             assert_eq!(bulletin.observations.len(), 4);
             assert_eq!(bulletin.observations[0].format, ShefFormat::E);

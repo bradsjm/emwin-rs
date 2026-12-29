@@ -84,8 +84,8 @@ pub use quality::{
 };
 pub use specialized::{
     AagBulletin, AagPeriod, Cf6Amount, Cf6Bulletin, Cf6DayRow, CliBulletin, CliReport,
-    CoastalObservation, CwaBulletin, CwaGeometry, CwaGeometryKind, DcpBulletin, DsmBulletin,
-    DsmSummary, EroBulletin, EroOutlook, FdBulletin, FdForecast, FdLevelForecast,
+    CoastGuardReport, CoastalObservation, CwaBulletin, CwaGeometry, CwaGeometryKind, DcpBulletin,
+    DsmBulletin, DsmSummary, EroBulletin, EroOutlook, FdBulletin, FdForecast, FdLevelForecast,
     HawaiiWindObservation, HdobObservation, HmlBulletin, HmlDatum, HmlDocument, HmlSeries,
     HourlyReport, HrrBulletin, HrrStation, HrrTemperatures, HurricaneRecon, LakeObservation,
     LocalObservationSection, LocalObservations, LsrBulletin, LsrReport, MarineObservation,

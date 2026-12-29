@@ -1,0 +1,15 @@
+489
+SXUS40 KSEW 292252
+CGRSEW
+ID  WXVSB       /WIND /WAVE/AIR/PRESS     REMARKS  STATION NAME
+///             /     /1211/   /                   WESTPORT
+NOW             /E30  /    /   /          GUST 36  PORT ANGELES
+53S             /S19  /    /   /                   POINT WILSON
+97S             /S07  /    /   /                   POINT NO POINT
+///             /     /    /   /          NO RPT   HOOD CANAL BRIDGE
+///             /     /    /   /          NO RPT   EVGRN PT BRDG
+91S             /SE02 /    /   /                   ALKI POINT
+99S             /E08  /    /   /                   POINT ROBINSON
+                                                                    
+$$
+

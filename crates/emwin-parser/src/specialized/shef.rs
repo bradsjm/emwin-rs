@@ -377,6 +377,8 @@ pub(crate) fn parse_shef_bulletin(
                 let parameters = parse_b_header(header_line, reference_time, &mut issues);
                 index += 1;
                 let mut terminated = false;
+                // Read a service note once, only when a rainfall row refers to it.
+                let mut outage = None;
                 while index < lines.len() {
                     let body_raw = lines[index];
                     let body_trimmed = body_raw.trim();
@@ -414,6 +416,17 @@ pub(crate) fn parse_shef_bulletin(
                                 break;
                             }
                         }
+                    }
+                    // A confirmed outage supplies neither a zero nor an explicit missing reading.
+                    if let Some(airport) = airport_placeholder(body_trimmed)
+                        && parameters.iter().all(|p| p.code.starts_with("PP"))
+                        && outage
+                            .get_or_insert_with(|| rainfall_outages(&lines[index + 1..]))
+                            .iter()
+                            .any(|name| name == &airport)
+                    {
+                        index += 1;
+                        continue;
                     }
                     // Paired comments can contain station names and commas between fields.
                     let code_part = body_trimmed
@@ -942,6 +955,65 @@ fn parse_b_header(
         ));
     }
     parameters
+}
+
+/// Recognize only a standalone airport identifier with one complete paired comment.
+fn airport_placeholder(row: &str) -> Option<String> {
+    // A value, packed group or unpaired comment must still go through normal validation.
+    let (station, comment) = row.strip_suffix(':')?.split_once(':')?;
+    // Match the three-letter station with the prefixed identifier printed in the note.
+    let station = station.trim();
+    if station.len() != 3
+        || !station.bytes().all(|b| b.is_ascii_uppercase())
+        || comment.contains(':')
+    {
+        return None;
+    }
+    // Require both the printed site name and the explicit reference to the note.
+    let airport = comment
+        .trim()
+        .strip_suffix("See note at bottom")?
+        .trim_end()
+        .strip_suffix(" (ASOS)")?;
+    airport
+        .ends_with(" Airport")
+        .then(|| format!("{airport} (P{station})"))
+}
+
+/// Confirm the unavailable rainfall sites immediately after this block's own terminator.
+fn rainfall_outages(lines: &[&str]) -> Vec<String> {
+    // Never borrow an outage declaration from another statement or bulletin.
+    let mut rest = lines
+        .iter()
+        .map(|line| line.trim())
+        .filter(|s| !s.is_empty());
+    if rest.find(|s| s.starts_with('.') || s.starts_with("$$")) != Some(".END")
+        || rest.next() != Some("Service Note")
+    {
+        return Vec::new();
+    }
+    // The first sentence can wrap between airports.
+    let mut sentence = String::new();
+    for line in rest {
+        if line.starts_with('.') || line.starts_with("$$") {
+            break;
+        }
+        if !sentence.is_empty() {
+            sentence.push(' ');
+        }
+        sentence.push_str(line);
+        if line.contains('.') {
+            break;
+        }
+    }
+    // Match whole names and identifiers, not mentions or partial station codes.
+    let Some(sites) = sentence
+        .strip_prefix("Due to software decoder issues, rainfall totals for ")
+        .and_then(|s| s.strip_suffix(" are temporarily unavailable."))
+    else {
+        return Vec::new();
+    };
+    sites.split(" and ").map(str::to_owned).collect()
 }
 
 /// Parses one `.B` body line, including packed comma-separated groups.
@@ -1869,6 +1941,46 @@ PLRH1 DRH-06 1/2
                 Some(&format!("2026-12-27T{hour}:00:00+00:00"))
             );
         }
+    }
+
+    #[test]
+    fn airport_outage_requires_a_paired_comment_and_a_matching_block_note() {
+        let header = ".B HFO 1227 H DH10 /DRH-01/PPH";
+        let row = "HNL : Honolulu Airport (ASOS)   See note at bottom :";
+        let note = "Service Note\nDue to software decoder issues, rainfall totals for Honolulu Airport (PHNL)\nand Kalaeloa Airport (PHJR) are temporarily unavailable.";
+        let parse = |s: &str| {
+            parse_shef_bulletin(s, Utc.with_ymd_and_hms(2026, 12, 27, 20, 32, 0).unwrap())
+        };
+        let valid = format!("{header}\n{row}\nRAIN M\n.END\n\n{note}");
+        let (report, issues) = parse(&valid);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(report.unwrap().observations.len(), 1);
+        for damaged in [
+            valid.replace("(PHNL)", "(PHNLX)"),
+            valid.replace("HNL :", "HJR :"),
+            valid.replace("temporarily unavailable", "now available"),
+            valid.replace("Service Note", "Update"),
+            valid.replace(".END\n", ""),
+            valid.replace(".END\n", &format!(".END\n{header}\n.END\n")),
+            valid.replace(".END\n", "$$\n.END\n"),
+            valid.replace("bottom :", "bottom"),
+            valid.replace("bottom :", "bottom : : extra :"),
+            valid.replace("bottom :", "bottom :, TEST 0"),
+            valid.replace("PPH", "HG"),
+        ] {
+            let (_, issues) = parse(&damaged);
+            assert!(
+                issues.iter().any(|i| i.code == "invalid_shef_body_row"
+                    && i.line.as_deref().is_some_and(|l| l.starts_with('H'))),
+                "{damaged}: {issues:?}"
+            );
+        }
+        let (data, issues) = parse(&valid.replace("bottom :", "bottom : 0.00"));
+        assert!(issues.is_empty());
+        assert_eq!(
+            data.unwrap().observations[0].value,
+            ShefValue::Measured { value: 0.0 }
+        );
     }
 
     #[test]

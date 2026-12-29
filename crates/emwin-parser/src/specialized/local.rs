@@ -18,10 +18,15 @@ pub struct LocalObservations {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LocalObservationSection {
-    /// OSOILM selected coastal observations.
+    /// Selected coastal observations in OSO tables or TID paragraphs.
     SelectedCoastal {
         /// Selected coastal rows in source order.
         rows: Vec<CoastalObservation>,
+    },
+    /// Fixed-column Coast Guard reports, including stations with no report.
+    CoastGuardReports {
+        /// Stations in source order.
+        rows: Vec<CoastGuardReport>,
     },
     /// OSOILM county mesonet observations.
     CountyMesonet {
@@ -85,7 +90,7 @@ pub enum LocalObservationSection {
     },
 }
 
-/// One OSOILM selected coastal observation row.
+/// One site from a coastal observation table or paragraph.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CoastalObservation {
     /// Printed location label.
@@ -102,6 +107,34 @@ pub struct CoastalObservation {
     pub air_temperature: Option<i32>,
     /// Printed water temperature.
     pub water_temperature: Option<i32>,
+    /// Printed qualifier such as bay, even when the temperature is missing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub water_body: Option<String>,
+}
+
+/// One CGR row, without assigning units not stated in the table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CoastGuardReport {
+    /// Printed station name.
+    pub station_name: String,
+    /// Station identifier unless the source prints three slashes.
+    pub station_id: Option<String>,
+    /// Combined weather and visibility code.
+    pub weather_visibility: Option<String>,
+    /// Cardinal direction or CALM.
+    pub wind_direction: Option<String>,
+    /// Numeric wind speed, including zero for CALM.
+    pub wind_speed: Option<u16>,
+    /// Gust reported in the remarks.
+    pub wind_gust: Option<u16>,
+    /// Printed wave code, including leading zeroes.
+    pub wave: Option<String>,
+    /// Air temperature as printed.
+    pub air: Option<i32>,
+    /// Printed pressure code.
+    pub pressure: Option<String>,
+    /// Original remarks, including NO RPT.
+    pub remarks: Option<String>,
 }
 
 /// One OSOILM county mesonet observation row.
@@ -306,7 +339,7 @@ pub(crate) fn parse(
     text: &str,
     issues: &mut Vec<ProductParseIssue>,
 ) -> Option<Option<LocalObservations>> {
-    if !afos.starts_with("OSO") && !afos.starts_with("RRM") && !afos.starts_with("OMR") {
+    if !matches!(afos.get(..3), Some("OSO" | "RRM" | "OMR" | "TID" | "CGR")) {
         return None;
     }
     // Share one list of header lines across layout checks.
@@ -326,8 +359,28 @@ pub(crate) fn parse(
             (false, false, false, true) => parse_lix(text, issues),
             _ => return None,
         }
+    } else if afos.starts_with("TID") {
+        parse_coastal_prose(&lines, issues)?
     } else if afos.starts_with("OMR") {
         parse_buoy_reports(&lines, issues).or_else(|| parse_omr(&lines, issues))?
+    } else if afos.starts_with("CGR") {
+        // A different column layout cannot use the same offsets.
+        const HEADER: &str = "ID  WXVSB       /WIND /WAVE/AIR/PRESS     REMARKS  STATION NAME";
+        // Leave other Coast Guard formats on their existing path.
+        let start = lines.iter().position(|line| line.trim_end() == HEADER)?;
+        // Blank padding before the terminator is not a station.
+        let reports = lines[start + 1..]
+            .iter()
+            .copied()
+            .take_while(|s| s.trim() != "$$")
+            .filter(|s| !s.trim().is_empty());
+        // Keep valid stations on either side of a damaged report.
+        let rows = parse_rows(
+            reports.map(|line| (line, 51)),
+            issues,
+            parse_coast_guard_row,
+        );
+        vec![LocalObservationSection::CoastGuardReports { rows }]
     } else if looks_like_rrmewx(&lines) {
         parse_rrmewx(text, issues)
     } else {
@@ -365,6 +418,7 @@ fn finalize(
 fn section_has_rows(section: &LocalObservationSection) -> bool {
     match section {
         LocalObservationSection::SelectedCoastal { rows } => !rows.is_empty(),
+        LocalObservationSection::CoastGuardReports { rows } => !rows.is_empty(),
         LocalObservationSection::CountyMesonet { rows, .. } => !rows.is_empty(),
         LocalObservationSection::MarineSites { rows, .. } => !rows.is_empty(),
         LocalObservationSection::BuoyReports { rows } => !rows.is_empty(),
@@ -514,6 +568,177 @@ fn missing(token: &str) -> bool {
     matches!(token, "" | "M" | "MM" | "MMMM" | "MSG")
 }
 
+/// Require intact columns before interpreting slash-delimited coastal codes.
+fn parse_coast_guard_row(line: &str, name_start: usize) -> Option<CoastGuardReport> {
+    // Byte offsets are meaningful only on printable ASCII rows with a complete station field.
+    let (codes, station_name) = line.split_at_checked(name_start)?;
+    if !line.bytes().all(|b| (b' '..=b'~').contains(&b))
+        || !station_name.starts_with(|c: char| c.is_ascii_alphabetic())
+        || [16, 22, 27, 31]
+            .iter()
+            .any(|&i| codes.as_bytes()[i] != b'/')
+        || [3, 41, 50].iter().any(|&i| codes.as_bytes()[i] != b' ')
+    {
+        return None;
+    }
+    // The three slashes are an absent ID, not part of the weather code.
+    let id = &codes[..3];
+    if id != "///"
+        && !id
+            .bytes()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+    {
+        return None;
+    }
+    // Accept only the published wind groups; neither a missing wind nor N00 means CALM.
+    let (wind_direction, wind_speed) = match codes[17..22].trim() {
+        "" => (None, None),
+        "CALM" => (Some("CALM".to_owned()), Some(0)),
+        wind => {
+            // Require two complete speed digits and a compass direction.
+            let (direction, speed) = wind.split_at_checked(wind.len().checked_sub(2)?)?;
+            if !matches!(
+                direction,
+                "N" | "NNE"
+                    | "NE"
+                    | "ENE"
+                    | "E"
+                    | "ESE"
+                    | "SE"
+                    | "SSE"
+                    | "S"
+                    | "SSW"
+                    | "SW"
+                    | "WSW"
+                    | "W"
+                    | "WNW"
+                    | "NW"
+                    | "NNW"
+            ) || !speed.bytes().all(|b| b.is_ascii_digit())
+            {
+                return None;
+            }
+            (Some(direction.to_owned()), Some(speed.parse().ok()?))
+        }
+    };
+    // Keep wave height and period together as the printed code.
+    let wave = codes[23..27].trim();
+    if !wave.is_empty() && (wave.len() != 4 || !wave.bytes().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    // Rows with no report cannot simultaneously supply measurements.
+    let remarks = codes[42..51].trim();
+    // Test the actual columns rather than counting nonblank separators.
+    let has_data = [
+        &codes[4..16],
+        &codes[17..22],
+        wave,
+        &codes[28..31],
+        &codes[32..42],
+    ]
+    .iter()
+    .any(|s| !s.trim().is_empty());
+    if has_data == (remarks == "NO RPT") {
+        return None;
+    }
+    // Never treat an incomplete gust or an orphaned gust as a reading.
+    let wind_gust = if remarks.starts_with("GUST") {
+        wind_speed?;
+        Some(remarks.strip_prefix("GUST ")?.parse().ok()?)
+    } else {
+        None
+    };
+    Some(CoastGuardReport {
+        station_name: station_name.trim_end().to_owned(),
+        station_id: (id != "///").then(|| id.to_owned()),
+        weather_visibility: optional_text(codes[4..16].trim()),
+        wind_direction,
+        wind_speed,
+        wind_gust,
+        wave: optional_text(wave),
+        air: optional_i32(codes[28..31].trim())?,
+        pressure: optional_text(codes[32..42].trim()),
+        remarks: optional_text(remarks),
+    })
+}
+
+/// Match the TID observation introduction, not other tide or UGC products.
+fn parse_coastal_prose(
+    lines: &[&str],
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<Vec<LocalObservationSection>> {
+    // Both signatures must precede the first observation.
+    let title = lines
+        .iter()
+        .position(|line| line.trim() == "Coastal Observations")?;
+    // The office and issue time can vary independently of the observation time.
+    let after_title = &lines[title + 1..];
+    // Skip the introduction and isolate adjacent sites even without a blank line.
+    let intro = after_title
+        .iter()
+        .position(|line| line.trim() == "Here are some coastal observations.")?;
+    // Read only this coastal report.
+    let body = &after_title[intro + 1..];
+    // Keep only the lines belonging to this report.
+    let end = body
+        .iter()
+        .position(|line| line.trim() == "$$")
+        .unwrap_or(body.len());
+    // A malformed measurement invalidates only its own station paragraph.
+    let mut rows = Vec::new();
+    for block in body[..end].split(|line| line.trim().is_empty()) {
+        for site in block.chunk_by(|_, next| !next.trim_start().starts_with("For ")) {
+            // Match complete sentences without allowing a token to span a line break.
+            let paragraph = site.join("\n");
+            if let Some(row) = coastal_paragraph(paragraph.trim()) {
+                rows.push(row);
+            } else {
+                push_invalid_row(issues, &paragraph);
+            }
+        }
+    }
+    Some(vec![LocalObservationSection::SelectedCoastal { rows }])
+}
+
+/// Decode the printed labels in order, without inferring temperature units or a calendar date.
+fn coastal_paragraph(paragraph: &str) -> Option<CoastalObservation> {
+    // All measurement lines are optional, but the station must have at least one.
+    static SITE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^For (?:the )?([A-Za-z]+(?:[ '.-][A-Za-z]+)*) at ",
+            r"((?:0?[1-9]|1[0-2]) [AP]M (?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)):",
+            r"(?:\nThe air temperature was (-?[0-9]{1,3}|missing)\.)?",
+            r"(?:\nThe (?:(bay|ocean|inlet) )?water temperature was (-?[0-9]{1,3}|missing)\.)?",
+            r"(?:\nThe wind speed was ([0-9]{1,3}) mph\.)?",
+            r"(?:\nThe wind direction was ([0-9]{1,3}) degrees\.)?",
+            r"(?:\nWinds gusted to ([0-9]{1,3}) mph\.)?$",
+        )).unwrap_or_else(|_| unreachable!())
+    });
+    // A heading without a sentence has no embedded newline.
+    if !paragraph.contains('\n') {
+        return None;
+    }
+    // Captures are bounded to at most three decimal digits.
+    let fields = SITE.captures(paragraph)?;
+    // A blank or explicitly missing temperature has no numeric value.
+    let token = |index| fields.get(index).map_or("", |v| v.as_str());
+    // Reject invalid bearings rather than wrapping them to an apparent direction.
+    let wind_direction = optional_u16(token(7))?;
+    if wind_direction.is_some_and(|degrees| degrees > 360) {
+        return None;
+    }
+    Some(CoastalObservation {
+        location: fields[1].to_owned(),
+        time: Some(fields[2].to_owned()),
+        air_temperature: token(3).parse().ok(),
+        water_body: optional_text(token(4)),
+        water_temperature: token(5).parse().ok(),
+        wind_speed_mph: optional_u16(token(6))?,
+        wind_direction,
+        wind_gust_mph: optional_u16(token(8))?,
+    })
+}
+
 /// Reads one fixed-width field, clamped to the line length and trimmed.
 fn field(line: &str, start: usize, end: Option<usize>) -> &str {
     // Short trailing lines leave omitted columns empty instead of failing the row.
@@ -634,6 +859,7 @@ fn parse_coastal_row(line: &str, width: usize) -> Option<CoastalObservation> {
         wind_gust_mph: optional_u16(field(line, 17, Some(22)))?,
         air_temperature: optional_i32(field(line, 22, Some(27)))?,
         water_temperature: optional_i32(field(line, 27, Some(32)))?,
+        water_body: None,
     })
 }
 
@@ -1523,6 +1749,95 @@ $$
         // Public pipeline test input uses the normal AFOS envelope.
         let source = format!("{body}\n");
         enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn coast_guard_rows_require_complete_columns_and_wind_groups() {
+        let head = "SXUS40 KXYZ 292252\nCGRXYZ\nID  WXVSB       /WIND /WAVE/AIR/PRESS     REMARKS  STATION NAME\n";
+        let good = "NOW             /CALM /    /   /                   PORT ANGELES";
+        let zero = good.replace("CALM ", "N00  ");
+        let result = parse_body("CGRXYZ", &format!("{head}{good}\n{zero}"));
+        let LocalObservationSection::CoastGuardReports { rows } = &result.sections[0] else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].wind_direction.as_deref(), Some("CALM"));
+        assert_eq!(rows[1].wind_direction.as_deref(), Some("N"));
+        assert!(rows.iter().all(|r| r.wind_speed == Some(0)));
+        assert_eq!(
+            enrich("CGRXYZ", &head.replace("/WAVE", "/SEA")).family,
+            Some("nws_text_product")
+        );
+        assert_eq!(
+            enrich("CGRXYZ", head).issues[0].code,
+            "missing_local_observation_rows"
+        );
+        for broken in [
+            good.replacen("  ", " ", 1),
+            good.replace("CALM ", "N04 2"),
+            good.replace("CALM ", "S0   "),
+            good.replace("CALM ", "CALMX"),
+            good.replace("CALM ", "SE\0  "),
+            good.replace("    /   /", " 123/   /"),
+            good.replace("         PORT", "NO RPT   PORT"),
+            good[..51].to_string(),
+        ] {
+            let p = enrich("CGRXYZ", &format!("{head}{broken}\n{good}"));
+            assert_eq!(p.issues.len(), 1, "{broken}");
+            assert_eq!(p.issues[0].code, "invalid_local_observation_row");
+            assert_eq!(
+                p.parsed,
+                Some(ProductArtifact::LocalObservations(parse_body(
+                    "CGRXYZ",
+                    &format!("{head}{good}")
+                )))
+            );
+        }
+    }
+
+    #[test]
+    fn tide_paragraphs_require_the_report_signature_and_complete_sentences() {
+        let intro = "SOUS41 KXYZ 292245\nTIDXYZ\nCoastal Observations\nHere are some coastal observations.\n";
+        let site =
+            "For Inlet at 12 PM Friday:\nThe air temperature was -5.\nThe wind speed was 0 mph.";
+        for header in [
+            intro.replace("Coastal Observations", "Tide Predictions"),
+            intro.replace("Here are", "Forecast"),
+            intro.replace("TIDXYZ", "OMRXYZ"),
+        ] {
+            assert_eq!(
+                enrich("TIDXYZ", &format!("{header}{site}")).family,
+                Some("nws_text_product")
+            );
+        }
+        for damaged in [
+            site.replace("12 PM", "13 AM"),
+            site.replace("mph.", "kt."),
+            site.replace("0 mph.", "5mph."),
+            site.replace("-5.", "1\0 2."),
+            format!("{site}\nThe wind speed was 12 mph."),
+            format!("{site}\nThe wind direction was 361 degrees."),
+            format!("{site}\nUnknown."),
+            "For Inlet at 09 AM Monday:".to_string(),
+        ] {
+            let p = enrich("TIDXYZ", &format!("{intro}{damaged}\n{site}"));
+            assert_eq!(p.issues.len(), 1, "{damaged}");
+            let LocalObservationSection::SelectedCoastal { rows } = &p
+                .parsed
+                .as_ref()
+                .unwrap()
+                .as_local_observations()
+                .unwrap()
+                .sections[0]
+            else {
+                panic!()
+            };
+            assert_eq!(rows.len(), 1);
+            assert_eq!(
+                (rows[0].wind_speed_mph, rows[0].air_temperature),
+                (Some(0), Some(-5))
+            );
+        }
     }
 
     #[test]

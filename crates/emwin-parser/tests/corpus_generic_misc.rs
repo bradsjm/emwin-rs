@@ -676,6 +676,173 @@ fn omr_buoy_reports_preserve_printed_measurements_and_table_boundaries() {
 }
 
 #[test]
+fn coastal_reports_keep_the_printed_stations_times_and_measurements() {
+    for case in fixture_cases("specialized", "coastal_observations") {
+        let product = enrich(&case);
+        let table = common::assert_specialized(&product, "local_observations_bulletin", &case, &[])
+            .as_local_observations()
+            .unwrap();
+        assert_eq!(
+            product.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Parsed,
+            "{}",
+            case.name
+        );
+        match table.sections.as_slice() {
+            [emwin_parser::LocalObservationSection::SelectedCoastal { rows }]
+                if case.name == "TIDACY.TXT" =>
+            {
+                let expected = [
+                    (
+                        "Atlantic City Marina",
+                        Some(50),
+                        Some("bay"),
+                        Some(58),
+                        Some(6),
+                        Some(48),
+                        Some(12),
+                    ),
+                    (
+                        "Atlantic City Steel Pier",
+                        None,
+                        Some("ocean"),
+                        Some(58),
+                        None,
+                        None,
+                        None,
+                    ),
+                    (
+                        "Keansburg",
+                        Some(49),
+                        None,
+                        None,
+                        Some(8),
+                        Some(328),
+                        Some(11),
+                    ),
+                    (
+                        "Sandy Hook",
+                        Some(49),
+                        None,
+                        Some(54),
+                        Some(9),
+                        Some(58),
+                        None,
+                    ),
+                    ("Manasquan", None, None, Some(60), None, None, None),
+                    (
+                        "Barnegat Light",
+                        Some(54),
+                        Some("inlet"),
+                        Some(56),
+                        Some(6),
+                        Some(59),
+                        Some(28),
+                    ),
+                    (
+                        "Cape May Coast Guard Base",
+                        Some(51),
+                        Some("inlet"),
+                        Some(56),
+                        Some(12),
+                        Some(7),
+                        Some(14),
+                    ),
+                    (
+                        "Cape May Ferry",
+                        Some(53),
+                        None,
+                        None,
+                        Some(9),
+                        Some(41),
+                        None,
+                    ),
+                    (
+                        "Cambridge Maryland",
+                        Some(51),
+                        Some("bay"),
+                        Some(57),
+                        Some(6),
+                        Some(89),
+                        None,
+                    ),
+                    (
+                        "Tolchester Beach Maryland",
+                        Some(50),
+                        Some("bay"),
+                        None,
+                        Some(7),
+                        Some(87),
+                        Some(9),
+                    ),
+                ];
+                assert_eq!(rows.len(), expected.len());
+                for (r, site) in rows.iter().zip(expected) {
+                    assert_eq!(r.time.as_deref(), Some("09 AM Monday"));
+                    assert_eq!(
+                        (
+                            r.location.as_str(),
+                            r.air_temperature,
+                            r.water_body.as_deref(),
+                            r.water_temperature,
+                            r.wind_speed_mph,
+                            r.wind_direction,
+                            r.wind_gust_mph
+                        ),
+                        site,
+                        "{}: {}",
+                        case.name,
+                        r.location
+                    );
+                }
+            }
+            [emwin_parser::LocalObservationSection::CoastGuardReports { rows }]
+                if case.name == "CGRSEW.TXT" =>
+            {
+                let expected = [
+                    ("WESTPORT", None, None, None, None),
+                    (
+                        "PORT ANGELES",
+                        Some("NOW"),
+                        Some("E"),
+                        Some(30),
+                        Some("GUST 36"),
+                    ),
+                    ("POINT WILSON", Some("53S"), Some("S"), Some(19), None),
+                    ("POINT NO POINT", Some("97S"), Some("S"), Some(7), None),
+                    ("HOOD CANAL BRIDGE", None, None, None, Some("NO RPT")),
+                    ("EVGRN PT BRDG", None, None, None, Some("NO RPT")),
+                    ("ALKI POINT", Some("91S"), Some("SE"), Some(2), None),
+                    ("POINT ROBINSON", Some("99S"), Some("E"), Some(8), None),
+                ];
+                assert_eq!(rows.len(), expected.len());
+                for (i, (r, site)) in rows.iter().zip(expected).enumerate() {
+                    assert_eq!(
+                        (
+                            r.station_name.as_str(),
+                            r.station_id.as_deref(),
+                            r.wind_direction.as_deref(),
+                            r.wind_speed,
+                            r.remarks.as_deref()
+                        ),
+                        site,
+                        "{}: {}",
+                        case.name,
+                        r.station_name
+                    );
+                    assert_eq!(r.wave.as_deref(), (i == 0).then_some("1211"));
+                    assert_eq!(r.wind_gust, (i == 1).then_some(36));
+                    assert!(
+                        r.air.is_none() && r.weather_visibility.is_none() && r.pressure.is_none()
+                    );
+                }
+            }
+            _ => panic!("{}: check the reported coastal layout", case.name),
+        }
+    }
+}
+
+#[test]
 fn marine_site_tables_preserve_groups_duplicate_times_and_sparse_columns() {
     for case in fixture_cases("specialized", "local_observations") {
         let product = enrich(&case);
