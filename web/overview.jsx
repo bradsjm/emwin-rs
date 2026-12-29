@@ -29,7 +29,7 @@ export function PointCoverage({point, clear, minutes, end, change}) {
     <p>Compares two instants only. Missing coverage or a warning ending does not confirm safety.</p>
     {!data ? <Pending state={state}/> : <>
       <small>{utc(data.since)} to {utc(data.at)}</small>
-      {data.truncated ? <p class="notice">Limited to 200 warnings. Some warnings may be omitted.</p> :
+      {data.truncated ? <p class="notice">Limited to 200 warnings total. Other warnings are omitted.</p> :
         !Object.keys(sections).some(k=>data[k].length) && <p>No active warnings at either time.</p>}
       {Object.entries(sections).map(([key,title])=>data[key].length>0 && <section>
         <h3>{title}</h3>

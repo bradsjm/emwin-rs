@@ -451,7 +451,7 @@ function Related({ state, change }) {
         </span>
       </button>)}
     </>}
-    {truncated && <p class="notice">Results are incomplete.</p>}
+    {truncated && <p class="notice">Response limit reached. Some entries are omitted.</p>}
   </section>
 }
 // Preserve the matching event identity even if many events share a product.
@@ -573,7 +573,7 @@ export function Incident({
   const evidence = pending ? null : <>
     {q.step && <h3>Bulletin #{selectedId} motion</h3>}
     <Evidence weather={!q.step && mapped ? w : { motion, measurements: tab === 'timeline' ? segments.flatMap(s=>s.wind_hail || []) : [] }} />
-    {!motion?.length && (q.step ? <p>No motion in bulletin #{selectedId}.</p> : tab === 'motion' && <p>No mapped motion.</p>)}
+    {!motion?.length && (q.step ? <p>No motion reported.</p> : tab === 'motion' && <p>No mapped motion.</p>)}
   </>
   if (!id)
     return (

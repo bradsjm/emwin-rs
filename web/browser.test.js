@@ -529,7 +529,7 @@ test('selected bulletin motion replaces the map motion and never falls back', as
       await click(p,'Later bulletin')
       await see(p,'18 kt')
       await first.press('Enter')
-      await see(p,mode==='empty'?'No motion in bulletin #2':'Archive unavailable')
+      await see(p,mode==='empty'?'No motion reported.':'Archive unavailable')
       expect(await p.getByText(/18 kt/).count()).toBe(0)
     }
     await p.close()

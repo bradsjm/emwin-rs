@@ -97,6 +97,43 @@ try {
   const tornado = 'KOAX/TO/W/38/2024'
   const stormTime = (t) => '2024-04-26T' + t + ':00Z'
   const warnings = async (id, at) => (await layer('warnings', { active_at: at })).filter((f) => f.id === id)
+  // The expiration announcement is not a cancellation. The last second is inclusive.
+  for (const [number,announced,until] of [[34,'03:21','03:30'],[37,'03:36','03:45']]) {
+    const key='KPAH/TO/W/'+number+'/2021'
+    for (const [time,count] of [[announced+':00',1],[until+':00',1],[until+':01',0]]) {
+      const at='2021-12-11T'+time+'Z'
+      check('warning state',key+' '+at,(await warnings(key,at)).length,count)
+      const archive=await get('incidents?active_at='+at)
+      check('archive',key+' '+at,archive.items.filter(i=>i.office==='KPAH' && i.etn===number).length,count)
+    }
+  }
+  const comparison=await get('situation/point?lat=36.6&lon=-88.9&since=2021-12-11T03:30:00Z&at=2021-12-11T03:30:01Z')
+  check('point','34 ends',comparison.left.some(i=>i.office==='KPAH'&&i.etn===34),true)
+  const mayfield='2021-12-11T03:27:00Z'
+  const flood='2025-07-04T09:03:00Z'
+  for (const [id,at] of [['KPAH/TO/W/38/2021',mayfield],['KEWX/FF/W/38/2025',flood]]) {
+    const w=(await warnings(id,at))[0]?.properties.weather
+    check('emergency',id,[w?.emergency,w?.damage_threat],[true,'CATASTROPHIC'])
+  }
+  const tornadoContext = 'incidents/KPAH/TO/W/36/2021/context?at='
+  check('links','before declaration',(await get(tornadoContext+'2021-12-11T03:25:00Z')).possible_links,[])
+  const links=(await get(tornadoContext+mayfield)).possible_links
+  check('links','independent nearby 37 excluded',links.map(l=>l.incident.etn),[38])
+  check('links','motion agreement',links[0]?.separation_m,3032.58,1)
+  check('warning state','broader survives',(await warnings('KPAH/TO/W/36/2021','2021-12-11T03:35:00Z')).length,1)
+  check('warning state','emergency cancelled',(await warnings('KPAH/TO/W/38/2021','2021-12-11T03:35:00Z')).length,0)
+  const helene='2024-09-27T03:15:00Z'
+  const storm=await get('incidents/KJAX/HU/W/1009/2024/context?at='+helene)
+  check('cyclone','official id',storm.cyclone?.id,'AL092024')
+  const children=await layer('warnings',{active_at:helene})
+  check('cyclone','active children',children.filter(f=>f.properties.weather.cyclone?.id==='AL092024').map(f=>[f.id,f.properties.weather.areas.length]).sort(),[
+    ['KJAX/HU/W/1009/2024',14],['KJAX/TR/W/1009/2024',33],
+    ['KTAE/HU/W/1009/2024',49],['KTAE/SS/W/1009/2024',10],['KTAE/TR/W/1009/2024',16],
+  ])
+  const membership=Object.entries(events).filter(([k])=>k.endsWith('/1009/2024'))
+    .flatMap(([k,e])=>e.products.filter(p=>p.startsWith('2024')&&p.slice(0,12)<='202409270315').map(p=>[ids[p],k]))
+    .sort(([a,x],[b,y])=>a-b||x.localeCompare(y))
+  check('cyclone','chronological child membership',storm.timeline.map(({product_id,incident:i})=>[product_id,[i.office,i.phenomena,i.significance,i.etn,i.event_year].join('/')]),membership)
   const initial = [
     [-95.78, 41],
     [-95.85, 41.05],
@@ -278,6 +315,28 @@ try {
       await page.goto(origin + '?' + new URLSearchParams(params))
       assert.ok(!page.url().includes('mode=demo'))
     }
+    await open({at:Date.parse(helene),view:'30.6,-83,6',layers:'warnings'})
+    await see('Helene (AL092024)')
+    check('render','one storm group',await panel.getByText('Helene (AL092024)').count(),1)
+    check('render','five independent children',await panel.locator('button.item').filter({hasText:/K(?:JAX|TAE).*\.W 1009/}).count(),5)
+    await open({at:Date.parse(helene),incident:'KJAX/HU/W/1009/2024'})
+    await see('Helene (AL092024)')
+    await see('KTAE')
+    await open({at:Date.parse(mayfield),incident:'KPAH/TO/W/34/2021'})
+    await see('Bulletin 5 of 5')
+    await click('Earlier bulletin')
+    await see('36.61, -88.94')
+    await see('03:09 UTC')
+    await open({at:Date.parse(mayfield),incident:'KPAH/TO/W/36/2021'})
+    await see('Possibly related warnings')
+    await see('KPAH/TO/W/38/2021')
+    await panel.getByText('KPAH/TO/W/38/2021').first().click()
+    await see('Tornado emergency')
+    await see('Catastrophic damage threat')
+    await open({at:Date.parse(flood),incident:'KEWX/FF/W/38/2025'})
+    await see('Flash flood emergency')
+    await see('Catastrophic damage threat')
+    await see('Bulletin 5 of 5')
     await open({ at: Date.parse(reportTime), view: '34.18,-86.47,9', layers: 'lsr' })
     const marker = page.locator('.map [data-feature="' + reportId + '"]')
     await marker.waitFor()

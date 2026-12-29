@@ -305,5 +305,23 @@
     "artifact.data.sections.0.rows.0.temperature": 19,
     "artifact.data.sections.0.rows.0.hourly_precipitation": 0,
     "artifact.data.sections.0.rows.0.station": "MILLS 6W"
+  },
+  "202112110326-KPAH-WFUS53-TORPAH": {
+    "body.segments.0.vtec.0.emergency": true,
+    "body.segments.0.vtec.0.damage_threat": "CATASTROPHIC",
+    "body.segments.0.time_mot_loc.0.speed_kt": 52
+  },
+  "202507040903-KEWX-WGUS74-FFSEWX": {
+    "body.segments.0.vtec.0.action": "CON",
+    "body.segments.0.vtec.0.emergency": true,
+    "body.segments.0.vtec.0.damage_threat": "CATASTROPHIC"
+  },
+  "202507042053-KEWX-WGUS54-FFWEWX": {
+    "body.segments.0.vtec.0.emergency": false,
+    "body.segments.0.vtec.0.damage_threat": "CONSIDERABLE"
+  },
+  "202409270314-KJAX-WTUS82-TCVJAX": {
+    "body.cyclone.id": "AL092024",
+    "body.cyclone.name": "Helene"
   }
 }

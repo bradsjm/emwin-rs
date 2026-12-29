@@ -29,6 +29,8 @@ Contract rules:
 - `GET /v1/situation/layers/{layer}`
 - `GET /v1/situation/hotspots`
 - `GET /v1/situation/summary`
+- `GET /v1/situation/point`
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/context`
 - `GET /v1/incidents`
 - `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}`
 - `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products`
@@ -149,6 +151,22 @@ If the worker times out, check the logs for pending requests and writes in progr
 - On shutdown timeout, inspect the server logs to distinguish pending requests that did not start from uncertain in-flight writes.
 
 ## Situation queries
+
+### Incident context and point coverage
+
+Incident summaries, `area_changes`, and `properties.weather` include optional `emergency` (`bool`), `damage_threat` (`SIGNIFICANT`, `CONSIDERABLE`, `DESTRUCTIVE`, or `CATASTROPHIC`), and `cyclone` (`{ id, name }`). Summaries and `properties.weather` report the strongest active threat and any active emergency across non-cancelled, non-elapsed scopes, and include `cyclone` only when evidence through the cutoff agrees.
+
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/context` accepts an optional RFC 3339 UTC `at` cutoff (default now) and returns `cyclone`, `timeline`, `possible_links`, and `truncated`.
+  - `timeline` returns up to the newest 500 chronological entries (`product_id`, `source_timestamp_utc`, `incident`, `status` and `action`). When a consistent cyclone ID exists through `at`, `timeline` includes matching operational `HU`, `TR`, and `SS` watches and warnings across offices while keeping each warning's status independent.
+  - `possible_links` returns up to 10 one-hop motion matches to distinct `TO.W` or `SV.W` warnings (target incident key, source motion times, and separation distance) that have intersecting polygons, positive speeds, observations 1–30 minutes apart, direction difference at most 30 degrees, speed difference at most 20 knots, and projected separation at most 15 km. Matches are suggestions only and never merge incidents, carry severity, or trigger alerts.
+  - Returns `400` for an invalid key or `at`, `404` when no incident exists by `at`, and `503` when archive persistence is not configured.
+- `GET /v1/situation/point` compares active warning coverage at two instants for finite `lat` (`-90` to `90`) and `lon` (`-180` to `180`). Optional RFC 3339 UTC `at` defaults to now; optional `since` defaults to 1 hour before `at`. The interval `at - since` must be positive and at most 24 hours.
+  - Returns `since`, `at`, `entered`, `remaining`, `left`, `unknown`, and `truncated`. Each list contains full incident keys (`office`, `phenomena`, `significance`, `etn`, `event_year`), capped at 200 entries in total after full comparison.
+  - Evaluates both instants inside one read-only repeatable-read transaction using `ST_Covers` on clipped map geometry (boundary points included). Does not track interim crossings between `since` and `at`. When a known shape covers the point, that establishes coverage. Otherwise, incomplete geometry at either instant places the incident in `unknown`. A warning leaving the point does not prove safety.
+  - `lat` and `lon` are URL query parameters and can appear in HTTP proxy or server access logs. The server does not store queried points or use them for alerts.
+  - Returns `400` for invalid coordinates or interval, and `503` when archive persistence is not configured.
+
+### Situation layers
 
 These read-only routes require archive metadata and use the same bearer token as other `/v1` routes. Use RFC 3339 timestamps. The default cutoff is now. An activity window excludes its start and includes its end. Supply all four coordinates for a bounding box: `min_lat`, `max_lat`, `min_lon` and `max_lon`. Each minimum must be less than its maximum.
 
