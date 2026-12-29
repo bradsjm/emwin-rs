@@ -34,9 +34,160 @@ pub struct IncidentCleanupResult {
     pub expired_count: u64,
 }
 
+/// Frozen source values for one scope. None denotes unscoped evidence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ScopeFacts {
+    /// Affected area.
+    pub ugc_code: Option<String>,
+    /// Lifecycle state.
+    pub source_status: String,
+    /// Explicit beginning.
+    pub start_utc: Option<DateTime<Utc>>,
+    /// Scheduled ending.
+    pub end_utc: Option<DateTime<Utc>>,
+    /// Affirmative or explicitly withdrawn emergency.
+    pub emergency: Option<bool>,
+    /// Reported damage level.
+    pub damage_threat: Option<String>,
+}
+
+/// Material reasons shared by matching and notification templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeReason {
+    /// First bulletin.
+    Created,
+    /// Newly covered scope.
+    CoverageAdded,
+    /// Removed scope.
+    CoverageRemoved,
+    /// New validity interval.
+    ValidityChanged,
+    /// End of the incident.
+    Terminal,
+    /// Emergency declaration.
+    EmergencyEntered,
+    /// Explicit end of an emergency.
+    EmergencyExited,
+    /// Increased damage threat.
+    ThreatIncreased,
+    /// Lower damage threat.
+    ThreatDecreased,
+}
+
+/// Only changed scopes appear in these immutable snapshots.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ChangeFacts {
+    /// Distinct changes, including incident-level transitions.
+    pub reasons: std::collections::BTreeSet<ChangeReason>,
+    /// Previous evidence.
+    pub previous: Vec<ScopeFacts>,
+    /// Replacement evidence.
+    pub current: Vec<ScopeFacts>,
+}
+
+impl ChangeFacts {
+    /// Compare winning scopes without using product IDs or bulletin wording.
+    pub fn compare(created: bool, previous: Vec<ScopeFacts>, current: Vec<ScopeFacts>) -> Self {
+        // Index both snapshots by the same optional UGC.
+        let mut pairs = std::collections::BTreeMap::new();
+        for prior in previous {
+            // A null key represents an unscoped warning.
+            let key = prior.ugc_code.clone();
+            pairs.insert(key, (Some(prior), None));
+        }
+        for next in current {
+            // Preserve the complete source value for templates.
+            let key = next.ugc_code.clone();
+            pairs.entry(key).or_default().1 = Some(next);
+        }
+        // Rank explicit levels only. Missing tags are not downgrades.
+        let rank = |s: &ScopeFacts| {
+            ["SIGNIFICANT", "CONSIDERABLE", "DESTRUCTIVE", "CATASTROPHIC"]
+                .iter()
+                .position(|v| Some(*v) == s.damage_threat.as_deref())
+        };
+        // Accumulate each material scope once.
+        let mut facts = Self::default();
+        if created {
+            facts.reasons.insert(ChangeReason::Created);
+        }
+        // Determine the incident-level terminal transition independently of the last action.
+        let active = |s: &&ScopeFacts| s.source_status == "active";
+        // Preserve the prior and new rollup separately.
+        let mut was_active = false;
+        // Track surviving active areas.
+        let mut is_active = false;
+        for (before, after) in pairs.into_values() {
+            // Compare only active scopes for severity and validity.
+            let old = before.as_ref().filter(active);
+            // A terminal transition carries no new hazard.
+            let new = after.as_ref().filter(active);
+            was_active |= old.is_some();
+            is_active |= new.is_some();
+            // Keep identical reasons from distinct scopes.
+            let mut reasons = std::collections::BTreeSet::new();
+            if old.is_some() && new.is_none() {
+                reasons.insert(ChangeReason::CoverageRemoved);
+            }
+            if let Some(n) = new {
+                if let Some(o) = old {
+                    if o.end_utc != n.end_utc
+                        || (n.start_utc.is_some()
+                            && o.start_utc.is_some()
+                            && o.start_utc != n.start_utc)
+                    {
+                        reasons.insert(ChangeReason::ValidityChanged);
+                    }
+                } else if !created {
+                    reasons.insert(ChangeReason::CoverageAdded);
+                }
+                match (old.and_then(|s| s.emergency), n.emergency) {
+                    (Some(true), Some(false)) => {
+                        reasons.insert(ChangeReason::EmergencyExited);
+                    }
+                    (None | Some(false), Some(true)) => {
+                        reasons.insert(ChangeReason::EmergencyEntered);
+                    }
+                    _ => {}
+                }
+                if let Some(level) = rank(n) {
+                    match old.and_then(rank) {
+                        Some(prior) if level < prior => {
+                            reasons.insert(ChangeReason::ThreatDecreased);
+                        }
+                        Some(prior) if level == prior => {}
+                        None if level == 0 => {}
+                        _ => {
+                            reasons.insert(ChangeReason::ThreatIncreased);
+                        }
+                    }
+                }
+            }
+            if created || !reasons.is_empty() {
+                facts.reasons.extend(reasons);
+                facts.previous.extend(before);
+                facts.current.extend(after);
+            }
+        }
+        if was_active && !is_active {
+            facts.reasons.insert(ChangeReason::Terminal);
+        }
+        facts
+    }
+
+    /// Only new danger can override cooldown.
+    pub fn escalated(&self) -> bool {
+        self.reasons.contains(&ChangeReason::EmergencyEntered)
+            || self.reasons.contains(&ChangeReason::ThreatIncreased)
+    }
+}
+
 /// Incident change event delivered to subscribers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct IncidentChange {
+    /// Immutable material change evidence.
+    pub change_facts_v1: Option<ChangeFacts>,
     pub action: IncidentChangeAction,
     pub trigger: IncidentChangeTrigger,
     pub incident: IncidentSummary,

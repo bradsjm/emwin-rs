@@ -67,6 +67,53 @@ pub struct IncidentFilterInput {
     pub etn: Option<String>,
 }
 
+impl IncidentFilterInput {
+    /// Match only known material snapshots, equally for delivery, silence and simulation.
+    pub fn matches(&self, change: &crate::IncidentChange) -> bool {
+        change
+            .change_facts_v1
+            .as_ref()
+            .is_some_and(|facts| !facts.reasons.is_empty())
+            && matches_csv(self.action.as_deref(), incident_action_name(change.action))
+            && matches_csv(self.office.as_deref(), &change.incident.office)
+            && matches_csv(self.phenomena.as_deref(), &change.incident.phenomena)
+            && matches_csv(self.significance.as_deref(), &change.incident.significance)
+            && matches_csv(self.status.as_deref(), &change.incident.current_status)
+            && matches_i64_csv(self.etn.as_deref(), change.incident.etn)
+    }
+}
+/// Represent source actions as stored in rules.
+fn incident_action_name(action: crate::IncidentChangeAction) -> &'static str {
+    match action {
+        crate::IncidentChangeAction::Created => "created",
+        crate::IncidentChangeAction::Updated => "updated",
+    }
+}
+
+/// Match nonempty case-insensitive tokens.
+fn matches_csv(raw: Option<&str>, actual: &str) -> bool {
+    match raw {
+        Some(raw) => raw
+            .split(',')
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .any(|candidate| candidate.eq_ignore_ascii_case(actual.trim())),
+        None => true,
+    }
+}
+
+/// Match numeric event numbers.
+fn matches_i64_csv(raw: Option<&str>, actual: i64) -> bool {
+    match raw {
+        Some(raw) => raw
+            .split(',')
+            .map(str::trim)
+            .filter_map(|value| value.parse::<i64>().ok())
+            .any(|candidate| candidate == actual),
+        None => true,
+    }
+}
+
 /// Canonical stored criteria shape for one alert rule.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "source_kind", rename_all = "snake_case")]

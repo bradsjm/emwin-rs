@@ -156,15 +156,9 @@ Responsibilities:
 
 ### Process Topology
 
-#### Migration 0015 upgrade
+#### Migration 0016 cutover
 
-Migration `0015` adds `alerting.rules.activated_at` (backfilled from `updated_at`) and `alerting.worker_status`. Backfilling from `updated_at` can suppress earlier source events after a recent rule edit.
-
-1. Stop all old alert workers and writers before the new server starts.
-2. Start the new server to run SQLx migrations.
-3. Verify the `activated_at` backfill and test a rule read/write round-trip before starting new alert workers.
-4. If migration fails, keep all alert workers stopped and verify that PostgreSQL rolled back the transaction.
-5. After migration succeeds, fix forward with alert workers stopped. Do not start an older alert worker against the migrated schema, because it can send expired alerts.
+Migration `0016` requires a fresh PostgreSQL/PostGIS database and a separate payload path. Do not point this version at a populated older database or import old alert queues. Follow the [fresh archive cutover procedure](server-mode.md#incident-identity-and-upgrades). If startup fails, keep new alert workers stopped and roll back to the previous binaries with the untouched previous archive.
 
 Recommended production topology:
 
@@ -208,6 +202,14 @@ For claimed matches, the worker locks the rule row in the write transaction even
 ### 3. Silence and Dedupe
 
 If the event matches a silence, no delivery work is created.
+
+Incident source events freeze `change_facts_v1` at persistence time. Material reasons cover creation, coverage added or removed, validity changes, terminal transitions, emergency entry or explicit exit, and per-area damage-threat changes (`SIGNIFICANT < CONSIDERABLE < DESTRUCTIVE < CATASTROPHIC`). Routine `CON` updates, repeated codes, wording or motion changes, and scheduled `EXP` bulletins alone do not create material reasons; cleanup records the expiry reason once after the finite end passes.
+
+Worker evaluation, simulation, and silences share one incident matcher that requires known nonempty material reasons. Simulation counts historical material matches independently of `max_age_secs` and cooldown.
+
+During `insert_alert_match`, a newly declared emergency or a newly elevated threat (including a first observation of `CONSIDERABLE` or higher) skips ordinary `cooldown_secs` after claim ownership, locked rule version, activation, and `max_age_secs` checks succeed. It never bypasses an active silence, disabled rule, expired source, lease check, or delivery deduplication. The protected firing is recorded normally and starts the next cooldown window.
+
+Incident templates and webhook payloads read `change_facts_v1` from the frozen source event. The worker does not reload mutable incident tables during rule evaluation.
 
 `cooldown_secs` applies to the same rule and source identity. Zero disables cooldown. Rule writes reject values that put the start of the window outside the supported timestamp range. For a positive cooldown, the worker locks the rule in a `READ COMMITTED` transaction. A separate query uses the PostgreSQL clock to check for a recent firing before the worker renders the template.
 

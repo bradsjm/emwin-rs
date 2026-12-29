@@ -124,6 +124,10 @@ fn empty_events_query() -> EventsQuery {
 
 fn incident_change_with_etn(etn: i64) -> IncidentChange {
     IncidentChange {
+        change_facts_v1: Some(emwin_service::ChangeFacts {
+            reasons: [emwin_service::ChangeReason::Created].into(),
+            ..Default::default()
+        }),
         action: IncidentChangeAction::Created,
         trigger: IncidentChangeTrigger::Persist,
         incident: IncidentSummary {

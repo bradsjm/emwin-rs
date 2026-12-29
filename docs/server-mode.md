@@ -257,7 +257,7 @@ This is the persisted incident projection SSE stream.
 Behavior:
 
 - Changes use `event: incident_change`. A loss sends an unnumbered `warning` regardless of filters. Its fields are `message`, `peer`, `source` and `dropped`. For `upstream`, the count measures missed source changes. For `client`, it measures missed queue messages. A missed warning counts as one message. Refresh the snapshot in either case.
-- `data` is a JSON object with `action`, `trigger`, and `incident`.
+- `data` is a JSON object with `action`, `trigger`, `incident`, and `change_facts_v1` (typed material-change reasons and affected area codes). Routine non-material updates remain in the incident timeline and stream.
 - Incident actions are `created` and `updated`.
 - Open the stream before fetching the initial snapshot. Buffer events during the fetch and reconcile them with the snapshot.
 - The server ignores `Last-Event-ID` because IDs reset on restart. Refresh the snapshot from `/v1/incidents` after a reconnect or lag warning.
@@ -285,6 +285,7 @@ Example:
 - `GET /v1/alerting/deliveries` returns delivery audit rows.
 - `GET /v1/alerting/status` returns read-only aggregate worker poll time, queue counts, oldest pending timestamps, and 24-hour delivery totals. It returns `503` without PostgreSQL and omits rules, targets, URLs, messages, and response excerpts.
 - Silence routes manage alert suppression windows.
+- Incident rules match only known nonempty material-change reasons from `change_facts_v1` (creation, coverage added or removed, validity changes, terminal transitions, emergency entry or explicit exit, or per-area damage-threat changes). Newly declared emergencies and newly elevated threats bypass ordinary rule cooldown while still enforcing silences, disabled rules, `max_age_secs`, leases, and delivery deduplication.
 - Incident alert simulations use retained `alerting.source_events`; requests earlier than the first retained incident source event are rejected instead of fabricating history.
 
 ## Response Notes

@@ -82,6 +82,8 @@ pub(crate) struct ArchiveStatus {
 
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct IncidentEventPayload {
+    /// Committed material reasons and affected scopes.
+    pub(crate) change_facts_v1: Option<emwin_service::ChangeFacts>,
     pub(crate) action: IncidentChangeAction,
     pub(crate) trigger: IncidentChangeTrigger,
     pub(crate) incident: IncidentSummaryPayload,
@@ -92,6 +94,7 @@ impl IncidentEventPayload {
 
     pub(crate) fn from_change(change: IncidentChange) -> Self {
         Self {
+            change_facts_v1: change.change_facts_v1,
             action: change.action,
             trigger: change.trigger,
             incident: IncidentSummaryPayload::from_incident(change.incident),

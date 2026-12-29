@@ -54,6 +54,7 @@ impl PostgresMetadataSink {
             )
             .bind(now)
             .map(|row| IncidentChange {
+                change_facts_v1:Some(emwin_service::ChangeFacts{reasons:[emwin_service::ChangeReason::Terminal].into(),..Default::default()}),
                 action: IncidentChangeAction::Updated,
                 trigger: IncidentChangeTrigger::Cleanup,
                 incident: query::incident_summary_from_row(&row),

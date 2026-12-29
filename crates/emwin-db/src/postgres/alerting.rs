@@ -629,6 +629,8 @@ impl PostgresMetadataSink {
             tx.rollback().await?;
             return Ok(None);
         }
+        // Unclaimed explicit writes never bypass cooldown.
+        let mut escalation = false;
         if claimed_at.is_some() || rule.trigger_policy.cooldown_secs > 0 {
             // Serialize decisions with edits and competing firings, even without cooldown.
             let current = sqlx::query(
@@ -640,8 +642,9 @@ impl PostgresMetadataSink {
             .await?;
             if claimed_at.is_some() {
                 // Take the time after any lock wait, using the stored source.
-                let (source, now) = sqlx::query_as(
-                    "SELECT LEAST(source_timestamp, created_at), statement_timestamp()
+                let (source, now,facts):(_,_,Option<sqlx::types::Json<emwin_service::ChangeFacts>>) = sqlx::query_as(
+                    "SELECT LEAST(source_timestamp, created_at), statement_timestamp(),
+                        CASE WHEN source_kind='incident_change' THEN nullif(payload_json->'change_facts_v1','null') END
                      FROM alerting.source_events WHERE id = $1",
                 )
                 .bind(source_event_id)
@@ -666,9 +669,10 @@ impl PostgresMetadataSink {
                         "rule changed during evaluation".into(),
                     ));
                 }
+                escalation = facts.is_some_and(|f| f.escalated());
             }
         }
-        if rule.trigger_policy.cooldown_secs > 0 {
+        if !escalation && rule.trigger_policy.cooldown_secs > 0 {
             // Legacy rows may predate validation on rule writes.
             let cooldown = checked_cooldown(rule.trigger_policy.cooldown_secs)?;
             // Resolve the durable source identity, not the event-specific delivery key.
@@ -1092,7 +1096,7 @@ impl PostgresMetadataSink {
                 }
                 let change: IncidentChange =
                     serde_json::from_value(event.payload.clone()).map_err(invalid_request)?;
-                Ok(incident_filter_matches(input.as_ref(), &change))
+                Ok(input.matches(&change))
             }
         }
     }
@@ -1343,71 +1347,6 @@ fn serde_label<T: serde::Serialize>(value: T) -> PersistResult<String> {
         .ok_or_else(|| {
             PersistError::InvalidRequest("serde value did not serialize to string".into())
         })
-}
-
-fn incident_filter_matches(
-    input: &emwin_service::IncidentFilterInput,
-    change: &IncidentChange,
-) -> bool {
-    matches_csv(
-        input.action.as_deref(),
-        incident_action_name(change.action),
-        normalize_lower,
-    ) && matches_csv(
-        input.office.as_deref(),
-        &change.incident.office,
-        normalize_upper,
-    ) && matches_csv(
-        input.phenomena.as_deref(),
-        &change.incident.phenomena,
-        normalize_upper,
-    ) && matches_csv(
-        input.significance.as_deref(),
-        &change.incident.significance,
-        normalize_upper,
-    ) && matches_csv(
-        input.status.as_deref(),
-        &change.incident.current_status,
-        normalize_lower,
-    ) && matches_i64_csv(input.etn.as_deref(), change.incident.etn)
-}
-
-fn incident_action_name(action: emwin_service::IncidentChangeAction) -> &'static str {
-    match action {
-        emwin_service::IncidentChangeAction::Created => "created",
-        emwin_service::IncidentChangeAction::Updated => "updated",
-    }
-}
-
-fn matches_csv(raw: Option<&str>, actual: &str, normalize: fn(&str) -> String) -> bool {
-    match raw {
-        Some(raw) => raw
-            .split(',')
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(normalize)
-            .any(|candidate| candidate == normalize(actual)),
-        None => true,
-    }
-}
-
-fn matches_i64_csv(raw: Option<&str>, actual: i64) -> bool {
-    match raw {
-        Some(raw) => raw
-            .split(',')
-            .map(str::trim)
-            .filter_map(|value| value.parse::<i64>().ok())
-            .any(|candidate| candidate == actual),
-        None => true,
-    }
-}
-
-fn normalize_lower(value: &str) -> String {
-    value.trim().to_ascii_lowercase()
-}
-
-fn normalize_upper(value: &str) -> String {
-    value.trim().to_ascii_uppercase()
 }
 
 #[cfg(test)]

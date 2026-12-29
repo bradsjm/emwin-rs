@@ -61,7 +61,14 @@ pub(super) async fn reconcile_incidents(
         .fetch_all(&mut **tx)
         .await?;
         for row in rows {
+            // Deserialize snapshots from the same locked reduction.
+            let facts = emwin_service::ChangeFacts::compare(
+                row.get("created"),
+                row.try_get::<sqlx::types::Json<_>, _>("previous_areas")?.0,
+                row.try_get::<sqlx::types::Json<_>, _>("current_areas")?.0,
+            );
             changes.push(IncidentChange {
+                change_facts_v1: Some(facts),
                 incident: query::incident_summary_from_row(&row),
                 trigger: IncidentChangeTrigger::Persist,
                 action: if row.get("created") {

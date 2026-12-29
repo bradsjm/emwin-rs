@@ -64,7 +64,7 @@ async fn source(sink: &PostgresMetadataSink, office: &str, processed: bool) -> i
          VALUES ('incident_change', $1, $2, now(), CASE WHEN $3 THEN now() END) RETURNING id",
     )
     .bind(format!("worker-test-{office}"))
-    .bind(json!({"action":"updated", "trigger":"persist", "incident":{
+    .bind(json!({"action":"updated", "trigger":"persist","change_facts_v1":{"reasons":["validity_changed"],"previous":[],"current":[]}, "incident":{
         "office":office,"phenomena":"FF","significance":"W","etn":1,"event_year":2025,
         "current_status":"active","latest_vtec_action":"CON","issued_at":time,
         "last_updated_at":time,"first_product_id":1,"latest_product_id":2,
@@ -354,7 +354,11 @@ async fn cleanup(sink: &PostgresMetadataSink) {
     for sql in [
         "DELETE FROM alerting.rules WHERE name LIKE 'worker-test-%'",
         "DELETE FROM alerting.contact_points WHERE name LIKE 'worker-test-%'",
-        "DELETE FROM alerting.source_events WHERE source_id LIKE 'worker-test-%'",
+        "DELETE FROM alerting.source_events WHERE source_id LIKE 'worker-test-%' OR (source_id LIKE 'KEWX/FF/W/38/2025:%' AND payload_json->'incident'->>'latest_product_id' IN (SELECT id::text FROM products WHERE filename LIKE 'WORKER-TEST-KEWX-%.TXT'))",
+        "DELETE FROM incidents WHERE latest_product_id IN (SELECT id FROM products WHERE filename LIKE 'WORKER-TEST-KEWX-%.TXT')",
+        "WITH removed AS (DELETE FROM products WHERE filename LIKE 'WORKER-TEST-KEWX-%.TXT' RETURNING id)
+         DELETE FROM alerting.source_events WHERE source_kind='product_available' AND source_id IN (SELECT id::text FROM removed)",
+
         "DELETE FROM alerting.silences WHERE reason = 'worker-test-silence'",
         "WITH removed AS (
             DELETE FROM products WHERE filename = 'WORKER-TEST-SILENCE.BIN' AND source_timestamp_utc = 1704070800 RETURNING id
@@ -1047,6 +1051,105 @@ async fn repaired_filter_does_not_replay_an_expired_silence() {
     assert_eq!(stats.snapshot().source_events_processed_total, 1);
     assert_eq!(repaired.len(), 1);
     assert!(silenced.is_empty());
+}
+
+#[tokio::test]
+async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    let mut input = rule("KEWX");
+    let target = sink
+        .create_alert_contact_point(AlertContactPointInput {
+            name: "worker-test-KEWX".into(),
+            enabled: true,
+            config: AlertContactPointConfig::Webhook {
+                url: server.uri(),
+                authorization_header: None,
+                signing_secret: None,
+                timeout_secs: None,
+            },
+        })
+        .await
+        .unwrap();
+    input.targets.push(AlertRuleTarget {
+        contact_point_id: target.id,
+        position: 0,
+    });
+    input.trigger_policy.cooldown_secs = 3600;
+    input.template.title = "{{ source_event.change_facts_v1.reasons }}".into();
+    let saved = sink.create_alert_rule(input).await.unwrap();
+    let config = AlertWorkerConfig::default();
+    let client = build_client(config.http_timeout).unwrap();
+    let stats = AlertWorkerStats::default();
+    for (t, action, until, emergency, expected) in [
+        ("0614", "NEW", "0915", false, 1),
+        ("0646", "CON", "0915", false, 1),
+        ("0819", "CON", "0915", false, 1),
+        ("0835", "EXT", "1200", false, 2),
+        ("0903", "CON", "1200", true, 3),
+        ("0904", "CON", "1200", true, 3),
+        ("0905", "CON", "1200", false, 3),
+    ] {
+        let hazard = if emergency {
+            "...FLASH FLOOD EMERGENCY FOR HUNT...\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC"
+        } else {
+            "FLASH FLOOD DAMAGE THREAT...CONSIDERABLE"
+        };
+        let raw = format!(
+            "000\nWGUS54 KEWX 04{t}\nFFWEWX\n\nFlash Flood Warning\nNational Weather Service Austin/San Antonio TX\n\nTXC265-041200-\n/O.{action}.KEWX.FF.W.0038.000000T0000Z-250704T{until}Z/\n\n{hazard}\n$$\n"
+        );
+        let timestamp = chrono::NaiveDateTime::parse_from_str(&format!("20250704{t}"), "%Y%m%d%H%M")
+            .unwrap()
+            .and_utc()
+            .timestamp() as u64;
+        persist_product_source(
+            &sink,
+            &format!("WORKER-TEST-KEWX-{t}.TXT"),
+            timestamp,
+            raw.as_bytes(),
+        )
+        .await;
+        let (a, b) = tokio::join!(
+            run_once(&sink, &config, &client, &stats),
+            run_once(&sink, &config, &client, &stats)
+        );
+        a.unwrap();
+        b.unwrap();
+        run_once(&sink, &config, &client, &stats).await.unwrap();
+        assert_eq!(
+            server.received_requests().await.unwrap().len(),
+            expected,
+            "{t}"
+        );
+    }
+    let requests = server.received_requests().await.unwrap();
+    let last: serde_json::Value = requests[2].body_json().unwrap();
+    assert!(
+        last["title"]
+            .as_str()
+            .unwrap()
+            .contains("emergency_entered")
+    );
+    assert!(last["title"].as_str().unwrap().contains("threat_increased"));
+    let end = chrono::Utc::now() + chrono::Duration::minutes(1);
+    let simulation = sink
+        .simulate_alerts(&emwin_service::AlertSimulationRequest {
+            criteria: saved.criteria,
+            start: end - chrono::Duration::hours(1),
+            end,
+            sample_limit: 5,
+        })
+        .await
+        .unwrap();
+    assert_eq!(simulation.total_matches, 4);
+    cleanup(&sink).await;
 }
 
 #[tokio::test]
