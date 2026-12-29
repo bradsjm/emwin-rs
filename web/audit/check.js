@@ -10,14 +10,14 @@ const cases = await Bun.file(dir + '/inputs.json').json()
 const api = process.env.EMWIN_API + '/v1/'
 const findings = []
 const totals = {}
-function check(group, name, actual, expected) {
+function check(group, name, actual, expected, tolerance = 0.00001) {
   const counts = (totals[group] ??= { tested: 0, missing: 0, unexpected: 0, different: 0 })
   counts.tested++
   if (
     typeof expected === 'number' &&
     typeof actual === 'number' &&
     !Number.isInteger(expected) &&
-    Math.abs(actual - expected) < 0.00001
+    Math.abs(actual - expected) < tolerance
   )
     return
   if (JSON.stringify(actual) === JSON.stringify(expected)) return
@@ -38,6 +38,9 @@ async function get(path) {
   return r.json()
 }
 function verifyFacts(group, key, data) {
+  // Decode 10032W independently from the first HDOB line.
+  if (key === 'AHONT1-KBIX.202402082004.txt')
+    check(group, key + ' longitude', data.artifact?.data?.observations?.[0]?.longitude, -(100 + 32 / 60), 0.000001)
   for (const [field, value] of Object.entries(facts[key] ?? {})) {
     check(
       group,

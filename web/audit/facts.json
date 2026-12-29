@@ -47,6 +47,8 @@
   },
   "wmo/metar_collective/first.txt": {
     "family": "metar_collective",
+    "artifact.data.reports.0.station": "KSPS",
+    "artifact.data.reports.0.observation_time": "302352Z",
     "artifact.data.reports.0.wind.direction_degrees": 100,
     "artifact.data.reports.0.wind.speed_kt": 15,
     "artifact.data.reports.0.weather.0": "TSGRRA",
@@ -281,6 +283,8 @@
   "AHONT1-KBIX.202402082004.txt": {
     "family": "hurricane_recon_bulletin",
     "artifact.data.observations.0.latitude": 32.75,
+    "artifact.data.observations.0.observed_at": "2024-02-08T20:01:00+00:00",
+    "artifact.data.observations.0.quality_flags": "03",
     "artifact.data.observations.0.wind_direction_degrees": 241,
     "artifact.data.observations.0.wind_speed_kt": 120,
     "artifact.data.observations.0.temperature_c": -34.5
