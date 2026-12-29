@@ -95,13 +95,19 @@ fn disposition(error: &EnrichmentError, attempt: i32) -> (EnrichmentFailure, boo
 
 /// Classify one source without changing the canonical product or incident history.
 async fn classify(
+    sink: &PostgresMetadataSink,
     client: &JevClient,
     c: &EnrichmentClaim,
     requests: &mut Requests,
-) -> Result<Result<Value, &'static str>, EnrichmentError> {
-    Ok(lsr::classify_report(client, &c.subject, requests)
-        .await?
-        .ok_or("empty_remark"))
+) -> Result<Value, EnrichmentError> {
+    if c.profile == "lsr-v1" {
+        return lsr::classify_report(client, &c.subject, requests)
+            .await?
+            .ok_or(EnrichmentError::Skip("empty_remark"));
+    }
+    // Only verified, single-event prose reaches the warning classifier.
+    let (meta, text) = crate::warning::source(sink, c).await?;
+    crate::warning::classify_segment(client, &c.profile, &meta, &text, requests).await
 }
 
 /// Resume from committed source rows, never from a volatile high-water mark.
@@ -116,7 +122,7 @@ pub async fn run_worker(
     // Restrict claims to this exact revision.
     let packs = match family {
         Family::Lsr => BTreeMap::from([("lsr-v1".into(), lsr::revision()?)]),
-        Family::Warning => BTreeMap::new(),
+        Family::Warning => crate::warning::revisions()?,
     };
     // Count claims, not successes, against the trial limit.
     let mut stats = Stats::default();
@@ -135,7 +141,7 @@ pub async fn run_worker(
         // Leave thirty seconds for a fenced completion before lease expiry.
         let outcome = timeout(
             Duration::from_secs(150),
-            classify(&client, &c, &mut requests),
+            classify(&sink, &client, &c, &mut requests),
         )
         .await
         .unwrap_or(Err(EnrichmentError::Timeout));
@@ -144,7 +150,7 @@ pub async fn run_worker(
         stats.output += u64::from(requests.usage.output_tokens);
         // No stale claim publishes results or increments completion counters.
         let saved = match outcome {
-            Ok(Ok(results)) => {
+            Ok(results) => {
                 // Abstentions remain separate from negative evidence.
                 let unknown = results
                     .as_object()
@@ -171,7 +177,8 @@ pub async fn run_worker(
                 }
                 saved
             }
-            Ok(Err(reason)) => {
+            Err(error @ EnrichmentError::Archive(_)) => return Err(error),
+            Err(EnrichmentError::Skip(reason)) => {
                 warn!(
                     product_id = c.product_id,
                     index = c.source_index,

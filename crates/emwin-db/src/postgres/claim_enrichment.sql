@@ -36,7 +36,7 @@ WITH candidates AS (
 )
 SELECT c.*,p.source_timestamp_utc,
     CASE WHEN c.profile='lsr-v1' THEN p.product_json->'artifact'->'data'->'reports'->c.source_index
-         ELSE (SELECT jsonb_agg(jsonb_build_array(v.office,v.phenomena,v.significance,v.etn,v.action))
+         ELSE (SELECT jsonb_agg(jsonb_build_array(v.office,v.phenomena,v.significance,v.etn,v.action) ORDER BY v.id)
                FROM product_vtec v WHERE v.product_id=p.id AND v.segment_index=c.source_index)
     END AS subject
 FROM claimed c JOIN products p ON p.id=c.product_id

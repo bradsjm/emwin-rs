@@ -20,6 +20,9 @@ pub enum EnrichmentError {
     /// A subject exceeded its processing budget.
     #[error("classification exceeded 150 seconds")]
     Timeout,
+    /// A source failed eligibility checks before inference.
+    #[error("ineligible evidence: {0}")]
+    Skip(&'static str),
     /// The payload could not be read.
     #[error("archive payload unavailable")]
     Payload,
