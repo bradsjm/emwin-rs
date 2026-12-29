@@ -17,9 +17,124 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+/// Official identity from a local tropical cyclone advisory.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cyclone {
+    /// Basin, sequence number and season.
+    pub id: String,
+    /// Name printed before the advisory heading.
+    pub name: String,
+}
+
+/// Require one advisory and its issuing line before the first segment.
+pub(super) fn cyclone_header(text: &str) -> Option<Cyclone> {
+    // Accept only the structured local statement, not mentions in the forecast.
+    let mut header = text
+        .lines()
+        .map(str::trim)
+        .take_while(|s| !is_ugc_start(s) && !has_vtec_candidate(s));
+    // Reject a second header even if its storm name agrees.
+    let mut cyclone = None;
+    while let Some(line) = header.next() {
+        let Some((name, number)) =
+            line.split_once(" Local Watch/Warning Statement/Advisory Number ")
+        else {
+            continue;
+        };
+        if cyclone.is_some()
+            || number.parse::<u32>().is_err()
+            || name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphabetic() || matches!(c, ' ' | '-'))
+        {
+            return None;
+        }
+        // Only the terminal token of the immediately following NWS line qualifies.
+        let id = header
+            .next()?
+            .strip_prefix("National Weather Service ")?
+            .split_whitespace()
+            .last()?;
+        if id.len() != 8
+            || !matches!(id.get(..2), Some("AL" | "EP" | "CP"))
+            || !id[2..].bytes().all(|b| b.is_ascii_digit())
+            || &id[2..4] == "00"
+            || &id[4..] == "0000"
+        {
+            return None;
+        }
+        cyclone = Some(Cyclone {
+            id: id.into(),
+            name: name.into(),
+        });
+    }
+    cyclone
+}
+
+/// Attach unambiguous tags to an operational warning within one segment.
+fn warning_evidence(codes: &mut [VtecCode], segment: &str) {
+    // Match declarations at the start, never prose that quotes or negates one.
+    static DECLARATION: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"^(?:\.\.\.|THIS IS A |\* AT [0-9]{3,4} [AP]M [A-Z]{3}\.\.\.)?(TORNADO|FLASH FLOOD) EMERGENCY FOR \S").unwrap_or_else(|_| unreachable!())
+    });
+    for (phenomenon, label) in [
+        ("TO", "TORNADO"),
+        ("FF", "FLASH FLOOD"),
+        ("SV", "THUNDERSTORM"),
+    ] {
+        // A tag without an ETN cannot disambiguate two simultaneous warnings.
+        let mut matches = codes.iter_mut().filter(|c| {
+            c.status == 'O'
+                && c.significance == 'W'
+                && c.phenomena == phenomenon
+                && matches!(
+                    c.action.as_str(),
+                    "NEW" | "CON" | "EXT" | "EXA" | "EXB" | "COR"
+                )
+        });
+        let Some(code) = matches.next() else { continue };
+        if matches.next().is_some() {
+            continue;
+        }
+        // Require a complete, consistent damage tag.
+        let prefix = format!("{label} DAMAGE THREAT...");
+        // Normalize ASCII case without joining lines.
+        let upper = segment.to_ascii_uppercase();
+        // Multiple conflicting levels give no reliable damage reading.
+        let tags = upper
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix(&prefix))
+            .collect::<BTreeSet<_>>();
+        if tags.len() == 1
+            && let Some(&level @ ("CATASTROPHIC" | "DESTRUCTIVE" | "CONSIDERABLE" | "SIGNIFICANT")) =
+                tags.first()
+        {
+            code.damage_threat = Some(level.into());
+        }
+        if phenomenon != "SV" {
+            if upper.lines().any(|line| {
+                DECLARATION
+                    .captures(line.trim())
+                    .is_some_and(|m| &m[1] == label)
+            }) {
+                code.emergency = Some(true);
+            } else if matches!(
+                code.damage_threat.as_deref(),
+                Some("SIGNIFICANT" | "CONSIDERABLE")
+            ) {
+                code.emergency = Some(false);
+            }
+        }
+    }
+}
+
 /// Event-oriented body for VTEC-bearing generic products.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct VtecEventBody {
+    /// Named storm shared by the operational segments of a TCV product.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cyclone: Option<Cyclone>,
     pub segments: Vec<VtecEventSegment>,
     /// Retained CAP envelope metadata when the source body was CAP XML.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -59,7 +174,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
     let mut issues = Vec::new();
 
     for (source_index, raw_segment) in split_vtec_segments(text).into_iter().enumerate() {
-        let (vtec, mut segment_issues) = parse_vtec_codes_with_issues(&raw_segment);
+        let (mut vtec, mut segment_issues) = parse_vtec_codes_with_issues(&raw_segment);
 
         let mut qc_context = VtecSegmentQcContext::default();
         let ugc_sections = match reference_time {
@@ -131,6 +246,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
             continue;
         }
 
+        warning_evidence(&mut vtec, &raw_segment);
         let segment_index = segments.len();
         let segment = VtecEventSegment {
             segment_index,
@@ -150,6 +266,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
     (
         (!segments.is_empty()).then_some(VtecEventBody {
             segments,
+            cyclone: None,
             cap: None,
         }),
         issues,
@@ -416,6 +533,37 @@ pub(crate) fn vtec_event_body_iter_polygons(
 #[cfg(test)]
 mod tests {
     use super::parse_vtec_event_body_with_issues;
+
+    #[test]
+    fn ambiguous_headers_and_invalid_basin_numbers_are_not_identities() {
+        let header = "Helene Local Watch/Warning Statement/Advisory Number 15\nNational Weather Service Tallahassee FL  AL092024\n";
+        assert_eq!(super::cyclone_header(header).unwrap().id, "AL092024");
+        assert!(super::cyclone_header(&header.repeat(2)).is_none());
+        for id in ["AL002024", "AL0920240", "AL0X2024", "XX092024", "AL0é2024"] {
+            assert!(super::cyclone_header(&header.replace("AL092024", id)).is_none());
+        }
+    }
+
+    #[test]
+    fn evidence_stays_with_one_operational_warning() {
+        let text = "/O.CON.KPAH.TO.W.0038.000000T0000Z-211211T0415Z/\n/O.CON.KPAH.FF.W.0039.000000T0000Z-211211T0415Z/\n...TORNADO EMERGENCY FOR Mayfield...\nTORNADO DAMAGE THREAT...CATASTROPHIC\n$$\n/O.CON.KPAH.TO.W.0036.000000T0000Z-211211T0415Z/\nNo tornado emergency for Mayfield\nEarlier: TORNADO EMERGENCY FOR Mayfield\nTORNADO DAMAGE THREAT...CONSIDERABLE\nTORNADO DAMAGE THREAT...CATASTROPHIC\n";
+        let segments = parse_vtec_event_body_with_issues(text, None)
+            .0
+            .unwrap()
+            .segments;
+        assert_eq!(segments[0].vtec[0].emergency, Some(true));
+        for v in [&segments[0].vtec[1], &segments[1].vtec[0]] {
+            assert_eq!((v.emergency, v.damage_threat.as_ref()), (None, None));
+        }
+        for prefix in ["T.CON", "O.CAN", "O.UPG"] {
+            let v = &parse_vtec_event_body_with_issues(&text.replace("O.CON", prefix), None)
+                .0
+                .unwrap()
+                .segments[0]
+                .vtec[0];
+            assert_eq!((v.emergency, v.damage_threat.as_ref()), (None, None));
+        }
+    }
     use chrono::Utc;
 
     #[test]

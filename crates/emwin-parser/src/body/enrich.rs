@@ -38,10 +38,14 @@ impl Serialize for ProductBody {
         match self {
             ProductBody::VtecEvent(body) => {
                 // The projected CAP envelope remains part of the VTEC body on every output path.
-                let mut map =
-                    serializer.serialize_map(Some(2 + usize::from(body.cap.is_some())))?;
+                let mut map = serializer.serialize_map(Some(
+                    2 + usize::from(body.cap.is_some()) + usize::from(body.cyclone.is_some()),
+                ))?;
                 map.serialize_entry("kind", "vtec_event")?;
                 map.serialize_entry("segments", &body.segments)?;
+                if let Some(cyclone) = &body.cyclone {
+                    map.serialize_entry("cyclone", cyclone)?;
+                }
                 if let Some(cap) = &body.cap {
                     map.serialize_entry("cap", cap)?;
                 }
@@ -202,12 +206,15 @@ pub(crate) struct BodyExtractionPlan {
     pub(crate) qc_rules: &'static [BodyQcRuleId],
     /// Interpret transmitted Z codes using the fire-weather catalog.
     fire_weather: bool,
+    /// Only TCV headers establish a local cyclone identity.
+    tropical_cyclone: bool,
 }
 
 impl BodyExtractionPlan {
     /// Keep the source forecast kind when deriving a plan from catalog policy.
     pub(crate) fn for_pil(mut self, pil: &str) -> Self {
         self.fire_weather = pil == "FWF";
+        self.tropical_cyclone = pil == "TCV";
         self
     }
 }
@@ -253,6 +260,7 @@ pub(crate) fn body_extraction_plan(extractors: &'static [BodyExtractorId]) -> Bo
         extractors,
         qc_rules,
         fire_weather: false,
+        tropical_cyclone: false,
     }
 }
 
@@ -318,7 +326,10 @@ pub(crate) fn enrich_body_from_plan_with_format(
         }
     }
 
-    let body = if let Some(body) = state.vtec_event_body {
+    let body = if let Some(mut body) = state.vtec_event_body {
+        if plan.tropical_cyclone {
+            body.cyclone = super::vtec_events::cyclone_header(text);
+        }
         Some(ProductBody::VtecEvent(body))
     } else if state.has_generic_content {
         Some(ProductBody::Generic(state.generic_body))

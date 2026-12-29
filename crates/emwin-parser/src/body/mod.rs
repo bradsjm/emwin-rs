@@ -35,7 +35,7 @@ pub use ugc::{
     UgcArea, UgcClass, UgcCode, UgcSection, parse_ugc_sections, parse_ugc_sections_with_issues,
 };
 pub use vtec::{VtecCode, parse_vtec_codes, parse_vtec_codes_with_issues};
-pub use vtec_events::{VtecEventBody, VtecEventSegment};
+pub use vtec_events::{Cyclone, VtecEventBody, VtecEventSegment};
 pub use wind_hail::{
     WindHailEntry, WindHailKind, WindHailThreat, parse_wind_hail_entries,
     parse_wind_hail_entries_with_issues,

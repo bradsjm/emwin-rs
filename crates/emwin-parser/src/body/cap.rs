@@ -425,6 +425,7 @@ fn project_cap_alert(alert: CapAlert, plan: &BodyExtractionPlan) -> BodyExtracti
         issues.extend(validate_vtec_event_segments(&vtec_segments));
         Some(ProductBody::VtecEvent(VtecEventBody {
             segments: vtec_segments,
+            cyclone: None,
             cap: Some(metadata),
         }))
     } else {

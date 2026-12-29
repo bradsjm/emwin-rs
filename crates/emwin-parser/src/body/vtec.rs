@@ -11,6 +11,12 @@ use crate::body::support::scan_slash_delimited_candidates;
 /// A parsed VTEC code.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct VtecCode {
+    /// An affirmative declaration or explicit lower-threat update.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emergency: Option<bool>,
+    /// The damage level printed for this hazard.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage_threat: Option<String>,
     pub status: char,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status_description: Option<&'static str>,
@@ -225,6 +231,8 @@ fn parse_vtec_candidate(raw: &str) -> Result<VtecCode, ProductParseIssue> {
     let end = parse_vtec_time_or_unspecified(end_raw, "invalid_vtec_end_time", raw)?;
 
     Ok(VtecCode {
+        emergency: None,
+        damage_threat: None,
         status,
         status_description: vtec_status_description(status),
         action: action.to_string(),

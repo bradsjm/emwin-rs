@@ -245,6 +245,13 @@ header timestamp could not be resolved, the parser emits
 `missing_reference_time` and does not also misreport the segment as missing
 UGC in the source text.
 
+For operational VTEC segments (`status = O`), the `vtec_events` extractor attaches optional source evidence to matching `VtecCode` entries and omits absent fields:
+
+- `emergency`: `true` for affirmative tornado (`TO.W`) and flash flood (`FF.W`) emergency declarations containing the matching `EMERGENCY FOR` phrase (including ellipsis headlines, direct declarations, `This is a ...`, and dated bullet forms). Cancellations, historical mentions, negations, and quoted prose are rejected. The parser records `false` only in a recognized complete text update with an explicit lower threat and no emergency, and never infers an emergency from a damage threat or treats an omitted CAP field as a downgrade.
+- `damage_threat`: whole-line `TORNADO`, `FLASH FLOOD`, or `THUNDERSTORM` threat tags for `TO`, `FF`, and `SV` (`SIGNIFICANT`, `CONSIDERABLE`, `DESTRUCTIVE`, or `CATASTROPHIC`). Tags never spread across unrelated hazards, segments, or non-operational products.
+
+For plain-text `TCV` products, `VtecEventBody` parses an optional `cyclone` object (`{ id, name }`) from the pre-segment header before UGC splitting. The header must contain one `<name> Local Watch/Warning Statement/Advisory Number <number>` line followed by a National Weather Service line ending with a cyclone ID (`AL`, `EP`, or `CP`, nonzero sequence `01`–`99`, and a 4-digit year, such as `AL092024`). Ambiguous headers and malformed IDs are ignored. CAP and other product routing remain unchanged.
+
 ## Product Routing Model
 
 Classification is ordered and explicit.

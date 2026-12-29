@@ -4,6 +4,72 @@ use common::{assert_family, assert_vtec_body, enrich, fixture_cases};
 use emwin_parser::{BodyExtractorId, WindHailKind, text_product_catalog_entry};
 
 #[test]
+fn helene_local_statement_identifies_the_cyclone() {
+    for case in fixture_cases("generic", "tropical_cyclone_watch_warning") {
+        let product = enrich(&case);
+        let storm = product
+            .body
+            .as_ref()
+            .and_then(|body| body.as_vtec_event())
+            .and_then(|body| body.cyclone.as_ref())
+            .expect("TCV header");
+        assert_eq!(
+            (storm.id.as_str(), storm.name.as_str()),
+            ("AL092024", "Helene")
+        );
+    }
+}
+
+#[test]
+fn warning_tags_require_independent_declarations() {
+    for (family, name, threat, emergency) in [
+        (
+            "tornado_warning",
+            "TOROAX-2.txt",
+            "CATASTROPHIC",
+            Some(true),
+        ),
+        (
+            "tornado_warning",
+            "TOR_emergency.txt",
+            "CATASTROPHIC",
+            Some(true),
+        ),
+        ("tornado_warning", "TORtag.txt", "SIGNIFICANT", Some(false)),
+        (
+            "flash_flood_warning",
+            "FFW-FFW_tags.txt",
+            "CATASTROPHIC",
+            None,
+        ),
+        (
+            "flash_flood_warning",
+            "FFW-FFWFFC_1.txt",
+            "CATASTROPHIC",
+            Some(true),
+        ),
+        (
+            "severe_thunderstorm_warning",
+            "SVR-SVRPSR_IBW1.txt",
+            "CONSIDERABLE",
+            None,
+        ),
+    ] {
+        let case = fixture_cases("generic", family)
+            .into_iter()
+            .find(|c| c.path.ends_with(name))
+            .unwrap();
+        let body = enrich(&case).body.unwrap();
+        let v = &body.as_vtec_event().unwrap().segments[0].vtec[0];
+        assert_eq!(
+            (v.damage_threat.as_deref(), v.emergency),
+            (Some(threat), emergency),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn watch_county_notification_corpus_uses_vtec_event_body() {
     for case in fixture_cases("generic", "watch_county_notification") {
         let enrichment = enrich(&case);
