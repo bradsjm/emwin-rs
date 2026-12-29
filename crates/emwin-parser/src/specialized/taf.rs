@@ -782,7 +782,7 @@ pub(super) fn is_station_token(token: &str) -> bool {
 }
 
 /// Recognize an issue time before a forecast validity range.
-fn is_issue_time_token(token: &str) -> bool {
+pub(super) fn is_issue_time_token(token: &str) -> bool {
     // The optional UTC suffix must be the only trailing character.
     let digits = token.strip_suffix('Z').unwrap_or(token);
     // Coded issue times use valid day, hour and minute bounds.

@@ -204,27 +204,31 @@ struct ReportSegment<'a> {
 fn starts_embedded_taf(line: &str) -> bool {
     // A marker is conclusive even when the next field is damaged.
     let mut tokens = line.split_ascii_whitespace();
-    // Station-led forecasts need both a clock slot and a validity slot.
-    let Some(station) = tokens.next() else {
+    // An intact time pair can identify a boundary even without a usable station.
+    let Some(first) = tokens.next() else {
         return false;
     };
-    if station == "TAF" {
+    if first == "TAF" {
         return true;
     }
-    if !super::taf::is_station_token(station) {
-        return false;
+    if !super::taf::is_issue_time_token(first) {
+        // Ignore modifiers between the station slot and issue time.
+        let Some(clock) = tokens.find(|word| !matches!(*word, "AMD" | "COR")) else {
+            return false;
+        };
+        // Require a valid station if the issue time itself is damaged.
+        if !(super::taf::is_issue_time_token(clock)
+            || (super::taf::is_station_token(first) && looks_like_clock(clock)))
+        {
+            return false;
+        }
     }
-    // Ignore modifiers between the station and the issue time.
-    let Some(clock) = tokens.find(|word| !matches!(*word, "AMD" | "COR")) else {
-        return false;
-    };
     // With no explicit TAF marker a compact range must be numeric. A damaged
     // wind group also occupies six columns but does not establish a forecast.
-    looks_like_clock(clock)
-        && tokens.next().is_some_and(|token| {
-            (token.len() != 6 || token.bytes().all(|b| b.is_ascii_digit()))
-                && super::taf::looks_like_validity(token)
-        })
+    tokens.next().is_some_and(|token| {
+        (token.len() != 6 || token.bytes().all(|b| b.is_ascii_digit()))
+            && super::taf::looks_like_validity(token)
+    })
 }
 
 /// Keep collective and station-led tokens but isolate embedded reports before folding whitespace.
@@ -1150,6 +1154,11 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             "KDEN 020000Z 0201/0299",
             "KDEN 020000Z 02X1/0212",
             "KDEN 020000Z 020199",
+            "KDENN 020000Z 0201/0212",
+            "KD$EN 020000Z 0201/0212",
+            "K$EN 020000Z 0201/0212",
+            "KD 020000Z 0201/0212",
+            "020000Z 0201/0212",
         ] {
             let text = format!(
                 "{observation}\n{header} 01030KT 1SM SN BKN010=\nMETAR KSEA 020105Z 18008KT 10SM CLR="
