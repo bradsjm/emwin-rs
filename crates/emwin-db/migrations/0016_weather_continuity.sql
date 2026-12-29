@@ -41,11 +41,31 @@ $$;
 -- Preserve scope facts independently of product and segment numbering.
 CREATE FUNCTION incident_facts(o text, ph text, sig text, number bigint, yr integer)
 RETURNS jsonb LANGUAGE sql STABLE AS $$
+    -- An intervening omission is not an exit or a new escalation. Remember the last
+    -- explicit values for comparison only, stopping at a new or interrupted scope.
+    WITH history AS (
+        SELECT a.*,max(source_timestamp_utc) OVER () AS latest_issue,
+               (action='NEW' OR source_status<>'active'
+                OR lag(end_utc) OVER scope < to_timestamp(source_timestamp_utc)) AS boundary,
+               row_number() OVER scope AS position
+        FROM incident_area_history a
+        WHERE (office,phenomena,significance,etn,event_year)=(o,ph,sig,number,yr)
+        WINDOW scope AS (PARTITION BY ugc_code ORDER BY source_timestamp_utc,product_id,segment_index NULLS FIRST)
+    ), scopes AS (
+        SELECT DISTINCT ON (ugc_code) *,
+               (array_agg(emergency) FILTER (WHERE emergency IS NOT NULL OR boundary) OVER recent)[1] AS known_emergency,
+               (array_agg(damage_threat) FILTER (WHERE damage_threat IS NOT NULL OR boundary) OVER recent)[1] AS known_threat
+        FROM history
+        WINDOW recent AS (PARTITION BY ugc_code ORDER BY position DESC ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
+        ORDER BY ugc_code,position DESC
+    )
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-        'ugc_code',ugc_code,'source_status',source_status,'start_utc',start_utc,'end_utc',end_utc,
-        'emergency',emergency,'damage_threat',damage_threat,'cyclone_id',cyclone_id,'cyclone_name',cyclone_name)
+        'ugc_code',ugc_code,'source_status',CASE WHEN source_status='active' AND end_utc<to_timestamp(latest_issue)
+            THEN 'expired' ELSE source_status END,'start_utc',start_utc,'end_utc',end_utc,
+        'emergency',emergency,'damage_threat',damage_threat,'cyclone_id',cyclone_id,'cyclone_name',cyclone_name,
+        'known',jsonb_build_object('emergency',known_emergency,'damage_threat',known_threat))
         ORDER BY ugc_code),'[]'::jsonb)
-    FROM incident_scopes(o,ph,sig,number,yr,'infinity')
+    FROM scopes
 $$;
 
 -- A threat with the highest source rank wins.
@@ -287,6 +307,10 @@ BEGIN
             latest_product_id=excluded.latest_product_id,latest_product_timestamp_utc=excluded.latest_product_timestamp_utc
         RETURNING * INTO snapshot;
         IF winner.product_id=incoming THEN
+            -- Compare the new raw evidence with the last known explicit values, never
+            -- copying a declaration onto a later bulletin that omitted it.
+            SELECT coalesce(jsonb_agg(f || (f->'known') ORDER BY f->>'ugc_code'),'[]'::jsonb)
+            INTO previous_areas FROM jsonb_array_elements(previous_areas) f;
             SELECT e.* INTO emergency,damage_threat,cyclone FROM incident_evidence(
                 o,ph,sig,number,winner.event_year,snapshot.issued_at) e;
             RETURN NEXT;

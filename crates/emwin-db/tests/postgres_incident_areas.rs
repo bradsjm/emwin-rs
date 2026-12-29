@@ -71,6 +71,48 @@ fn incident_key(
 }
 
 #[tokio::test]
+async fn elapsed_sibling_cannot_hide_terminal_cancellation() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = ["TERMINAL-A.TXT", "TERMINAL-B.TXT", "TERMINAL-C.TXT"];
+    cleanup_rows(&sink, &names, &[]).await;
+    let mut changes = sink.subscribe_incident_changes();
+    let end = 1_741_197_600;
+    for (i, (action, codes, time, until)) in [
+        ("NEW", "NEC001>002-051800-", end - 3600, "250305T1900Z"),
+        ("EXP", "NEC001-051800-", end - 540, "250305T1800Z"),
+        ("CAN", "NEC002-051900-", end + 60, "250305T1900Z"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        persist_metadata(
+            &sink,
+            build_vtec_metadata(
+                names[i],
+                time,
+                codes,
+                &[vtec_line('O', action, 5304, "250305T1700Z", until)],
+            ),
+        )
+        .await;
+        let change = changes.try_recv().unwrap();
+        if i == 2 {
+            assert_eq!(change.incident.current_status, "cancelled");
+            assert!(
+                change
+                    .change_facts_v1
+                    .unwrap()
+                    .reasons
+                    .contains(&emwin_service::ChangeReason::Terminal)
+            );
+        }
+    }
+    cleanup_rows(&sink, &names, &[]).await;
+}
+
+#[tokio::test]
 async fn scheduled_expiration_is_inclusive_and_cleanup_is_once_only() {
     let Some(sink) = connect_test_sink().await else {
         return;

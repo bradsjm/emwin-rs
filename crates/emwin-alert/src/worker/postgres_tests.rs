@@ -1095,10 +1095,11 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
         ("0835", "EXT", "1200", false, 2),
         ("0903", "CON", "1200", true, 3),
         ("0904", "CON", "1200", true, 3),
-        ("0905", "CON", "1200", false, 3),
-        ("0906", "CON", "1200", true, 3),
+        ("0905", "CON", "1200", true, 3),
+        ("0906", "CON", "1200", false, 3),
+        ("0907", "CON", "1200", true, 3),
     ] {
-        if t == "0906" {
+        if t == "0907" {
             // A renewed emergency would bypass cooldown, but not this explicit silence.
             let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
                 .fetch_one(&sink.pool())
@@ -1113,7 +1114,10 @@ async fn only_material_flood_updates_fire_and_emergency_breaks_cooldown_once() {
             .await
             .unwrap();
         }
-        let hazard = if emergency {
+        let hazard = if t == "0904" {
+            // Missing evidence does not withdraw the first emergency or rearm cooldown bypass.
+            ""
+        } else if emergency {
             "...FLASH FLOOD EMERGENCY FOR HUNT...\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC"
         } else {
             "FLASH FLOOD DAMAGE THREAT...CONSIDERABLE"
