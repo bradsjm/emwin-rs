@@ -304,6 +304,14 @@ fn has_synopsis_heading<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     if ISSUE.is_match(heading) {
         heading = content.next().unwrap_or_default();
     }
+    // Some forecasts start the narrative directly after the dotted heading.
+    if let Some((label, text)) = heading.split_once("...")
+        && label.eq_ignore_ascii_case(".synopsis")
+    {
+        return text
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_alphabetic());
+    }
     // Require a subject so an incomplete heading cannot explain an unknown code.
     let mut words = heading
         .strip_prefix('.')

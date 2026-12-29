@@ -81,6 +81,8 @@ fn marine_forecasts_distinguish_explicit_synopses_from_individual_zones() {
                     ][..],
                     "2026-12-30T10:30:00Z",
                 )
+            } else if case.name == "CWFEKA.TXT" {
+                ("PZ", &[400, 450, 470, 455, 475][..], "2026-12-30T11:30:00Z")
             } else if case.name.contains("CWFSGX") {
                 ("PZ", &[700, 740, 745][..], "2026-12-30T10:30:00Z")
             } else if case.name.contains("OFFHFO") {
@@ -133,11 +135,11 @@ fn marine_forecasts_distinguish_explicit_synopses_from_individual_zones() {
             metrics.record(&q);
         }
     }
-    assert_eq!(metrics.totals.ugc_identifiers_total, 19);
-    assert_eq!(metrics.totals.synopsis_ugc_identifiers_total, 3);
+    assert_eq!(metrics.totals.ugc_identifiers_total, 24);
+    assert_eq!(metrics.totals.synopsis_ugc_identifiers_total, 4);
     assert_eq!(
         metrics.families["nws_text_product"].synopsis_ugc_identifiers_total,
-        3
+        4
     );
 }
 
@@ -181,6 +183,11 @@ fn synopsis_requires_an_adjacent_heading_and_one_unnamed_marine_code() {
         "Synopsis forecast",
         ".Synopsis for",
         ".Synopsis for ...",
+        ".SYNOPSIS...",
+        ".SYNOPSIS...\nWind follows on a separate line",
+        ".SYNOPSIS..Wind",
+        "SYNOPSIS...Wind",
+        ".SYNOPSIS....Wind",
     ] {
         assert_eq!(
             quality("OFF", &format!("PZZ899-301030-\n{line}")).unknown_ugc_identifiers,

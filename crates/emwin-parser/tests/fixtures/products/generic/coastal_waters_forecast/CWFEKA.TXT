@@ -1,0 +1,172 @@
+491
+FZUS56 KEKA 292252
+CWFEKA
+
+Coastal Waters Forecast for Northwest California
+National Weather Service Eureka CA
+252 PM PST Tue Dec 29 2026
+
+WATERS FROM PT ST GEORGE TO PT ARENA AND OUT 60 NM
+
+PZZ400-301130-
+252 PM PST Tue Dec 29 2026
+
+.SYNOPSIS...The passing low-pressure system brought storm force 
+winds to our region this morning and afternoon. Steep, short 
+period seas have developed as a response, especially north of Cape
+Mendocino. Fresh southerly breezes return Tuesday night as 
+westerly swell enters the waters building through Wednesday. 
+Southerlies increase to gale force once again Wednesday morning as
+another frontal passage occurs over the area. The weather remains
+active periodically through the weekend, resulting in steep seas 
+through the new year.
+
+$$
+
+PZZ450-301130-
+Coastal waters from Pt. St. George to Cape Mendocino CA out 10 nm-
+252 PM PST Tue Dec 29 2026
+
+...STORM WARNING IN EFFECT UNTIL 7 PM PST THIS EVENING...
+...HAZARDOUS SEAS WARNING IN EFFECT FROM 7 PM PST THIS EVENING
+THROUGH LATE TONIGHT...
+...GALE WARNING IN EFFECT FROM LATE TONIGHT THROUGH WEDNESDAY
+AFTERNOON...
+
+.TONIGHT...S wind 15 to 20 kt, rising to 25 to 30 kt with gusts
+up to 40 kt after midnight. Seas 14 ft. Wave Detail: S
+12 ft at 11 seconds and W 10 ft at 14 seconds. A chance of rain
+this evening, then showers with a slight chance of tstms after
+midnight. 
+.WED...SW wind 25 kt with gusts up to 35 kt. Seas
+15 ft. Wave Detail: S 9 ft at 10 seconds and W 15 ft at
+14 seconds. Showers.
+.WED NIGHT...S wind 20 to 25 kt. Seas 16 ft. Wave Detail:
+S 8 ft at 10 seconds and W 16 ft at 15 seconds. Showers.
+.THU...S wind 20 to 25 kt. Seas 15 ft. Wave Detail: S 4 ft
+at 10 seconds and W 15 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 10 to 15 kt. Seas 15 ft. Wave Detail:
+W 15 ft at 16 seconds. A chance of rain. 
+.FRI...NE wind 10 to 15 kt. Seas 13 ft. Wave Detail: W
+13 ft at 16 seconds. Rain likely. 
+.FRI NIGHT...N wind 10 to 15 kt. Seas 12 ft. Wave Detail:
+NW 12 ft at 15 seconds. Rain likely. 
+.SAT...NW wind 5 to 10 kt. Seas 12 ft. Wave Detail: NW
+12 ft at 15 seconds. A chance of rain. 
+.SAT NIGHT...S wind 20 to 25 kt. Seas 8 ft. Wave Detail: S
+2 ft at 10 seconds and NW 8 ft at 14 seconds. Rain.
+.SUN...S wind 20 to 25 kt. Seas 12 ft. Wave Detail: S
+12 ft at 10 seconds and W 9 ft at 12 seconds. Showers.
+.SUN NIGHT...SW wind 10 to 15 kt. Seas 14 ft. Wave Detail:
+S 10 ft at 9 seconds and W 14 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ470-301130-
+Waters from Pt. St. George to Cape Mendocino CA from 10 to 60 nm-
+252 PM PST Tue Dec 29 2026
+
+...HAZARDOUS SEAS WARNING IN EFFECT THROUGH LATE TONIGHT...
+...GALE WARNING IN EFFECT FROM LATE TONIGHT THROUGH WEDNESDAY
+AFTERNOON...
+
+.TONIGHT...S wind 15 to 20 kt, rising to 30 kt with gusts
+up to 40 kt after midnight. Seas 17 ft. Wave Detail: S
+15 ft at 11 seconds and W 11 ft at 14 seconds. Rain. A slight
+chance of tstms after midnight. 
+.WED...SW wind 25 to 30 kt with gusts up to 40 kt. Seas
+19 ft. Wave Detail: S 11 ft at 10 seconds and W 18 ft at
+14 seconds. Rain.
+.WED NIGHT...SW wind 20 to 25 kt. Seas 20 ft. Wave Detail:
+S 8 ft at 10 seconds and W 19 ft at 15 seconds. Rain.
+.THU...SW wind 20 to 25 kt. Seas 18 ft. Wave Detail: S
+5 ft at 10 seconds and W 18 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 10 to 15 kt. Seas 17 ft. Wave Detail:
+W 17 ft at 16 seconds. Rain.
+.FRI...N wind 20 to 25 kt. Seas 15 ft. Wave Detail: W
+15 ft at 16 seconds. A chance of rain. 
+.FRI NIGHT...N wind 25 to 30 kt. Seas 15 ft. Wave Detail:
+NW 15 ft at 15 seconds. A chance of rain. 
+.SAT...W wind 10 to 15 kt. Seas 13 ft. Wave Detail: NW
+13 ft at 15 seconds. 
+.SAT NIGHT...S wind 25 to 35 kt. Seas 10 ft. Wave Detail:
+S 9 ft at 10 seconds and NW 10 ft at 14 seconds. Rain.
+.SUN...S wind 25 to 30 kt. Seas 16 ft. Wave Detail: S
+13 ft at 10 seconds and W 13 ft at 12 seconds. Rain.
+.SUN NIGHT...SW wind 20 kt. Seas 17 ft. Wave
+Detail: S 10 ft at 9 seconds and W 17 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ455-301130-
+Coastal waters from Cape Mendocino to Pt. Arena CA out 10 nm-
+252 PM PST Tue Dec 29 2026
+
+...STORM WARNING IN EFFECT UNTIL 7 PM PST THIS EVENING...
+...HAZARDOUS SEAS WARNING IN EFFECT FROM 7 PM PST THIS EVENING
+THROUGH LATE TONIGHT...
+...GALE WARNING IN EFFECT FROM LATE TONIGHT THROUGH WEDNESDAY
+MORNING...
+
+.TONIGHT...SW wind 15 to 20 kt, becoming S 25 to 30 kt with gusts
+up to 40 kt after midnight. Seas 15 ft. Wave Detail: S
+14 ft at 10 seconds and W 12 ft at 13 seconds. Showers this
+evening. A slight chance of tstms. Rain after midnight. 
+.WED...SW wind 20 to 25 kt. Seas 15 ft. Wave Detail: S
+9 ft at 10 seconds and W 15 ft at 15 seconds. Rain.
+.WED NIGHT...SW wind 20 to 25 kt. Seas 16 ft. Wave Detail:
+W 16 ft at 15 seconds. Rain.
+.THU...S wind 15 to 20 kt. Seas 15 ft. Wave Detail: W
+15 ft at 15 seconds. Rain.
+.THU NIGHT...SE wind 10 to 15 kt. Seas 15 ft. Wave Detail:
+W 15 ft at 16 seconds. Rain.
+.FRI...NE wind 15 to 20 kt. Seas 13 ft. Wave Detail: W
+13 ft at 16 seconds. Rain likely. 
+.FRI NIGHT...N wind 15 to 20 kt. Seas 12 ft. Wave Detail:
+NW 12 ft at 15 seconds. Rain likely. 
+.SAT...NW wind 10 to 15 kt. Seas 14 ft. Wave Detail: S
+4 ft at 10 seconds and NW 14 ft at 15 seconds. A chance of rain. 
+.SAT NIGHT...S wind 25 to 30 kt. Seas 10 ft. Wave Detail:
+S 3 ft at 10 seconds and NW 10 ft at 14 seconds. Rain.
+.SUN...S wind 25 to 30 kt. Seas 13 ft. Wave Detail: S
+13 ft at 10 seconds and W 7 ft at 13 seconds. Rain.
+.SUN NIGHT...SW wind 10 to 15 kt. Seas 14 ft. Wave Detail:
+S 9 ft at 9 seconds and W 14 ft at 14 seconds. Rain. 
+
+$$
+
+PZZ475-301130-
+Waters from Cape Mendocino to Pt. Arena CA from 10 to 60 nm-
+252 PM PST Tue Dec 29 2026
+
+...HAZARDOUS SEAS WARNING IN EFFECT THROUGH LATE TONIGHT...
+...GALE WARNING IN EFFECT FROM LATE TONIGHT THROUGH WEDNESDAY
+MORNING...
+
+.TONIGHT...SW wind 15 to 20 kt, rising to 25 to 30 kt with gusts
+up to 40 kt after midnight. Seas 18 ft. Wave Detail: S
+13 ft at 10 seconds and W 13 ft at 13 seconds. Rain. A slight
+chance of tstms after midnight. 
+.WED...SW wind 25 to 30 kt. Seas 18 ft. Wave Detail: S
+10 ft at 10 seconds and W 18 ft at 14 seconds. Rain.
+.WED NIGHT...SW wind 20 to 25 kt. Seas 20 ft. Wave Detail:
+S 5 ft at 10 seconds and W 20 ft at 15 seconds. Rain.
+.THU...SW wind 15 to 20 kt. Seas 18 ft. Wave Detail: W
+18 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 10 to 15 kt. Seas 17 ft. Wave Detail:
+W 17 ft at 16 seconds. Rain.
+.FRI...N wind 20 to 25 kt with gusts up to 35 kt. Seas
+15 ft. Wave Detail: W 15 ft at 16 seconds. Rain likely. 
+.FRI NIGHT...N wind 25 to 30 kt. Seas 15 ft. Wave Detail:
+S 3 ft at 9 seconds and NW 15 ft at 15 seconds. Rain likely. 
+.SAT...NW wind 15 to 20 kt. Seas 16 ft. Wave Detail: S
+4 ft at 10 seconds and NW 16 ft at 15 seconds. 
+.SAT NIGHT...S wind 25 to 30 kt. Seas 11 ft. Wave Detail:
+S 3 ft at 10 seconds and NW 11 ft at 14 seconds. Rain.
+.SUN...S wind 25 to 30 kt. Seas 15 ft. Wave Detail: S
+12 ft at 9 seconds and W 12 ft at 12 seconds. Rain.
+.SUN NIGHT...W wind 15 to 20 kt. Seas 16 ft. Wave Detail:
+S 8 ft at 8 seconds and W 16 ft at 14 seconds. Rain. 
+
+$$
+
