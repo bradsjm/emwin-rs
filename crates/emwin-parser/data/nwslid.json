@@ -18471,6 +18471,14 @@
     "latitude": 43.5778,
     "longitude": -107.1378
   },
+  "MFDN3": {
+    "state_code": "NH",
+    "stream_name": "Souhegan River",
+    "proximity": "at",
+    "place_name": "Milford",
+    "latitude": 42.8426,
+    "longitude": -71.7067
+  },
   "MFDO3": {
     "state_code": "OR",
     "stream_name": "Bear Creek",
