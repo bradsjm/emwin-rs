@@ -23,6 +23,7 @@ async fn concurrent_claims_do_not_confuse_contention_with_idle() {
     };
     let since = Utc::now();
     let file = "JEV-CONTENTION.txt";
+    cleanup_rows(&sink, &[file], &[]).await;
     let metadata = emwin_db::build_completed_file_metadata(
         file,
         1374623640,
