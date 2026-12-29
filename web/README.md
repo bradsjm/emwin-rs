@@ -41,7 +41,9 @@ Run `bun run build && bun test` from `web/`. Set `CHROMIUM` to the Chromium exec
 
 ### Historical audit
 
-The opt-in historical audit requires Docker Compose, Rust, preinstalled Chromium, and installed `web/` dependencies. It uses the same `CHROMIUM` path as `bun test`. From the repository root, run:
+The `Release` and `Publish Docker Image` workflows require the historical audit. Both run it on the selected commit before they create a release tag or publish images. If the audit fails, correct the problem and run the workflow again.
+
+To run the audit locally, install Docker Compose, Rust, Chromium, and the `web/` dependencies. The audit uses the same `CHROMIUM` path as `bun test`. From the repository root, run:
 
 ```sh
 bun web/audit/run.js

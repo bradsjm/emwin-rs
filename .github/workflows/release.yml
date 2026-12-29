@@ -8,7 +8,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  audit:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/stormscope-audit.yml
+
   plan:
+    needs: audit
     runs-on: ubuntu-24.04
     outputs:
       val: ${{ steps.plan.outputs.manifest }}

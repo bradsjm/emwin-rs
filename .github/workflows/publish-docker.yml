@@ -12,7 +12,13 @@ env:
   IMAGE_NAME: ghcr.io/${{ github.repository }}
 
 jobs:
+  audit:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/stormscope-audit.yml
+
   meta:
+    needs: audit
     runs-on: ubuntu-24.04
     outputs:
       tags: ${{ steps.meta.outputs.tags }}
