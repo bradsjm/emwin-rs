@@ -1,3 +1,6 @@
+//! Check real SHEF routing, readings and diagnostics independently of the replay baseline.
+//! RRAHFO previously flagged two confirmed airport outages as malformed station rows.
+//! Synthetic .B rows alone cannot establish the published note's wording or the full station count.
 mod common;
 
 use common::{assert_family, assert_specialized, enrich, fixture_cases};

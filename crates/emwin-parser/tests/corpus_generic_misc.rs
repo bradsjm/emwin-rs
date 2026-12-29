@@ -1,5 +1,6 @@
 //! Verify real bulletin routing and printed values that replay snapshots cannot certify.
-//! OMR buoy tables formerly fell through as unstructured text, unlike the other marine tables.
+//! OMR buoy tables, TID coastal prose and CGR station reports formerly fell through as
+//! unstructured text. Other layouts do not exercise these headings and field boundaries.
 mod common;
 
 use common::{assert_family, assert_generic_body, enrich, fixture_cases};
