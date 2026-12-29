@@ -296,6 +296,7 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots, 
 
 // Keep pan and zoom independent of live refreshes.
 export function WeatherMap({
+  point, selectPoint,
   atlas,
   mapRef,
   q,
@@ -330,6 +331,8 @@ export function WeatherMap({
       if (node.current?.clientWidth && node.current.clientHeight)
         events.current.move(map, boundsOf(map.getBounds()))
     }
+    // Only an explicit pan restores shared views after a private point search.
+    map.on('dragstart', () => { map.privateView = false })
     map.on('moveend', locate)
     // Recalculate the geographic box when opening or resizing a dock.
     const size = new ResizeObserver(() => map.invalidateSize({ animate: false }))
@@ -366,6 +369,15 @@ export function WeatherMap({
       ),
     [rows, pin, atlas, hotspots, q.view, q.step],
   )
+  // Use a local marker, independent of weather overlays.
+  useEffect(()=>{
+    if (!point) return
+    // A ring distinguishes the location from report markers.
+    const renderer=L.svg()
+    // Draw the marker above the weather canvas.
+    const marker=L.circleMarker([point.lat,point.lon], {radius:9,color:'#152a36',fillColor:'white',fillOpacity:0.85,interactive:false,renderer,className:'selected-point'}).addTo(mapRef.current)
+    return ()=>{marker.remove();renderer.remove()}
+  },[point])
   // Search the bundled cities and match coordinates without a network geocoder.
   const results = search.trim()
     ? atlas?.towns
@@ -380,8 +392,10 @@ export function WeatherMap({
     if (Math.abs(lat) <= 85 && Math.abs(lon) <= 180) results.unshift([search, lat, lon, 0, ''])
   }
   // Center on a city at regional scale.
-  function find([, lat, lon]) {
-    mapRef.current.setView([lat, lon], 8)
+  function find([name, lat, lon, , region]) {
+    mapRef.current.privateView = !demo
+    selectPoint({label: region ? name+', '+region : name, lat, lon})
+    mapRef.current.setView([lat, lon], 8, {animate:false})
     setSearch('')
   }
   return (

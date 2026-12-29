@@ -32,7 +32,8 @@ async fn get(app: &Router, path: &str, expected: StatusCode) -> Value {
     }
 }
 
-const ROUTES: [&str; 3] = [
+const ROUTES: [&str; 4] = [
+    "/v1/situation/point?lat=41&lon=-96",
     "/v1/situation/layers/warnings",
     "/v1/situation/hotspots?min_lat=40&max_lat=41&min_lon=-97&max_lon=-96",
     "/v1/situation/summary",
@@ -79,7 +80,12 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|p| p["name"] == "min_lat")
+                    .any(|p| p["name"]
+                        == if route.contains("point") {
+                            "lat"
+                        } else {
+                            "min_lat"
+                        })
             );
         }
         for schema in ["SituationCollection", "SituationSummary", "SituationLayer"] {
@@ -95,6 +101,9 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
 async fn situation_rejects_unknown_layers_invalid_windows_and_partial_bounds() {
     let app = build_router(test_state(10), None).unwrap();
     for suffix in [
+        "point?lat=99&lon=0",
+        "point?lat=1&lon=NaN",
+        "point?lat=0&lon=0&since=2021-12-11T03:00Z&at=2021-12-13T03:00Z",
         "layers/nope",
         "layers/warnings?start=2025-01-01T00:00:00Z",
         "layers/mcd?active_at=2025-01-01T00:00:00Z",
@@ -146,9 +155,17 @@ async fn situation_empty_archive_has_valid_collections_and_zero_counts() {
         assert!(body["generated_at"].is_string());
         assert_eq!(body["features"], json!([]));
     }
+    let point = get(
+        &app,
+        "/v1/situation/point?lat=41&lon=-96&at=1900-01-01T00:00:00Z",
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(point["since"], "1899-12-31T23:00:00Z");
+    assert_eq!(point["unknown"], json!([]));
     let cells = get(
         &app,
-        &format!("{}&end=1900-01-01T00:00:00Z", ROUTES[1]),
+        &format!("{}&end=1900-01-01T00:00:00Z", ROUTES[2]),
         StatusCode::OK,
     )
     .await;

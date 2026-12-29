@@ -85,6 +85,12 @@ pub trait ArchiveQueryService: Send + Sync {
         query: crate::SituationSummaryQuery,
     ) -> BoxFuture<'_, ServiceResult<crate::SituationSummary>>;
 
+    /// Compare two instants under the same archive snapshot.
+    fn get_point_context(
+        &self,
+        query: crate::PointContextQuery,
+    ) -> BoxFuture<'_, ServiceResult<crate::PointContext>>;
+
     fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

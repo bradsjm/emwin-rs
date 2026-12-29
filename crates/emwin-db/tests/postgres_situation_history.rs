@@ -104,6 +104,30 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
         assert_eq!(features[0].geometry["type"], "Polygon");
         assert_eq!(features[0].incident.as_ref().unwrap().event_year, 2025);
     }
+    for (start, end, target) in [(-1, 0, "entered"), (0, 59, "remaining"), (0, 120, "left")] {
+        let point = sink
+            .get_point_context(
+                emwin_service::PointContextQuery::new(
+                    40.,
+                    -97.,
+                    utc_timestamp(time + end),
+                    Some(
+                        utc_timestamp(time)
+                            .checked_add_signed(chrono::Duration::seconds(start))
+                            .unwrap(),
+                    ),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        let keys = match target {
+            "entered" => point.entered,
+            "remaining" => point.remaining,
+            _ => point.left,
+        };
+        assert!(keys.iter().any(|k| k.etn == 8561), "{target}");
+    }
     let far = SituationBounds::parse(Some(-80.), Some(30.), Some(-79.), Some(31.)).unwrap();
     let continued = sink
         .list_situation_layer(layer(SituationLayer::Warnings, 60, None))
@@ -214,7 +238,7 @@ async fn context_requires_verified_ids_or_compatible_independent_motion() {
         "CTX-I.TXT",
     ];
     cleanup_rows(&sink, &names, &[]).await;
-    let time = 1741179600;
+    let time = 1741352400;
     let key = |ph: &str, etn| emwin_service::IncidentKey {
         office: "KOAX".into(),
         phenomena: ph.into(),
@@ -225,11 +249,11 @@ async fn context_requires_verified_ids_or_compatible_independent_motion() {
     for (i, name) in names.iter().enumerate() {
         let office = if i == 1 { "KDMX" } else { "KOAX" };
         let ph = if i < 6 { "TO" } else { "HU" };
-        let v = vtec_line('O', "NEW", 8710 + i as i64, "250305T1200Z", "250305T1800Z")
+        let v = vtec_line('O', "NEW", 8710 + i as i64, "250307T1200Z", "250307T1800Z")
             .replace("KOAX.FF", &format!("{office}.{ph}"));
         let t = time + if i == 0 { 0 } else { 600 };
         let id =
-            persist_metadata(&sink, build_vtec_metadata(name, t, "NEC001-051800-", &[v])).await;
+            persist_metadata(&sink, build_vtec_metadata(name, t, "NEC001-071800-", &[v])).await;
         if i >= 6 {
             sqlx::query("UPDATE incident_area_history SET cyclone_id=$1,cyclone_name='Alpha' WHERE product_id=$2")
                .bind(if i==8 {"AL022025"}else{"AL012025"}).bind(id).execute(&sink.pool()).await.unwrap();
@@ -286,5 +310,63 @@ async fn context_requires_verified_ids_or_compatible_independent_motion() {
             .collect::<Vec<_>>(),
         vec![8716, 8717]
     );
+    cleanup_rows(&sink, &names, &[]).await;
+}
+
+#[tokio::test]
+async fn point_coverage_preserves_surviving_overlap_and_clipping_uncertainty() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = [
+        "PNT-NEW.TXT",
+        "PNT-OTHER.TXT",
+        "PNT-CAN.TXT",
+        "PNT-UNKNOWN.TXT",
+    ];
+    cleanup_rows(&sink, &names, &[]).await;
+    let time = 1741352400;
+    for (i, (etn, code)) in [
+        (8801, "NEC001-003-071800-"),
+        (8802, "NEC001-071800-"),
+        (8801, "NEC001-071800-"),
+        (8803, "NEC999-071800-"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let v = vtec_line(
+            'O',
+            if i == 2 { "CAN" } else { "NEW" },
+            etn,
+            "250307T1200Z",
+            "250307T1800Z",
+        );
+        let id = persist_metadata(
+            &sink,
+            build_vtec_metadata(names[i], time + if i < 2 { 0 } else { 60 }, code, &[v]),
+        )
+        .await;
+        if i < 2 {
+            sqlx::query("INSERT INTO product_polygons(product_id,segment_index,polygon_index,polygon_wkt,polygon_geom)
+                SELECT product_id,segment_index,0,'test',ST_MakeEnvelope(-100,39,-95,44,4326) FROM product_vtec WHERE product_id=$1")
+                .bind(id).execute(&sink.pool()).await.unwrap();
+        }
+    }
+    let point = sink
+        .get_point_context(
+            emwin_service::PointContextQuery::new(
+                40.5,
+                -98.5,
+                utc_timestamp(time + 60),
+                Some(utc_timestamp(time)),
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(point.left.iter().any(|k| k.etn == 8801));
+    assert!(point.remaining.iter().any(|k| k.etn == 8802));
+    assert!(point.unknown.iter().any(|k| k.etn == 8803));
     cleanup_rows(&sink, &names, &[]).await;
 }

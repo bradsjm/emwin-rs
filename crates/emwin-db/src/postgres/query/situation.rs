@@ -1,4 +1,4 @@
-//! Read each situation response from one PostgreSQL statement snapshot.
+//! Read each situation response from one PostgreSQL snapshot.
 
 use super::{PersistResult, sql::geohash_alphabet_sql};
 use emwin_service::{
@@ -41,6 +41,77 @@ const BULLETINS: &str = ", severe_segments AS (
         WHERE g.product_id=b.id AND g.segment_index IS NOT DISTINCT FROM b.segment_index
     ) local ON true
 )";
+
+/// Compare complete active sets before limiting the response to 200 keys.
+pub(crate) async fn get_point_context(
+    pool: &PgPool,
+    q: emwin_service::PointContextQuery,
+) -> PersistResult<emwin_service::PointContext> {
+    // Reuse the map's clipped active geometries without activity rows or filters.
+    let sql = format!(
+        "{HISTORY} SELECT office,phenomena,significance,etn,event_year,
+        CASE WHEN ST_Covers(geom,ST_SetSRID(ST_Point($6,$7),4326)) THEN true
+             WHEN NOT incomplete THEN false END AS covered
+        FROM events WHERE active AND significance='W'"
+    );
+    // One stable view prevents a concurrent update from fabricating a transition.
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    // Missing keys mean no active warning, unlike present rows with unknown geometry.
+    let mut comparison = std::collections::BTreeMap::new();
+    for (i, cutoff) in [q.since, q.at].into_iter().enumerate() {
+        // A zero activity interval leaves only the active winners.
+        let rows = sqlx::query(&sql)
+            .bind(cutoff)
+            .bind(cutoff)
+            .bind(None::<Vec<f64>>)
+            .bind(None::<String>)
+            .bind(None::<String>)
+            .bind(q.lon)
+            .bind(q.lat)
+            .fetch_all(&mut *tx)
+            .await?;
+        for row in rows {
+            // Compare by the complete official identity.
+            let key = IncidentKey {
+                office: row.get("office"),
+                phenomena: row.get("phenomena"),
+                significance: row.get("significance"),
+                etn: row.get("etn"),
+                event_year: row.get("event_year"),
+            };
+            comparison.entry(key).or_insert([Some(false); 2])[i] = row.get("covered");
+        }
+    }
+    tx.commit().await?;
+    // Classify unknowns before computing definitive changes.
+    let mut result = emwin_service::PointContext {
+        since: q.since,
+        at: q.at,
+        entered: vec![],
+        remaining: vec![],
+        left: vec![],
+        unknown: vec![],
+        truncated: false,
+    };
+    // Apply one response budget across all four lists, in full incident-key order.
+    comparison.retain(|_, pair| *pair != [Some(false), Some(false)]);
+    result.truncated = comparison.len() > 200;
+    for (key, pair) in comparison.into_iter().take(200) {
+        // A positive match on a known component already proved coverage.
+        let list = match pair {
+            [Some(false), Some(false)] => continue,
+            [Some(true), Some(true)] => &mut result.remaining,
+            [Some(false), Some(true)] => &mut result.entered,
+            [Some(true), Some(false)] => &mut result.left,
+            _ => &mut result.unknown,
+        };
+        list.push(key);
+    }
+    Ok(result)
+}
 
 /// Fetch a layer without synthesizing geometry from bulletin text.
 pub(crate) async fn list_situation_layer(

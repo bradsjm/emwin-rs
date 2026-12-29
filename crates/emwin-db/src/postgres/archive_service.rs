@@ -340,6 +340,21 @@ impl PostgresMetadataSink {
         result
     }
 
+    /// Compare two instants under the same archive snapshot.
+    pub async fn get_point_context(
+        &self,
+        query: emwin_service::PointContextQuery,
+    ) -> PersistResult<emwin_service::PointContext> {
+        // Record connection failures through the shared archive health path.
+        let pool = self.ensure_pool().await?;
+        // Use one transaction for a consistent response.
+        let result = query::get_point_context(&pool, query).await;
+        if let Err(err) = &result {
+            self.handle_runtime_error(err).await;
+        }
+        result
+    }
+
     pub async fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

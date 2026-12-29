@@ -192,6 +192,18 @@ impl ArchiveQueryService for PostgresMetadataSink {
         })
     }
 
+    /// Compare two instants under the same archive snapshot.
+    fn get_point_context(
+        &self,
+        query: emwin_service::PointContextQuery,
+    ) -> BoxFuture<'_, ServiceResult<emwin_service::PointContext>> {
+        Box::pin(async move {
+            PostgresMetadataSink::get_point_context(self, query)
+                .await
+                .map_err(map_service_error)
+        })
+    }
+
     fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

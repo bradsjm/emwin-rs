@@ -7,6 +7,67 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
+/// Validated position and two instants; never include user coordinates in diagnostics.
+pub struct PointContextQuery {
+    /// North-positive degrees.
+    pub lat: f64,
+    /// East-positive degrees.
+    pub lon: f64,
+    /// Earlier instant.
+    pub since: DateTime<Utc>,
+    /// Later instant.
+    pub at: DateTime<Utc>,
+}
+impl PointContextQuery {
+    /// Reject invalid inputs before opening a database transaction.
+    pub fn new(
+        lat: f64,
+        lon: f64,
+        at: DateTime<Utc>,
+        since: Option<DateTime<Utc>>,
+    ) -> ServiceResult<Self> {
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err(ServiceError::invalid_argument(
+                "Invalid latitude or longitude.",
+            ));
+        }
+        // Resolve the rolling window relative to the supplied clock.
+        let since = since
+            .or_else(|| at.checked_sub_signed(TimeDelta::hours(1)))
+            .ok_or_else(|| ServiceError::invalid_argument("Invalid cutoff."))?;
+        if at <= since || at - since > TimeDelta::hours(24) {
+            return Err(ServiceError::invalid_argument(
+                "Point comparison requires a positive interval up to 24 hours.",
+            ));
+        }
+        Ok(Self {
+            lat,
+            lon,
+            since,
+            at,
+        })
+    }
+}
+
+/// Compare active warning coverage at two instants, not interim crossings or safety.
+#[derive(Serialize, ToSchema)]
+pub struct PointContext {
+    /// First observation.
+    pub since: DateTime<Utc>,
+    /// Second observation.
+    pub at: DateTime<Utc>,
+    /// Newly covered.
+    pub entered: Vec<IncidentKey>,
+    /// Covered at both instants.
+    pub remaining: Vec<IncidentKey>,
+    /// No longer covered by this warning.
+    pub left: Vec<IncidentKey>,
+    /// Incomplete geometry prevented comparison.
+    pub unknown: Vec<IncidentKey>,
+    /// Some warning keys were omitted.
+    pub truncated: bool,
+}
+
 /// Select the operational history or bulletin family to map.
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, ToSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

@@ -10,11 +10,37 @@ import {
   ListFilter,
   RadioTower,
 } from 'lucide'
-import { Threat, Facts, Pending, useMonitor, DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
+import { useRequest, Threat, Facts, Pending, useMonitor, DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
 import L from 'leaflet'
 import { demo } from './api.js'
 import { boundsOf, countOf, hazard, identity, title, layers, utc, color, locationName } from './weather.js'
 
+// Compare only the two displayed instants, independently of visible map features.
+export function PointCoverage({point, clear, minutes, end, change}) {
+  // A new request key hides stale coverage immediately.
+  const state=useRequest(end?'situation/point':null,end?{lat:point.lat,lon:point.lon,at:new Date(end).toISOString(),since:new Date(end-minutes*60000).toISOString()}:{})
+  // Never translate a failed lookup to empty lists.
+  const data=!state.error && state.data
+  // Keep absent coverage separate from unknown geometry.
+  const sections={entered:'Entered',remaining:'Remaining',unknown:'Unknown coverage',left:'Left'}
+  return <div class="pad">
+    <div class="row"><h2>Point coverage</h2><button onClick={clear}>Clear point</button></div>
+    <b>{point.label}</b>
+    <p>Compares two instants only. Missing coverage or a warning ending does not confirm safety.</p>
+    {!data ? <Pending state={state}/> : <>
+      <small>{utc(data.since)} to {utc(data.at)}</small>
+      {data.truncated ? <p class="notice">Limited to 200 warnings. Some warnings may be omitted.</p> :
+        !Object.keys(sections).some(k=>data[k].length) && <p>No active warnings at either time.</p>}
+      {Object.entries(sections).map(([key,title])=>data[key].length>0 && <section>
+        <h3>{title}</h3>
+        {key==='unknown' && <p>Incomplete warning geometry at one or both times.</p>}
+        {data[key].map(i=><button class="item" onClick={()=>change({incident:identity(i),tab:null,step:null})}>
+          <span>{hazard(i)}<small>{identity(i)}</small></span>
+        </button>)}
+      </section>)}
+    </>}
+  </div>
+}
 // Keep each denominator visible without implying coverage of unmapped areas.
 function ratio(n, d) {
   return d === 0 ? 'N/A' : n + ' / ' + d

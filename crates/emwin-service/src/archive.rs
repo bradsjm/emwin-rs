@@ -10,8 +10,9 @@ mod service;
 /// Operational snapshots and rolling activity.
 mod situation;
 pub use situation::{
-    SituationBounds, SituationFeature, SituationHotspot, SituationHotspotsQuery, SituationLayer,
-    SituationLayerQuery, SituationSummary, SituationSummaryQuery,
+    PointContext, PointContextQuery, SituationBounds, SituationFeature, SituationHotspot,
+    SituationHotspotsQuery, SituationLayer, SituationLayerQuery, SituationSummary,
+    SituationSummaryQuery,
 };
 
 pub use models::{

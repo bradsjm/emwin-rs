@@ -6,7 +6,7 @@ import { connect } from './live.js'
 import { demo, demoTime, snapshot } from './api.js'
 import { layers, matches, boundsOf, utc } from './weather.js'
 import { Icon, Tool, useMonitor } from './ui.jsx'
-import { Activity, Operations, Ribbon, Tray, switchSource } from './overview.jsx'
+import { PointCoverage, Activity, Operations, Ribbon, Tray, switchSource } from './overview.jsx'
 import { WeatherMap, fit } from './map.jsx'
 import { Archive, Incident, Inspector } from './workspace.jsx'
 import 'leaflet/dist/leaflet.css'
@@ -220,6 +220,8 @@ function App() {
   // The Leaflet instance is never re-created on receipt of a weather event.
   const mapRef = useRef(),
     dock = useRef()
+  // The selection and its centered view must not enter browser history.
+  const [point,setPoint]=useState(null)
   // The viewport is the authoritative spatial extent for summary and layer requests.
   const [box, setBox] = useState(null)
   // The base layer has no dependency on the archive.
@@ -391,11 +393,14 @@ function App() {
   function move(map, bounds) {
     // Serialize center and zoom to precision below one screen pixel.
     const point = map.getCenter()
-    change({ view: [point.lat.toFixed(6), point.lng.toFixed(6), map.getZoom()].join(',') }, true)
+    if (!map.privateView && q.view === readQuery().view) {
+      change({ view: [point.lat.toFixed(6), point.lng.toFixed(6), map.getZoom()].join(',') }, true)
+    }
     setBox((prev) => (JSON.stringify(bounds) === JSON.stringify(prev) ? prev : bounds))
   }
   // Leave drill-down views and retain the current extent.
   function reset() {
+    setPoint(null)
     change({ ...clear, feed: null })
     setCluster(null)
   }
@@ -485,6 +490,7 @@ function App() {
     if (dock.current) {
       dock.current.scrollTop = 0
       if (
+        point ||
         q.product ||
         q.incident ||
         q.cell ||
@@ -494,7 +500,7 @@ function App() {
         dock.current.focus({ preventScroll: true })
     }
     returnFocus.current = !!(q.product || q.incident || q.cell || q.collapsed || q.screen === 'operations')
-  }, [q.screen, q.product, q.incident, q.cell, q.collapsed])
+  }, [q.screen, q.product, q.incident, q.cell, q.collapsed, point])
   // Return the keyboard to the map control when a tray closes.
   const previousTray = useRef(null)
   useLayoutEffect(() => {
@@ -570,6 +576,13 @@ function App() {
         }
       >
         <WeatherMap
+          point={point}
+          selectPoint={p=>{
+            if (demo) return
+            setPoint(p)
+            setCluster(null)
+            change({...clear, screen:'map', feed:null, view:null})
+          }}
           {...{ atlas, mapRef, q, change, move, rows, open, reset, filtered }}
           pin={selected}
           hotspots={q.feed === 'hotspots' && !q.cell ? data.hotspots : empty.hotspots}
@@ -656,6 +669,8 @@ function App() {
               <Archive key={q.screen} {...shared} box={box} />
             ) : q.screen === 'operations' ? (
               <Operations {...{ health, state, tick, change }} paused={at || demo} />
+            ) : point && !q.cell && !cluster ? (
+              <PointCoverage point={point} clear={()=>setPoint(null)} end={at||data.end} {...{minutes, change}} />
             ) : (
               <Activity
                 {...shared}

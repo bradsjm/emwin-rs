@@ -692,6 +692,19 @@ impl ArchiveQueryService for TrackedArchiveQueryService {
         })
     }
 
+    /// Compare two instants under the same archive snapshot.
+    fn get_point_context(
+        &self,
+        query: emwin_service::PointContextQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<emwin_service::PointContext>,
+    > {
+        Box::pin(async move {
+            record_archive_result(&self.state, self.archive.get_point_context(query).await)
+        })
+    }
+
     fn list_cell_aggregate(
         &self,
         query: CellAggregateQuery,

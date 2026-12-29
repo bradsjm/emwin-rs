@@ -31,6 +31,40 @@ pub(crate) struct SituationCollection {
     features: Vec<GeoJsonFeature>,
 }
 
+/// Transient point in geographic coordinates.
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in=Query)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PointParams {
+    /// North-positive latitude.
+    lat: f64,
+    /// East-positive longitude.
+    lon: f64,
+    /// Later snapshot.
+    at: Option<DateTime<Utc>>,
+    /// Earlier snapshot.
+    since: Option<DateTime<Utc>>,
+}
+
+/// Compare active warnings at two instants without predicting safety.
+#[utoipa::path(get,path="/v1/situation/point",tag="situation",params(PointParams),security(("bearer_auth"=[])),
+    responses((status=200, description="Coverage at two instants",body=emwin_service::PointContext),
+    (status=400,description="Invalid point or interval"),(status=401,description="Authorization required"),(status=503,description="Archive unavailable")))]
+pub(super) async fn point_handler(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<PointParams>,
+) -> Result<Json<emwin_service::PointContext>, (StatusCode, String)> {
+    // Resolve default times before entering the archive.
+    let query =
+        emwin_service::PointContextQuery::new(q.lat, q.lon, q.at.unwrap_or_else(Utc::now), q.since)
+            .map_err(map_archive_error)?;
+    archive_service(&state)?
+        .get_point_context(query)
+        .await
+        .map(Json)
+        .map_err(map_archive_error)
+}
+
 /// Accepted parameters for the layer request.
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in=Query)]

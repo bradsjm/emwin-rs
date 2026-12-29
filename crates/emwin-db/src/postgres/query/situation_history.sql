@@ -18,7 +18,7 @@ WITH params AS (
       AND source_timestamp_utc <= floor(extract(epoch FROM ends))::bigint
 ), events AS (
     SELECT h.*, (h.office,h.phenomena,h.significance,h.etn,h.event_year) AS event_key,
-           shape.states, coalesce(shape.geom,watch.geom) AS geom,
+           shape.incomplete, shape.states, coalesce(shape.geom,watch.geom) AS geom,
            jsonb_build_object('areas',shape.areas, 'start_utc',shape.valid_from, 'end_utc',shape.valid_to,
              'cyclone',incident_cyclone(h.office,h.phenomena,h.significance,h.etn,h.event_year,
                 CASE WHEN h.active THEN ends ELSE to_timestamp(h.source_timestamp_utc) END),
@@ -45,7 +45,7 @@ WITH params AS (
                 (a.start_utc IS NULL OR a.start_utc<=ends) AND (a.end_utc IS NULL OR a.end_utc>=ends))
         ), segments AS (
             SELECT a.product_id,a.segment_index, ST_Union(a.geom) AS coverage,
-                   count(*) AS remaining,
+                   count(*) AS remaining, bool_or(a.geom IS NULL) AS missing_boundary,
                    jsonb_agg(jsonb_build_object('ugc_code',a.ugc_code,'action',a.action,
                        'emergency',a.emergency,'damage_threat',a.damage_threat,
                        'product_id',a.product_id,'segment',a.segment_index,'boundary_edition',a.edition,
@@ -78,7 +78,7 @@ WITH params AS (
                 ORDER BY a.product_id DESC,a.segment_index LIMIT 1
             ) peer WHERE h.active
         ), outlines AS (
-            SELECT s.*, product.outline,
+            SELECT s.*, product.outline, (product.partial OR product.outline IS NULL) AND s.missing_boundary AS incomplete,
                    CASE WHEN product.outline IS NULL THEN 'administrative'
                         WHEN product.partial THEN 'clipped_product'
                         WHEN product.repaired THEN 'repaired_product'
@@ -120,7 +120,7 @@ WITH params AS (
                       AND native.segment_index=s.winning_segment AND native.kind=w.kind
                 )) AS measurements,
                array_agg(DISTINCT provenance ORDER BY provenance) FILTER (WHERE geom IS NOT NULL) AS sources,
-               ST_Union(geom) AS geom FROM outlines
+               bool_or(incomplete OR geom IS NULL OR ST_IsEmpty(geom)) AS incomplete, ST_Union(geom) AS geom FROM outlines
     ) shape
     LEFT JOIN LATERAL (
         -- SAW is national. Use number, type, issuance year and overlapping validity, never WFO.

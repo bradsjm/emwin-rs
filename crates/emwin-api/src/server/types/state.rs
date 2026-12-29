@@ -322,6 +322,21 @@ impl emwin_service::ArchiveQueryService for NotConfiguredArchiveService {
         })
     }
 
+    /// Compare two instants under the same archive snapshot.
+    fn get_point_context(
+        &self,
+        _query: emwin_service::PointContextQuery,
+    ) -> emwin_service::archive::BoxFuture<
+        '_,
+        emwin_service::ServiceResult<emwin_service::PointContext>,
+    > {
+        Box::pin(async move {
+            Err(emwin_service::ServiceError::NotConfigured(
+                "archive database is not configured".into(),
+            ))
+        })
+    }
+
     fn list_cell_aggregate(
         &self,
         _query: emwin_service::CellAggregateQuery,

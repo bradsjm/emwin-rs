@@ -62,6 +62,10 @@ beforeAll(async () => {
       if (archiveError) return new Response(null, { status: 503 })
       const route = url.pathname,
         query = url.searchParams
+      if (route === '/v1/situation/point') {
+        if (query.get('lat')==='34') return new Response(null,{status:503})
+        return Response.json({at:query.get('at'),since:query.get('since'),entered:[key],remaining:[],left:[],unknown:[{...key,etn:99}],truncated:true})
+      }
       if (route === '/v1/health') {
         if (!feed) return new Response(null, {status: 503})
         return Response.json({
@@ -475,6 +479,31 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'Not found')
   await p.close()
 }, 30000)
+test('point selection uses paused time without serializing the location',async()=>{
+  const p=await open('?at=1750000100000&minutes=15',390)
+  const search=p.getByLabel('Find city or coordinates')
+  await search.fill('35.789,-97.123')
+  await search.press('Enter')
+  await see(p,'Unknown coverage')
+  await see(p,'Limited to 200')
+  await p.locator('.selected-point').waitFor()
+  const request=reads.findLast(u=>u.pathname.endsWith('/point'))
+  expect(Date.parse(request.searchParams.get('at'))).toBe(1750000100000)
+  expect(Date.parse(request.searchParams.get('since'))).toBe(1750000100000-900000)
+  expect(p.url()).not.toContain('35.789')
+  await p.locator('aside .item').first().click()
+  await see(p,'Bulletin 2 of 2')
+  await p.goBack()
+  await see(p,'Unknown coverage')
+  expect(new URL(p.url()).searchParams.get('view')).toBeNull()
+  await search.fill('34,-97')
+  await search.press('Enter')
+  await see(p,'Archive unavailable')
+  expect(await p.getByText('Unknown coverage').count()).toBe(0)
+  await click(p,'Clear point')
+  await p.locator('.selected-point').waitFor({state:'detached'})
+  await p.close()
+},15000)
 test('selected bulletin motion replaces the map motion and never falls back', async()=>{
   for (const width of [390,1366]) {
     const p=await open('?incident='+identity(key),width)

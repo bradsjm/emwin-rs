@@ -16,7 +16,9 @@ mod mappers;
 /// Derive operational maps and counts from archive history.
 mod situation;
 mod spatial;
-pub(super) use situation::{get_situation_summary, list_situation_hotspots, list_situation_layer};
+pub(super) use situation::{
+    get_point_context, get_situation_summary, list_situation_hotspots, list_situation_layer,
+};
 mod sql;
 mod validation;
 
