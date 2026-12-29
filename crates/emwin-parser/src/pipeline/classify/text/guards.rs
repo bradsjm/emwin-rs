@@ -269,7 +269,11 @@ pub(crate) fn looks_like_metar_wmo_bulletin(body_text: &str) -> bool {
     })
 }
 
+/// Keep aviation commentary in area forecast discussions, even when a line starts with METAR or SPECI.
 pub(crate) fn looks_like_metar_text_product(afos: &str, body_text: &str) -> bool {
+    if afos.starts_with("AFD") {
+        return false;
+    }
     matches!(afos, "METAR" | "SPECI") || looks_like_metar_wmo_bulletin(body_text)
 }
 

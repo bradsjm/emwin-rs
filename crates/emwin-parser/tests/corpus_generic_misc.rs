@@ -13,6 +13,19 @@ fn assert_bodyless_text_product(case: &common::FixtureCase) {
 }
 
 #[test]
+fn forecast_discussion_keeps_aviation_prose() {
+    for line in [
+        "METAR observations and area webcams indicate low clouds and fog",
+        "SPECI reports indicate low ceilings.",
+    ] {
+        let source = format!("FXUS63 KGRB 290512\nAFDGRB\nArea Forecast Discussion\n\n{line}\n$$");
+        let result = emwin_parser::enrich_product("AFDGRB.TXT", source.as_bytes());
+        assert_eq!(result.family, Some("nws_text_product"));
+        assert!(result.issues.is_empty());
+    }
+}
+
+#[test]
 fn airport_weather_warning_corpus_uses_generic_body() {
     for case in fixture_cases("generic", "airport_weather_warning") {
         let enrichment = enrich(&case);
