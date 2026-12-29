@@ -214,9 +214,15 @@ pub(crate) async fn list_incident_products_query(
     builder.push(" ORDER BY source_timestamp_utc ASC, product_id ASC LIMIT ");
     builder.push_bind(i64::try_from(limit + 1).expect("limit should fit in i64"));
 
+    // Keep page boundaries and predecessor evidence in one archive snapshot.
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    // Fetch the ordinary page plus one cursor lookahead.
     let mut items = builder
         .build()
-        .fetch_all(pool)
+        .fetch_all(&mut *tx)
         .await?
         .into_iter()
         .map(|row| {
@@ -240,5 +246,7 @@ pub(crate) async fn list_incident_products_query(
         None
     };
 
+    super::evolution::compare_narratives(&mut tx, key, &mut items).await?;
+    tx.commit().await?;
     Ok(PaginatedResponse { items, next_cursor })
 }

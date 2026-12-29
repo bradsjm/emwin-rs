@@ -4,6 +4,9 @@
 //! Storage-specific row mapping and parser-backed metadata construction belong in implementation
 //! crates such as `emwin-db` and `emwin-live`.
 
+/// Optional published evidence remains independent of canonical archive data.
+mod enrichment;
+pub use enrichment::{NarrativeChange, NarrativeEvidence, NarrativeTopic, WarningEvolution};
 mod models;
 mod query;
 mod service;

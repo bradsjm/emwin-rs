@@ -104,3 +104,142 @@ async fn generation_and_attempt_fence_every_outcome() {
         0
     );
 }
+
+#[tokio::test]
+async fn compare_source_pages_and_late_evidence() {
+    use common::{build_vtec_metadata, vtec_line};
+    use emwin_service::{IncidentKey, IncidentProductsQuery, NarrativeChange as C};
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = [
+        "JEV-N.TXT",
+        "JEV-A.TXT",
+        "JEV-B.TXT",
+        "JEV-C.TXT",
+        "JEV-D.TXT",
+        "JEV-E.TXT",
+        "JEV-F.TXT",
+        "JEV-G.TXT",
+        "JEV-H.TXT",
+    ];
+    cleanup_rows(&sink, &names, &[]).await;
+    let key = IncidentKey {
+        office: "KOAX".into(),
+        phenomena: "FF".into(),
+        significance: "W".into(),
+        etn: 4352,
+        event_year: 2025,
+    };
+    let rows = [
+        ("NEW", "NEC001>002-051800-", 0, "not_mentioned"),
+        ("CON", "NEC001>002-051800-", 10, "affirmed"),
+        ("CON", "NEC001>002-051800-", 20, "not_mentioned"),
+        ("CON", "NEC001>002-051800-", 30, "not_mentioned"),
+        ("CON", "NEC001>003-051800-", 30, "affirmed"),
+        ("CAN", "NEC001-051800-", 40, "explicitly_ended"),
+        ("CON", "NEC002-051800-", 50, "unknown"),
+        ("CON", "NEC002-051800-", 60, "affirmed"),
+        ("CON", "NEC002-051800-", 30000, "affirmed"),
+    ];
+    let mut ids = [0; 9];
+    for i in [8usize, 7, 6, 5, 3, 4, 2, 0, 1] {
+        let (action, area, offset, value) = rows[i];
+        let m = build_vtec_metadata(
+            names[i],
+            1741175200 + offset,
+            area,
+            &[vtec_line(
+                'O',
+                action,
+                key.etn,
+                "250305T1200Z",
+                "250305T1800Z",
+            )],
+        );
+        let id = persist_metadata(&sink, m).await;
+        ids[i] = id;
+        let result = json!({"rescues":{"value":value,"answer":{"choice":if value=="not_mentioned"{"none"}else{value}},"selection":{"choice":"p003"},"evidence":{"paragraph_id":"p003","text":format!("Source {i}"),"selection_score":0.97,"verification_score":0.95},"score":0.95}});
+        sqlx::query("INSERT INTO enrichment_results(product_id,enrichment_generation,content_sha256,profile,source_index,model,pack_sha256,state,attempts,input_sha256,returned_model,input_tokens,output_tokens,completed_at,result_json)
+        SELECT id,enrichment_generation,content_sha256,'ff-w-v1',0,'test-model','test-pack','complete',1,'input','test-model',5,3,now(),$2 FROM products WHERE id=$1").bind(id).bind(result).execute(&sink.pool()).await.unwrap();
+    }
+    let all = || {
+        sink.list_incident_products(
+            &key,
+            IncidentProductsQuery {
+                limit: 100,
+                cursor: None,
+            },
+        )
+    };
+    assert!(
+        all()
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| item.warning_evolution.is_empty())
+    );
+    sqlx::query(
+        "INSERT INTO enrichment_publications VALUES ('ff-w-v1','rescues','test-model','test-pack')",
+    )
+    .execute(&sink.pool())
+    .await
+    .unwrap();
+    let items = all().await.unwrap().items;
+    assert_eq!(items.len(), 9);
+    let events = |i: usize| &items[i].warning_evolution;
+    assert!(events(0).is_empty());
+    assert_eq!(events(1)[0].change, C::Introduced);
+    assert_eq!(events(1)[0].ugc_codes, ["NEC001", "NEC002"]);
+    assert_eq!(events(2)[0].change, C::Omitted);
+    assert!(events(2)[0].current_evidence.is_none());
+    assert!(events(3).is_empty());
+    assert_eq!(events(4)[0].change, C::Repeated);
+    assert_eq!(
+        events(4)[0].previous_evidence.as_ref().unwrap().product_id,
+        ids[1]
+    );
+    assert_eq!(events(4)[1].change, C::FirstSeen);
+    assert!(events(4)[1].history_incomplete);
+    assert_eq!(events(5)[0].change, C::ExplicitlyEnded);
+    assert_eq!(events(5)[0].ugc_codes, ["NEC001"]);
+    assert!(events(6).is_empty());
+    for i in [7, 8] {
+        assert!(events(i)[0].history_incomplete);
+        assert_eq!(events(i)[0].change, C::FirstSeen);
+    }
+    let mut cursor = None;
+    for item in &items {
+        let page = sink
+            .list_incident_products(&key, IncidentProductsQuery { limit: 1, cursor })
+            .await
+            .unwrap();
+        assert_eq!(&page.items[0], item);
+        cursor = page.next_cursor;
+    }
+    assert!(cursor.is_none());
+    sqlx::query("UPDATE products SET enrichment_generation=enrichment_generation+1 WHERE id=$1")
+        .bind(ids[1])
+        .execute(&sink.pool())
+        .await
+        .unwrap();
+    let corrected = all().await.unwrap().items;
+    assert!(corrected[2].warning_evolution.is_empty());
+    assert_eq!(corrected[4].warning_evolution[0].change, C::FirstSeen);
+    sqlx::query(
+        "DELETE FROM enrichment_publications WHERE model='test-model' AND profile='ff-w-v1'",
+    )
+    .execute(&sink.pool())
+    .await
+    .unwrap();
+    assert!(
+        all()
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .all(|item| item.warning_evolution.is_empty())
+    );
+    cleanup_rows(&sink, &names, &[]).await;
+}

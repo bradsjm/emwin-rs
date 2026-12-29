@@ -525,6 +525,7 @@ mod tests {
     fn archived_product_detail() -> ArchivedProductDetail {
         ArchivedProductDetail {
             summary: ArchivedProductSummary {
+                warning_evolution: Vec::new(),
                 area_changes: vec![],
                 product_id: 42,
                 filename: "FFWOAX.TXT".to_string(),

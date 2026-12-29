@@ -10,6 +10,8 @@ use super::{
 use emwin_service::FacetDimension;
 
 mod archive;
+/// Compare published warning evidence in source order.
+mod evolution;
 mod filters;
 mod incidents;
 mod mappers;

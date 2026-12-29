@@ -38,3 +38,20 @@ CREATE TABLE enrichment_publications (
     profile text NOT NULL, topic text NOT NULL, model text NOT NULL, pack_sha256 text NOT NULL,
     PRIMARY KEY (profile, topic)
 );
+
+-- A missing, superseded or malformed answer never suppresses an official row.
+CREATE VIEW published_enrichment AS
+SELECT r.product_id,r.source_index,r.profile,r.model,r.pack_sha256,r.content_sha256,
+       pub.topic,f.finding,f.finding->>'value' AS decision,
+       round((f.finding->'score')::numeric * 100)::integer AS confidence_percent
+FROM enrichment_publications pub
+JOIN enrichment_results r USING(profile,model,pack_sha256)
+JOIN products p ON p.id=r.product_id AND p.enrichment_generation=r.enrichment_generation
+    AND p.content_sha256=r.content_sha256
+CROSS JOIN LATERAL (SELECT r.result_json->pub.topic AS finding) f
+WHERE r.state='complete' AND r.returned_model=r.model
+    AND jsonb_typeof(f.finding->'value')='string'
+    AND jsonb_typeof(f.finding->'answer')='object'
+    AND jsonb_typeof(f.finding->'score')='number'
+    AND f.finding->'score' BETWEEN '0.90'::jsonb AND '1'::jsonb;
+

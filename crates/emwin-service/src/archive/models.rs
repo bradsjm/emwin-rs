@@ -348,6 +348,9 @@ pub struct IncidentAreaChange {
 /// Archive summary row for one persisted product.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ArchivedProductSummary {
+    /// Retrospective narrative changes only on a scoped incident page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warning_evolution: Vec<super::WarningEvolution>,
     /// Include only the requested incident's area transitions on timeline pages.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub area_changes: Vec<IncidentAreaChange>,

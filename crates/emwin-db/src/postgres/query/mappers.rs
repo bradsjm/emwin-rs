@@ -36,6 +36,7 @@ pub(crate) fn incident_summary_from_row(row: &PgRow) -> IncidentSummary {
 
 pub(crate) fn archived_product_summary_from_row(row: &PgRow) -> ArchivedProductSummary {
     ArchivedProductSummary {
+        warning_evolution: Vec::new(),
         area_changes: Vec::new(),
         product_id: row.get("product_id"),
         filename: row.get("filename"),
