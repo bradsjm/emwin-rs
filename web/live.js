@@ -14,12 +14,12 @@ export function connect({ onState, onRefresh, onLoss }) {
         onRefresh()
       }, 3000)
   }
-  // Only report live when both event sources are available.
+  // Only report connected when both event sources are available.
   function status() {
     if (stopped) return
     // Native retries leave the source in CONNECTING.
     const ready = feeds.every((f) => f.stream?.readyState === EventSource.OPEN)
-    onState(!navigator.onLine ? 'offline' : ready ? 'live' : recovering ? 'reconnecting' : 'connecting')
+    onState(!navigator.onLine ? 'offline' : ready ? 'connected' : recovering ? 'reconnecting' : 'connecting')
     if (ready) recovering = false
   }
   // Never restrict the incident feed to active events: cancellations must invalidate too.

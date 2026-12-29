@@ -86,9 +86,9 @@ export function Tabs({ items, value, change }) {
   )
 }
 // Stop obsolete requests and never display results from a different key.
-export function useRequest(path, params = {}, revision = 0) {
+export function useRequest(path, params = {}, revision = 0, session = 0) {
   // Recreate the effect only when the requested resource or parameters change.
-  const key = path + JSON.stringify(params)
+  const key = session + ':' + path + JSON.stringify(params)
   // A manual retry must also work while paused.
   const [version, retry] = useState(0)
   // Loading, empty and error are mutually exclusive states.
@@ -99,7 +99,7 @@ export function useRequest(path, params = {}, revision = 0) {
     const c = new AbortController()
     ;(path.endsWith('/products') ? timeline : request)(path, params, c.signal)
       .then((data) => {
-        if (!c.signal.aborted) set({ key, data })
+        if (!c.signal.aborted) set({ key, data, received: Date.now() })
       })
       .catch((e) => {
         if (!c.signal.aborted)
@@ -118,6 +118,26 @@ export function useRequest(path, params = {}, revision = 0) {
       retry((v) => v + 1)
     },
   }
+}
+// Never display old monitoring data after failure or two missed updates.
+export function useMonitor(path, tick, session) {
+  // Scope successful reads to the current live session.
+  const result = useRequest(path, {}, tick, session)
+  // Expire even when a slow request is superseded by the next tick.
+  const [, refresh] = useState(0)
+  useEffect(() => {
+    if (!result.received) return
+    // Keep the deadline independent of event-stream activity.
+    const timer = setTimeout(() => refresh(Date.now()), result.received + 60000 - Date.now())
+    return () => clearTimeout(timer)
+  }, [result.received])
+  if (result.error || (result.received && Date.now() - result.received >= 60000))
+    return { retry: result.retry, error: {
+      health: 'Health status unavailable.',
+      metrics: 'Metrics unavailable.',
+      'alerting/status': 'Alert status unavailable.',
+    }[path] }
+  return result
 }
 // Keep retry controls adjacent to the affected view.
 export function Pending({ state }) {

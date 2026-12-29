@@ -53,6 +53,8 @@ Contract rules:
 
 ### Alerting
 
+- `GET /v1/alerting/status`
+
 - `GET|POST /v1/alerting/contact-points`
 - `GET|PATCH|DELETE /v1/alerting/contact-points/{id}`
 - `POST /v1/alerting/contact-points/{id}/test`
@@ -176,7 +178,7 @@ Use the forecast day, category and threshold from each outlook feature. A thresh
 
 ### Extraction metrics
 
-`GET /v1/metrics` includes `extraction_totals` and `extraction_families`. These counters describe products processed since startup, not archived rows. Compare `parsed` and `partial` with `expected_extraction_total`. Check `unstructured`, `unsupported`, `malformed` and `unknown` separately. Compare missing geometry and unknown area counts with `required_geometry_total` and `ugc_identifiers_total` only when the denominators are positive. These counters measure extraction, not the accuracy of individual coordinates.
+`GET /v1/metrics` includes `extraction_totals` and `extraction_families`. These counters describe products processed since startup, not archived rows. Compare `parsed` and `partial` with `expected_extraction_total`. Keep `unstructured`, `unsupported`, `malformed`, and `unknown` distinct. Compute coverage ratios for `missing_required_geometry_total / required_geometry_total`, `unknown_ugc_identifiers_total / ugc_identifiers_total`, and `metar_missing_reports_total / metar_source_reports_total` only when the denominator is positive; a zero denominator is not applicable. Track `unresolved_stations_total` as a count. Code recognition does not establish area boundary coverage, and these counters do not measure coordinate accuracy.
 
 For `metar_collective`, compare `metar_source_reports_total` with `metar_matched_reports_total`. Their difference is `metar_missing_reports_total`. The source count covers explicit, timed METAR and SPECI headers, including repeated reports. Each match requires the report type, station and observation time. These counts do not check individual measurements, station-only lines or bulletins classified outside this family.
 
@@ -274,10 +276,12 @@ Example:
 ## Alerting Notes
 
 - Contact-point routes manage delivery targets.
-- Rule routes manage alert rules and support ad hoc and persisted rule simulation.
-- Rules, simulations and silences reject criteria that do not apply to the selected source. For example, use `office` for an incident, not the product field `vtec_office`. If you include `etn` in criteria or stream filters, specify at least one event number.
+- Rule routes manage alert rules and support ad hoc and persisted rule simulation. Create and update validate `template.title` and `template.body` syntax before saving rules or targets, and reject `trigger_policy.max_age_secs` equal to `0` (default `900`). Rules include `activated_at`.
+- Rules, simulations, and silences reject criteria that do not apply to the selected source. For example, use `office` for an incident, not the product field `vtec_office`. If you include `etn` in criteria or stream filters, specify at least one event number.
+- Simulations reject reversed windows (`start > end`) and `sample_limit > 100`. Use `sample_limit: 0` for count-only requests. Simulations do not apply live alert expiration or create delivery work.
 - `GET /v1/alerting/rules/{id}/events` returns alert rule event audit rows.
 - `GET /v1/alerting/deliveries` returns delivery audit rows.
+- `GET /v1/alerting/status` returns read-only aggregate worker poll time, queue counts, oldest pending timestamps, and 24-hour delivery totals. It returns `503` without PostgreSQL and omits rules, targets, URLs, messages, and response excerpts.
 - Silence routes manage alert suppression windows.
 - Incident alert simulations use retained `alerting.source_events`; requests earlier than the first retained incident source event are rejected instead of fabricating history.
 
@@ -287,7 +291,7 @@ Example:
 - Incident payloads include `detail_url`, `products_url`, and product links under `/v1/products/...`.
 - Archive product payloads include `detail_url` and `raw_url`.
 - Archive issue payloads include `detail_url` and `product_url`.
-- `/v1/metrics` returns a flat telemetry object; when persistence is enabled it also includes `persistence_*` queue fields.
+- `/v1/metrics` returns a flat telemetry object without querying PostgreSQL. When persistence is enabled, it includes `persistence_*` queue and loss fields.
 - Aggregate responses include completeness metadata: `partial`, `approximate`, and `reason`.
 
 ## Start Server Mode

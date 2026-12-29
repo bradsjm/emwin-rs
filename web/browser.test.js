@@ -3,6 +3,7 @@ import { chromium } from 'playwright-core'
 import { productShapes } from './geometry.js'
 import { identity, matches, color, rank, title } from './weather.js'
 
+let feed = 'receiving', failMetrics = false, poll = null
 let server,
   upstream,
   browser,
@@ -61,6 +62,33 @@ beforeAll(async () => {
       if (archiveError) return new Response(null, { status: 503 })
       const route = url.pathname,
         query = url.searchParams
+      if (route === '/v1/health') {
+        if (!feed) return new Response(null, {status: 503})
+        return Response.json({
+          status: feed === 'receiving' ? 'ok' : 'degraded',
+          freshness: {state: feed, persistence_enabled: true, received_ago_secs: 0,
+            processed_ago_secs: 0, persisted_ago_secs: feed === 'stale' ? 301 : 1},
+          archive: {configured: true, healthy: true},
+        })
+      }
+      if (route === '/v1/metrics') {
+        if (failMetrics) return new Response(null, {status: 503})
+        const counts = {
+          parsed: 3, partial: 1, unsupported: 1, unstructured: 0, malformed: 0, unknown: 0,
+          missing_required_geometry_total: 1, required_geometry_total: 2, ugc_identifiers_total: 0,
+          metar_source_reports_total: 0, unresolved_stations_total: 2,
+        }
+        return Response.json({
+          processing_queue_len: 0, processing_queue_capacity: 50, processing_evicted_total: 3,
+          persistence_queue_len: 1, persistence_queue_capacity: 50, persistence_failed_total: 7,
+          persistence_retry_exhausted_total: 4, persistence_unconfirmed_commit_total: 2,
+          extraction_totals: counts, extraction_families: {rwr_bulletin: counts},
+        })
+      }
+      if (route === '/v1/alerting/status') return Response.json({
+        last_poll_at: poll, pending_sources: 0, pending: 0, in_progress: 0, retry_pending: 0,
+        delivered_24h: 0, failed_24h: 0, suppressed_24h: 0,
+      })
       const endpoint = '/v1/incidents/' + identity(key)
       const incident = { ...key, current_status: 'active', latest_product_id: 3 }
       if (route === endpoint) return Response.json({ incident })
@@ -522,6 +550,69 @@ test('truncated links, bounded dense reports, request timeouts and HTML gateway 
     await p.close()
   }
 }, 20000)
+test('operations distinguishes feed stalls, losses, health failures and worker inactivity', async () => {
+  for (const width of [390, 1366]) {
+    const p = await browser.newPage({viewport: {width, height: 830}})
+    p.setDefaultTimeout(4500)
+    p.on('pageerror', (e) => errors.push(e.message))
+    const status = p.locator('.status')
+    const fact = (name) => p.locator('dl div').filter({has: p.getByText(name, {exact:true})}).locator('dd')
+    try {
+      await p.clock.install()
+      await p.goto(origin + '?office=OUN')
+      await waitForLive(p)
+      await status.press('Enter')
+      await p.locator('#workspace:focus').waitFor()
+      await see(p, 'Never observed')
+      expect(await fact('Pending deliveries').innerText()).toBe('0')
+      expect(await fact('Other persistence failures').innerText()).toBe('5')
+      expect(await fact('Retries exhausted').innerText()).toBe('4')
+      expect(await fact('Missing required geometry').first().innerText()).toBe('1 / 2')
+      expect(await fact('Missing METAR reports').first().innerText()).toBe('N/A')
+      feed = 'stale'
+      poll = '2020-01-01T12:00:00Z'
+      await p.clock.fastForward(30000)
+      await see(p, '301s ago')
+      await see(p, '2020')
+      expect(await status.innerText()).toBe('Stale')
+      expect(await fact('Event streams').innerText()).toBe('Connected')
+      feed = null
+      failMetrics = true
+      await p.clock.fastForward(30000)
+      await see(p, 'Metrics unavailable')
+      await see(p, 'Health unavailable')
+      expect(await fact('Retries exhausted').count()).toBe(0)
+      expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
+      feed = 'receiving'
+      failMetrics = false
+      await p.clock.fastForward(30000)
+      await waitForLive(p)
+      await p.goBack()
+      expect(new URL(p.url()).searchParams.get('office')).toBe('OUN')
+      expect(new URL(p.url()).searchParams.has('screen')).toBe(false)
+      const monitoring = () => reads.filter(u => /health|metrics|alerting/.test(u.pathname)).length
+      await click(p, 'Pause live')
+      await see(p, 'Paused')
+      const before = monitoring()
+      await status.press('Enter')
+      await see(p, 'available in live mode only')
+      await p.clock.fastForward(61000)
+      await p.goto(origin + '?mode=demo&screen=operations')
+      await see(p, 'available in live mode only')
+      await p.clock.fastForward(61000)
+      expect(monitoring()).toBe(before)
+    } finally {
+      poll = null
+      feed = 'receiving'
+      failMetrics = false
+      await p.close()
+    }
+  }
+  for (const path of ['alerting/deliveries', 'alerting/rules', 'alerting/status/1'])
+    expect((await fetch(origin + 'v1/' + path)).status).toBe(404)
+  expect((await fetch(origin + 'v1/alerting/status', {method: 'POST'})).status).toBe(405)
+}, 30000)
+
 async function waitForLive(p) {
   await p.locator('.status.ok').waitFor({ timeout: 9000 })
 }

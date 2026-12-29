@@ -10,11 +10,94 @@ import {
   ListFilter,
   RadioTower,
 } from 'lucide'
-import { DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
+import { Facts, Pending, useMonitor, DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
 import L from 'leaflet'
 import { demo } from './api.js'
 import { boundsOf, countOf, hazard, identity, title, layers, utc, color, locationName } from './weather.js'
 
+// Keep each denominator visible without implying coverage of unmapped areas.
+function ratio(n, d) {
+  return d === 0 ? 'N/A' : n + ' / ' + d
+}
+// Report the same six extraction outcomes for totals and individual families.
+function Coverage({ counts: c }) {
+  return <Facts rows={{
+    Parsed: c.parsed, Partial: c.partial, Unstructured: c.unstructured,
+    Unsupported: c.unsupported, Malformed: c.malformed, Unknown: c.unknown,
+    'Missing required geometry': ratio(c.missing_required_geometry_total, c.required_geometry_total),
+    'Unknown UGC codes': ratio(c.unknown_ugc_identifiers_total, c.ugc_identifiers_total),
+    'Missing METAR reports': ratio(c.metar_missing_reports_total, c.metar_source_reports_total),
+    'Unresolved stations': c.unresolved_stations_total,
+  }} />
+}
+// Distinguish a missing stage from a receipt less than a second ago.
+function stage(seconds) {
+  return seconds == null ? 'None since connect' : seconds + 's ago'
+}
+// Use the server timestamp as well as the age so a stopped worker stays visible.
+function since(time) {
+  return time && utc(time) + ' (' + Math.max(0, Math.floor((Date.now() - Date.parse(time)) / 1000)) + 's ago)'
+}
+// Only an open live panel requests metrics or aggregate alert status.
+function Monitoring({ health, state, tick }) {
+  // Independent requests prevent a database outage from hiding feed state.
+  const metrics = useMonitor('metrics', tick)
+  const alerts = useMonitor('alerting/status', tick)
+  // Never substitute zeros for an unavailable service.
+  const m = metrics.data, a = alerts.data, f = health.data?.freshness, archive = health.data?.archive
+  return <div class="pad">
+    <h3>Feed and archive</h3>
+    <Facts rows={{'Event streams': state[0].toUpperCase() + state.slice(1)}} />
+    {f && archive ? <Facts rows={{
+      'Feed state': f.state[0].toUpperCase() + f.state.slice(1),
+      'Last received': stage(f.received_ago_secs),
+      'Last processed': stage(f.processed_ago_secs),
+      'Last persisted': f.persistence_enabled ? stage(f.persisted_ago_secs) : 'Disabled',
+      Archive: !archive.configured ? 'Not configured' : archive.healthy ? 'Healthy' : 'Degraded',
+      'Archive error': archive.last_error,
+    }} /> : <Pending state={health} />}
+    <h3>Alert worker</h3>
+    {a ? <Facts rows={{
+      'Last poll': since(a.last_poll_at) || 'Never observed',
+      'Pending sources': a.pending_sources,
+      'Oldest pending source': since(a.oldest_pending_source_at),
+      'Pending deliveries': a.pending, 'In progress': a.in_progress,
+      'Retry pending': a.retry_pending, 'Oldest pending delivery': since(a.oldest_pending_delivery_at),
+      'Delivered (24h)': a.delivered_24h, 'Failed (24h)': a.failed_24h, 'Suppressed (24h)': a.suppressed_24h,
+    }} /> : <Pending state={alerts} />}
+    <h3>Queues and losses</h3>
+    {m ? <>
+      <small>Counts since server startup.</small>
+      <Facts rows={{
+        'Receiver queue drops': m.event_queue_drop_total,
+        'Processing queue': ratio(m.processing_queue_len, m.processing_queue_capacity),
+        'Processing evicted': m.processing_evicted_total, 'Processing rejected': m.processing_rejected_total,
+        'Processing failed': m.processing_failed_total,
+      }} />
+      {m.persistence_queue_capacity == null ? <Facts rows={{ Persistence: 'Disabled' }} /> : <Facts rows={{
+        'Persistence queue': ratio(m.persistence_queue_len, m.persistence_queue_capacity),
+        'Persistence evicted': m.persistence_evicted_total, 'Persistence rejected': m.persistence_rejected_total,
+        'Retries exhausted': m.persistence_retry_exhausted_total, 'Unconfirmed commits': m.persistence_unconfirmed_commit_total,
+        'Other persistence failures': m.persistence_failed_total - m.persistence_unconfirmed_commit_total,
+      }} />}
+      <h3>Extraction coverage</h3>
+      <h4>All families</h4>
+      <Coverage counts={m.extraction_totals} />
+      {Object.entries(m.extraction_families).map(([family, counts]) =>
+        <details key={family}><summary>{family}</summary><Coverage counts={counts} /></details>)}
+    </> : <Pending state={metrics} />}
+  </div>
+}
+// Keep the panel reachable in paused views without showing current data.
+export function Operations({ paused, change, ...props }) {
+  return <>
+    <div class="row docktitle">
+      <h2><Icon icon={RadioTower} size={19} />Operations</h2>
+      <Tool icon={PanelRightClose} label="Collapse operations" onClick={() => change({collapsed: '1'})} />
+    </div>
+    {paused ? <p class="empty">Operations are available in live mode only.</p> : <Monitoring {...props} />}
+  </>
+}
 // Pair operational totals with a named reporting interval.
 export function Ribbon({ summary: s, minutes, open }) {
   // Rank overlapping events individually; never sum the counts.

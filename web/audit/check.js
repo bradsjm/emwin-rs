@@ -1,6 +1,7 @@
 // Assertions use independent literal facts, not snapshots of the software under test.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
+import { productShapes } from '../geometry.js'
 import facts from './facts.json'
 import events from './events.json'
 
@@ -79,6 +80,12 @@ try {
     const { product: p } = await get('products/' + ids[key])
     check('timestamp', key, p.source_timestamp_utc, timestamp)
     verifyFacts('fields', key, p.product_json)
+    if (key === 'AHONT1-KBIX.202402082004.txt') {
+      const point = productShapes(p)[0]?.geometry
+      check('geometry', 'HDOB point', point?.type, 'Point')
+      check('geometry', 'HDOB longitude', point?.coordinates[0], -(100 + 32 / 60), 0.000001)
+      check('geometry', 'HDOB latitude', point?.coordinates[1], 32.75)
+    }
     const r = await fetch(api + 'products/' + ids[key] + '/raw', { signal: AbortSignal.timeout(10000) })
     assert.equal(r.status, 200, key)
     check('raw', key, new Bun.CryptoHasher('sha256').update(await r.bytes()).digest('hex'), sha256)
@@ -328,6 +335,22 @@ try {
     await click('Raw')
     await see('29 Dec 2027')
     await see('29 December 2026')
+    for (const [key, station, values] of [
+      ['generic/regional_weather_roundup/RWRALYNY.TXT', 'ALBANY', ['33 °F', '29 mph']],
+      ['wmo/metar_collective/first.txt', 'KSPS', ['25 °C', '15 kt', '302352Z']],
+      ['specialized/shef/202610101008-KTOP-SRUS43-RRMTOP.txt', 'MRYK1', ['2.75 ft']],
+    ]) {
+      await open({ product: ids[key], at: Date.parse('2026-12-29T18:00Z'), tab: 'summary' })
+      const row = panel.locator('details').filter({ hasText: station }).first()
+      await row.waitFor()
+      if (!(await row.evaluate((node) => node.open))) await row.locator('summary').first().click()
+      const readings = row.locator('dl').filter({ has: page.getByText(station, { exact: true }) }).first()
+      for (const value of values)
+        check('summary', station + ' ' + value, await readings.getByText(value, { exact: true }).isVisible(), true)
+    }
+    await open({ product: ids['AHONT1-KBIX.202402082004.txt'], at: Date.parse('2026-12-29T18:00Z'), tab: 'geometry' })
+    await panel.locator('.inset').waitFor()
+    await see('HDOB 2024-02-08T20:01:00+00:00 (Q 03)')
     for (const key of Object.keys(facts)) {
       await open({ product: ids[key], at: Date.parse('2026-12-29T18:00Z'), tab: 'data' })
       verifyFacts('rendered data', key, JSON.parse(await panel.locator('pre').innerText()))

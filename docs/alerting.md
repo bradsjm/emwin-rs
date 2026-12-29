@@ -6,7 +6,7 @@ Backend V1 is now implemented in the workspace:
 
 - `crates/emwin-alert` provides the worker runtime, templating, webhook delivery, Apprise delivery, and retry handling
 - `crates/emwin-db` owns the `alerting` schema, durable source events, rule/contact-point/silence storage, simulation, and delivery-attempt state
-- `crates/emwin-api` exposes `/v1/alerting/*` CRUD, simulation, audit, and contact-point test endpoints
+- `crates/emwin-api` exposes `/v1/alerting/*` CRUD, simulation, audit, status, and contact-point test endpoints
 - `crates/emwin-cli` exposes `alert-worker` and server-side `--alerting-apprise-api-url`
 
 Current V1 limits:
@@ -14,7 +14,7 @@ Current V1 limits:
 - rule phases are `fire` only
 - incident simulation is live-forward only from retained `alerting.source_events`
 - contact-point test sends for Apprise require the server process to know the Apprise API base URL
-- MCP and a UI remain out of scope
+- MCP and an alert administration UI remain out of scope (Stormscope reads only `GET /v1/alerting/status`)
 
 ## Purpose
 
@@ -345,6 +345,18 @@ Suggested fields:
 - `template_json`
 - `created_at`
 - `updated_at`
+- `activated_at`
+
+### `alerting.worker_status`
+
+Purpose:
+
+- singleton row recording the latest worker poll time
+
+Fields:
+
+- `singleton` (primary key, always `TRUE`)
+- `last_poll_at` (updated on first poll and at most once every 30 seconds per worker using `GREATEST`)
 
 ### `alert_rule_targets`
 
@@ -632,6 +644,10 @@ The signature input should be deterministic and documented.
 
 The alerting API belongs under `/v1/alerting`.
 
+### Status
+
+- `GET /v1/alerting/status`
+
 ### Contact Points
 
 - `GET /v1/alerting/contact-points`
@@ -664,7 +680,10 @@ The alerting API belongs under `/v1/alerting`.
 
 Operational notes:
 
-- `/v1/alerting/*` is available only when the server is running with Postgres-backed archive persistence
+- `/v1/alerting/*` is available only when the server is running with Postgres-backed archive persistence (`503` otherwise)
+- `POST` and `PATCH` rule requests validate `template.title` and `template.body` syntax before writing rules or targets, and reject `trigger_policy.max_age_secs` equal to `0` (default `900`)
+- simulation routes reject reversed windows (`start > end`) and `sample_limit > 100` (`0` returns counts only) and do not apply live alert expiration
+- `GET /v1/alerting/status` returns aggregate worker poll time, queue counts, oldest pending timestamps, and 24-hour delivery counts without loading individual events, targets, URLs, messages, or response excerpts
 - `POST /v1/alerting/contact-points/{id}/test` uses direct webhook delivery or Apprise delivery from the API process
 - Apprise test sends require `--alerting-apprise-api-url` or `EMWIN_APPRISE_API_URL` on `emwin-cli server`
 - persisted simulation rejects incident windows earlier than the first retained `incident_change` source event
@@ -787,9 +806,9 @@ The simulation result should make obvious when a rule is too broad.
 
 ## Frontend Scope
 
-This repository does not currently contain a web frontend package, so the alerting UI is net-new.
+Stormscope's read-only **Operations** panel uses `GET /v1/alerting/status`. It does not manage alerts.
 
-Minimum screens:
+Proposed administration screens:
 
 - rule list
 - rule builder
@@ -848,13 +867,12 @@ Queue growth should be visible through metrics and audit queries.
 
 ### Health
 
-The system should surface:
+`GET /v1/alerting/status` surfaces aggregate runtime status from PostgreSQL:
 
-- pending source events
-- pending delivery attempts
-- failed deliveries
-- oldest undelivered attempt age
-- Apprise reachability
+- `last_poll_at` (`null` until a worker poll is observed; a timestamp proves a poll started, not that delivery succeeded)
+- `pending_sources` and `oldest_pending_source_at`
+- `pending`, `in_progress`, `retry_pending`, and `oldest_pending_delivery_at`
+- `delivered_24h`, `failed_24h`, and `suppressed_24h`
 
 ## Recommended Crate and Library Choices
 

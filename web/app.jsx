@@ -1,12 +1,12 @@
 import { render } from 'preact'
 import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import L from 'leaflet'
-import { Radar, Map, Files, Siren, Pause, Play, RefreshCw, X, Clock3, ChevronDown } from 'lucide'
+import { Radar, Map, Files, Siren, Pause, Play, RefreshCw, X, Clock3, ChevronDown, ChevronRight } from 'lucide'
 import { connect } from './live.js'
 import { demo, demoTime, snapshot } from './api.js'
 import { layers, matches, boundsOf, utc } from './weather.js'
-import { Icon, Tool } from './ui.jsx'
-import { Activity, Ribbon, Tray, switchSource } from './overview.jsx'
+import { Icon, Tool, useMonitor } from './ui.jsx'
+import { Activity, Operations, Ribbon, Tray, switchSource } from './overview.jsx'
 import { WeatherMap, fit } from './map.jsx'
 import { Archive, Incident, Inspector } from './workspace.jsx'
 import 'leaflet/dist/leaflet.css'
@@ -56,6 +56,21 @@ const clear = {
 }
 // Keep an empty map visible while the reference layer loads.
 const empty = { features: [], hotspots: [], caps: [], errors: [] }
+// Open streams alone do not prove that weather data is current.
+function liveLabel(state, health, current, errors) {
+  if (state !== 'connected') return state[0].toUpperCase() + state.slice(1)
+  if (health.error) return 'Health unavailable'
+  if (!health.data) return 'Connected'
+  // Both archive readiness and upstream progress are required.
+  const { freshness, status, archive } = health.data
+  if (!freshness || !archive) return 'Health unavailable'
+  if (freshness.state !== 'receiving') return {
+    waiting: 'Waiting', delayed: 'Delayed', stale: 'Stale', disconnected: 'Disconnected',
+  }[freshness.state] || 'Health unavailable'
+  if (!archive.healthy || status !== 'ok') return 'Archive error'
+  if (errors) return 'Layer error'
+  return current ? 'Live' : 'Connected'
+}
 // Make mode, navigation and the clock available above every drill-down.
 function Header({ q, at, navigate, state, end, toggle, reload }) {
   // Show the time of the displayed data, not a separate wall clock.
@@ -84,9 +99,12 @@ function Header({ q, at, navigate, state, end, toggle, reload }) {
         ))}
       </nav>
       <div class="connection">
-        <span role="status" class={'status ' + (state === 'Live' ? 'ok' : '')}>
-          <i />
-          {state}
+        <span role="status">
+          <button type="button" class={'status ' + (state === 'Live' ? 'ok' : '')}
+            title="Open operations" aria-current={q.screen === 'operations' ? 'page' : undefined}
+            onClick={() => navigate('operations')}>
+            <i aria-hidden="true" />{state}<Icon icon={ChevronRight} size={13} />
+          </button>
         </span>
         <time class={at ? 'frozen' : ''} dateTime={new Date(end).toISOString()}>
           <span>{display.slice(5, 16)} · </span>
@@ -268,15 +286,31 @@ function App() {
       .catch(() => failAtlas(true))
     return () => window.removeEventListener('popstate', restore)
   }, [])
+  // Reset the check and map baseline when returning from pause or reconnecting.
+  const [session, setSession] = useState(0)
+  // Monitor independently of the notification-driven map revision.
+  const [tick, check] = useState(0)
+  // Paused and demo sessions never contact monitoring endpoints.
+  const health = useMonitor(at || demo ? null : 'health', tick, session)
   // Subscribe before taking the live snapshot, then reconcile changes in batches.
   useEffect(() => {
-    if (demo || at) return
+    if (demo || at) {
+      setState('connecting')
+      setSession(0)
+      return
+    }
     // Even a quiet stream needs to age out expired hazards.
-    const stop = connect({ onState: setState, onLoss: setLoss, onRefresh: reload })
+    const stop = connect({ onState: (next) => {
+      setState(next)
+      if (next === 'connected') setSession(Date.now())
+    }, onLoss: setLoss, onRefresh: reload })
+    // Health checks continue even while a snapshot is pending.
+    const monitor = setInterval(() => check((n) => n + 1), 30000)
     // Refresh for forecast validity changes, timeouts and delayed archive writes.
     const timer = setInterval(reload, 60000)
     return () => {
       stop()
+      clearInterval(monitor)
       clearInterval(timer)
     }
   }, [at])
@@ -309,7 +343,7 @@ function App() {
           data === empty ? null : data,
         )
         if (!c.signal.aborted) {
-          setData({ ...result, at, minutes, lead })
+          setData({ ...result, at, minutes, lead, box })
           if (loss && !result.errors.length) setLoss((old) => (old === loss ? '' : old))
         }
       } finally {
@@ -454,11 +488,12 @@ function App() {
         q.product ||
         q.incident ||
         q.cell ||
+        q.screen === 'operations' ||
         (document.activeElement === document.body && (q.screen || returnFocus.current))
       )
         dock.current.focus({ preventScroll: true })
     }
-    returnFocus.current = !!(q.product || q.incident || q.cell || q.collapsed)
+    returnFocus.current = !!(q.product || q.incident || q.cell || q.collapsed || q.screen === 'operations')
   }, [q.screen, q.product, q.incident, q.cell, q.collapsed])
   // Return the keyboard to the map control when a tray closes.
   const previousTray = useRef(null)
@@ -518,7 +553,8 @@ function App() {
       </a>
       <Header
         {...{ q, at, navigate, end, reload }}
-        state={demo ? 'Demo' : at ? 'Paused' : state[0].toUpperCase() + state.slice(1)}
+        state={demo ? 'Demo' : at ? 'Paused' : liveLabel(state, health,
+          data.box === box && data.end >= session && !loss, errors.length || atlasError)}
         toggle={() => change({ at: at ? null : String(end) })}
       />
       <Ribbon summary={data.summary} minutes={minutes} open={activity} />
@@ -618,6 +654,8 @@ function App() {
               />
             ) : ['products', 'incidents'].includes(q.screen) ? (
               <Archive key={q.screen} {...shared} box={box} />
+            ) : q.screen === 'operations' ? (
+              <Operations {...{ health, state, tick, change }} paused={at || demo} />
             ) : (
               <Activity
                 {...shared}

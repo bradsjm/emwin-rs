@@ -243,7 +243,14 @@ button[aria-current='page']:after {
   border-right: 1px solid var(--line);
   padding: 3px 13px 3px 2px;
 }
-.status {
+.connection [role='status'] {
+  display: flex;
+  min-width: 0;
+}
+button.status {
+  border: 1px solid transparent;
+  font-weight: inherit;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -262,7 +269,16 @@ button[aria-current='page']:after {
   height: 7px;
   background: currentColor;
 }
-.status.ok {
+.status:hover, .status:focus-visible, .status[aria-current='page'] {
+  border-color: currentColor;
+}
+.status[aria-current='page']:after {
+  content: none;
+}
+.status i {
+  flex: none;
+}
+button.status.ok {
   background: var(--pale);
   color: var(--teal);
 }
@@ -1006,7 +1022,7 @@ pre {
     height: auto;
     padding: 9px 12px 0;
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: auto minmax(0, 1fr);
     gap: 3px 7px;
   }
   header nav {
@@ -1023,12 +1039,15 @@ pre {
     height: 30px;
   }
   .connection {
+    min-width: 0;
+    justify-content: flex-end;
     font-size: 11px;
   }
   .connection time.frozen span {
     display: block;
   }
   .connection time {
+    flex: none;
     border: none;
     padding: 2px;
   }
@@ -1036,7 +1055,10 @@ pre {
     padding: 4px;
     min-width: 28px;
   }
-  .status {
+  button.status {
+    white-space: normal;
+    text-align: left;
+    line-height: 1.15;
     font-size: 11px;
     padding: 4px 7px;
   }
@@ -1181,6 +1203,9 @@ pre {
   }
 }
 @media (max-width: 400px) {
+  .status svg {
+    display: none;
+  }
   .connection time {
     font-size: 10px;
     padding: 0 2px;

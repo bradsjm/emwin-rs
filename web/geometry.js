@@ -50,6 +50,10 @@ export function productShapes(p) {
   for (const section of a?.sections || [])
     if (section.geometry?.points)
       shape('Polygon', section.geometry.points, section.hazard || 'Aviation advisory')
+  // Plot HDOB observations individually without inferring a track.
+  if (d.artifact?.kind === 'hurricane_recon')
+    for (const o of a?.observations || [])
+      shape('Point', [[o.latitude, o.longitude]], 'HDOB ' + o.observed_at + (o.quality_flags ? ' (Q ' + o.quality_flags + ')' : ''))
   // Preserve individual observed report locations.
   for (const r of a?.reports || [])
     shape(

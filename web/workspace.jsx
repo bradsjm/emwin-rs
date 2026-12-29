@@ -152,7 +152,13 @@ function SearchForm({ product, values, onApply, at }) {
         <>
           <label>
             Product family
-            <input name="family" placeholder="lsr_bulletin" defaultValue={values.family} />
+            <input name="family" list="product-families" placeholder="lsr_bulletin" defaultValue={values.family} />
+            <datalist id="product-families">
+              <option value="rwr_bulletin">Regional weather roundup</option>
+              <option value="metar_collective">METAR collective</option>
+              <option value="shef_bulletin">SHEF hydrologic bulletin</option>
+              <option value="hurricane_recon_bulletin">Hurricane reconnaissance</option>
+            </datalist>
           </label>
           <div class="duo">
             <label>
@@ -772,6 +778,36 @@ function Scalars({ data }) {
     />
   )
 }
+// Preserve zero measurements and the units actually supplied by the source.
+function measurement(value, unit) {
+  return value == null ? null : [value, unit].filter((v) => v != null).join(' ')
+}
+// Show nested station readings alongside any other scalar fields.
+function Observation({ row }) {
+  // Keep station tokens distinct from resolved UTC observation times.
+  const { station, observation_time, temperature_c, temperature_f, dewpoint_c, dewpoint_f,
+    wind, pressure_inhg, parameter, observed_at, value, units, ...rest } = row
+  return (
+    <>
+      <Facts rows={{
+        Station: station,
+        'Observation token': observation_time,
+        Observed: observed_at && utc(observed_at),
+        Parameter: parameter,
+        'Value kind': value?.kind && (value.kind[0].toUpperCase() + value.kind.slice(1)),
+        Value: measurement(value?.value, units),
+        Units: value?.value == null ? units : null,
+        Temperature: measurement(temperature_c, '°C') ?? measurement(temperature_f, '°F'),
+        Dewpoint: measurement(dewpoint_c, '°C') ?? measurement(dewpoint_f, '°F'),
+        'Wind direction': wind?.direction ?? (wind?.is_variable ? 'Variable' : measurement(wind?.direction_degrees, '°')),
+        Wind: measurement(wind?.speed_mph, 'mph') ?? measurement(wind?.speed_kt, 'kt'),
+        'Wind gust': measurement(wind?.gust_mph, 'mph') ?? measurement(wind?.gust_kt, 'kt'),
+        Pressure: measurement(pressure_inhg, 'inHg'),
+      }} />
+      <Scalars data={rest} />
+    </>
+  )
+}
 // Interpret bulletin types without flattening geographic segments.
 function Parsed({ data, reportIndex }) {
   // Specialized bulletins wrap the projections in artifact.data.
@@ -831,7 +867,7 @@ function Parsed({ data, reportIndex }) {
                   .filter(Boolean)
                   .join(' · ')}
               </summary>
-              <Scalars data={r} />
+              {data.family === 'metar_collective' ? <Observation row={r} /> : <Scalars data={r} />}
             </details>
           ))}
           {['sections', 'observations', 'rows', 'documents', 'summaries', 'forecasts'].map((k) =>
@@ -840,10 +876,12 @@ function Parsed({ data, reportIndex }) {
                 <summary>
                   {human(k)} · {entry.station || entry.name || entry.station_id || n + 1}
                 </summary>
-                <Scalars data={entry} />
-                {entry.observations?.map((o) => (
-                  <Scalars data={o} />
-                ))}
+                {data.family === 'shef_bulletin' && k === 'observations'
+                  ? <Observation row={entry} />
+                  : <Scalars data={entry} />}
+                {entry.observations?.map((o) => data.family === 'rwr_bulletin'
+                  ? <Observation row={o} />
+                  : <Scalars data={o} />)}
               </details>
             )),
           )}
