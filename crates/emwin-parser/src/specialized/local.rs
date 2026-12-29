@@ -592,52 +592,97 @@ fn parse_coastal_row(line: &str, width: usize) -> Option<CoastalObservation> {
     })
 }
 
-/// Detect the wider OSOILM layout by the right edge of the humidity value or MM marker.
-fn ilm_weather_shift(line: &str) -> usize {
-    usize::from(
-        line.as_bytes()
-            .get(19)
-            .is_some_and(|b| !b.is_ascii_whitespace()),
-    )
+/// Read the shared county and marine grid without splitting a measurement at a column boundary.
+fn weather_fields(line: &str) -> Option<[&str; 10]> {
+    // Humidity, speed and gust can each expand by one character across the table.
+    let widths = [
+        (4, 4),
+        (5, 5),
+        (5, 5),
+        (5, 6),
+        (6, 6),
+        (5, 6),
+        (5, 6),
+        (8, 8),
+        (7, 7),
+        (7, 7),
+    ];
+    // Unprinted columns remain empty, including interior gaps.
+    let mut cells = [""; 10];
+    // Track the possible right edges until the next printed value fixes the alignment.
+    let (mut left, mut right) = (0, 0);
+    // Keep each token whole, including signs and decimal points.
+    let mut rest = line.trim_ascii_start();
+    for (cell, (minimum, maximum)) in cells.iter_mut().zip(widths) {
+        if rest.is_empty() {
+            break;
+        }
+        left += minimum;
+        right += maximum;
+        // Right-aligned values end at the edge of their own field.
+        let token = rest.split_ascii_whitespace().next()?;
+        // Compare byte offsets relative to the printed TIME column.
+        let end = line.len() - rest.len() + token.len();
+        if end > right {
+            continue;
+        }
+        if end < left || token.len() > maximum {
+            return None;
+        }
+        *cell = token;
+        left = end;
+        right = end;
+        rest = rest[token.len()..].trim_ascii_start();
+    }
+    rest.is_empty().then_some(cells)
 }
 
-/// Parses one OSOILM county mesonet row from its fixed columns.
+/// Read the county measurements, including both precipitation columns.
 fn parse_meson_row(line: &str, width: usize) -> Option<MesonetObservation> {
-    // Align the measurements with their column labels.
+    // The station label can contain spaces and numbers.
     let (location, line) = station_fields(line, width)?;
-    // The wider humidity column moves all subsequent fields one byte right.
-    let shift = ilm_weather_shift(line);
+    // Parse each printed column once, retaining blanks.
+    let [
+        time,
+        temp,
+        dew,
+        humidity,
+        direction,
+        speed,
+        gust,
+        pressure,
+        hourly,
+        daily,
+    ] = weather_fields(line)?;
     Some(MesonetObservation {
         location: location.to_owned(),
-        time: optional_text(field(line, 0, Some(5))),
-        air_temperature: optional_i32(field(line, 5, Some(10)))?,
-        dew_point: optional_i32(field(line, 10, Some(15)))?,
-        relative_humidity: optional_u8(field(line, 15, Some(20)))?,
-        wind_direction: optional_u16(field(line, 20 + shift, Some(25 + shift)))?,
-        wind_speed_mph: optional_u16(field(line, 25 + shift, Some(30 + shift)))?,
-        wind_gust_mph: optional_u16(field(line, 30 + shift, Some(35 + shift)))?,
-        pressure: optional_f64(field(line, 35 + shift, Some(43 + shift)))?,
-        one_hour_precipitation: optional_f64(field(line, 43 + shift, Some(50 + shift)))?,
-        daily_precipitation: optional_f64(field(line, 50 + shift, None))?,
+        time: optional_text(time),
+        air_temperature: optional_i32(temp)?,
+        dew_point: optional_i32(dew)?,
+        relative_humidity: optional_u8(humidity)?,
+        wind_direction: optional_u16(direction)?,
+        wind_speed_mph: optional_u16(speed)?,
+        wind_gust_mph: optional_u16(gust)?,
+        pressure: optional_f64(pressure)?,
+        one_hour_precipitation: optional_f64(hourly)?,
+        daily_precipitation: optional_f64(daily)?,
     })
 }
 
-/// Parses one OSOILM marine row using the shared station column layout.
+/// Read the marine measurements through the pressure column.
 fn parse_marine_row(line: &str, width: usize) -> Option<MarineObservation> {
-    // Align the measurements with their column labels.
-    let (location, line) = station_fields(line, width)?;
-    // The wider humidity column moves all subsequent fields one byte right.
-    let shift = ilm_weather_shift(line);
+    // Use the same column alignment as the county rows above this section.
+    let row = parse_meson_row(line, width)?;
     Some(MarineObservation {
-        location: location.to_owned(),
-        time: optional_text(field(line, 0, Some(5))),
-        air_temperature: optional_i32(field(line, 5, Some(10)))?,
-        dew_point: optional_i32(field(line, 10, Some(15)))?,
-        relative_humidity: optional_u8(field(line, 15, Some(20)))?,
-        wind_direction: optional_u16(field(line, 20 + shift, Some(25 + shift)))?,
-        wind_speed_mph: optional_u16(field(line, 25 + shift, Some(30 + shift)))?,
-        wind_gust_mph: optional_u16(field(line, 30 + shift, Some(35 + shift)))?,
-        pressure: optional_f64(field(line, 35 + shift, Some(43 + shift)))?,
+        location: row.location,
+        time: row.time,
+        air_temperature: row.air_temperature,
+        dew_point: row.dew_point,
+        relative_humidity: row.relative_humidity,
+        wind_direction: row.wind_direction,
+        wind_speed_mph: row.wind_speed_mph,
+        wind_gust_mph: row.wind_gust_mph,
+        pressure: row.pressure,
     })
 }
 
@@ -1249,6 +1294,52 @@ $$
         // Public pipeline test input uses the normal AFOS envelope.
         let source = format!("{body}\n");
         enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn weather_columns_expand_with_wind_width_and_keep_blank_slots() {
+        let mesonet = super::parse_meson_row(
+            "SAMPLE                            0650   35   35    99   120     0     1   29.97   0.00   0.25", 34,
+        ).expect("wider wind columns");
+        assert_eq!(
+            (
+                mesonet.wind_direction,
+                mesonet.wind_speed_mph,
+                mesonet.wind_gust_mph
+            ),
+            (Some(120), Some(0), Some(1))
+        );
+        assert_eq!(
+            (
+                mesonet.pressure,
+                mesonet.one_hour_precipitation,
+                mesonet.daily_precipitation
+            ),
+            (Some(29.97), Some(0.0), Some(0.25))
+        );
+        let buoy = super::parse_marine_row(
+            "STATION A                         0600   38   MM    95   300   113   149",
+            34,
+        )
+        .expect("three-digit readings");
+        assert_eq!(
+            (buoy.wind_speed_mph, buoy.wind_gust_mph, buoy.pressure),
+            (Some(113), Some(149), None)
+        );
+        let blank=super::parse_meson_row(
+            "STATION B                         0618   32   MM   100   290           0      MM         12.00",34,
+        ).expect("missing speed and hourly precipitation");
+        assert_eq!(
+            (
+                blank.wind_speed_mph,
+                blank.wind_gust_mph,
+                blank.pressure,
+                blank.one_hour_precipitation,
+                blank.daily_precipitation
+            ),
+            (None, Some(0), None, None, Some(12.0))
+        );
+        assert!(super::parse_marine_row("ABCD   0600   38   MM    95   300   113149", 7).is_none());
     }
 
     #[test]

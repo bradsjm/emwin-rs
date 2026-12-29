@@ -87,8 +87,10 @@ pub struct ShefObservation {
 struct TimeState {
     /// Current calendar date when the header date was valid.
     date: Option<NaiveDate>,
-    /// Current observation time; defaults to 12:00 UTC per SHEF rules.
-    time: NaiveTime,
+    /// None denotes 2400 at the end of the stated day.
+    time: Option<NaiveTime>,
+    /// Seconds, minutes and hours from the explicit series anchor.
+    series_elapsed: Duration,
     /// Explicit time zone designator; absence defaults to UTC.
     zone: Option<String>,
     /// Explicit units code (`E` or `S`) when changed by `DU`.
@@ -100,25 +102,61 @@ struct TimeState {
     /// Latest time control token for raw time preservation.
     time_text: String,
     /// A relative control shifts observations, not the explicit clock for the next control.
-    relative: Option<(Duration, String)>,
+    relative: Option<(ShefInterval, String)>,
     // Creation time does not shift a station's observation series.
     creation_control: Option<String>,
 }
 
 impl TimeState {
-    /// Builds default state with the SHEF UTC 12:00 time default.
-    fn new(date_token: &str, date: Option<NaiveDate>, zone: Option<String>) -> Self {
-        Self {
+    /// Validate the common date, zone and creation controls once per statement.
+    fn from_header(
+        date_token: &str,
+        zone: Option<String>,
+        data: &str,
+        reference_time: DateTime<Utc>,
+        raw_line: &str,
+        issues: &mut Vec<ProductParseIssue>,
+    ) -> Self {
+        // MMDD may need adjustment from a later DC creation control.
+        let date = parse_date_token(date_token, reference_time);
+        if date.is_none() {
+            issues.push(shef_issue(
+                "invalid_shef_date",
+                format!("could not parse SHEF date `{date_token}`"),
+                raw_line,
+            ));
+        }
+        // A missing zone means UTC; a missing local hour means end of day.
+        let minutes = zone_minutes(zone.as_deref().unwrap_or("Z"));
+        if minutes.is_none() {
+            issues.push(shef_issue(
+                "unsupported_shef_time_zone",
+                format!(
+                    "SHEF time zone `{}` is not converted to UTC",
+                    zone.as_deref().unwrap_or_default()
+                ),
+                raw_line,
+            ));
+        }
+        // Keep the printed tokens even if an absolute time is unavailable.
+        let mut state = Self {
             date,
-            time: NaiveTime::from_hms_opt(12, 0, 0).expect("valid SHEF default time"),
+            time: if minutes == Some(0) {
+                NaiveTime::from_hms_opt(12, 0, 0)
+            } else {
+                None
+            },
             zone,
+            series_elapsed: Duration::zero(),
             units_code: None,
             qualifier: None,
-            raw_date: date_token.to_string(),
+            raw_date: date_token.to_ascii_uppercase(),
             time_text: String::new(),
             relative: None,
             creation_control: None,
-        }
+        };
+        resolve_creation(&mut state, data, reference_time, raw_line, issues);
+        state
     }
 
     /// Returns the source time description in stable token order.
@@ -136,32 +174,90 @@ impl TimeState {
         parts.join(" ")
     }
 
-    /// Apply the source offset only after local date and clock controls.
+    /// Translate the local date and clock under SHEF §§4.4.1 and 5.2.6.
     fn observed_at(&self) -> Option<String> {
-        // Converting last also preserves local midnight rollover.
-        let mut local = NaiveDateTime::new(self.date?, self.time);
-        if let Some((delta, _)) = self.relative {
-            local = local.checked_add_signed(delta)?;
+        // Midnight at the end of the stated date is distinct from 0000.
+        let mut local = self.local_time()?;
+        // Subdaily intervals count elapsed time even during a clock change.
+        let mut elapsed = self.series_elapsed;
+        if let Some((interval, _)) = &self.relative {
+            // A daily offset preserves the wall clock rather than the elapsed hours.
+            let delta = interval.delta(1)?;
+            if interval.unit == 'D' {
+                local = local.checked_add_signed(delta)?;
+            } else {
+                elapsed = elapsed.checked_add(&delta)?;
+            }
+        }
+        // Only single-letter regional designators observe seasonal changes.
+        let zone = self.zone.as_deref().unwrap_or("Z");
+        // Table 8 gives the adjustment to add when translating a local time to UTC.
+        let mut minutes = zone_minutes(zone)?;
+        if zone.len() == 1 && !matches!(zone, "Z" | "J" | "H") && daylight_time(local)? {
+            minutes -= 60;
         }
         Some(
             local
-                .checked_add_signed(self.utc_adjustment()?)?
+                .checked_add_signed(Duration::minutes(minutes))?
+                .checked_add_signed(elapsed)?
                 .and_utc()
                 .to_rfc3339(),
         )
     }
 
-    /// Hawaii observes UTC minus ten hours year-round.
-    fn utc_adjustment(&self) -> Option<Duration> {
-        match self.zone.as_deref().unwrap_or("Z") {
-            "Z" | "UTC" | "GMT" => Some(Duration::zero()),
-            "H" | "HS" => Some(Duration::hours(10)),
-            _ => None,
+    /// Defer the 2400 rollover so an explicit clock can replace the default.
+    fn local_time(&self) -> Option<NaiveDateTime> {
+        match self.time {
+            Some(time) => Some(self.date?.and_time(time)),
+            None => self.date?.succ_opt()?.and_hms_opt(0, 0, 0),
         }
     }
 }
 
-/// Parsed `.E` interval specification.
+/// Return minutes to UTC for Table 8 designators, before seasonal adjustments.
+fn zone_minutes(zone: &str) -> Option<i64> {
+    Some(match zone {
+        "Z" | "UTC" | "GMT" => 0,
+        "J" => -480,
+        "N" => 210,
+        "NS" => 150,
+        "AD" => 180,
+        "A" | "AS" | "ED" => 240,
+        "E" | "ES" | "CD" => 300,
+        "C" | "CS" | "MD" => 360,
+        "M" | "MS" | "PD" | "YD" => 420,
+        "P" | "PS" | "Y" | "YS" | "LD" => 480,
+        "L" | "LS" | "BD" => 540,
+        "B" | "BS" | "H" | "HS" => 600,
+        _ => return None,
+    })
+}
+
+/// Apply SHEF's transition-hour convention rather than the host time zone.
+fn daylight_time(local: NaiveDateTime) -> Option<bool> {
+    // The historical Sunday rules changed in 1987 and 2007 (SHEF §5.2.3).
+    let year = local.year();
+    // Use the first Sunday of the next month to find a final Sunday.
+    let sunday =
+        |month, nth| NaiveDate::from_weekday_of_month_opt(year, month, chrono::Weekday::Sun, nth);
+    // Earlier years include exceptional start dates outside these rules.
+    let (start, end) = match year {
+        ..1976 => return None,
+        1976..1987 => (
+            sunday(5, 1)? - Duration::weeks(1),
+            sunday(11, 1)? - Duration::weeks(1),
+        ),
+        1987..2007 => (sunday(4, 1)?, sunday(11, 1)? - Duration::weeks(1)),
+        _ => (sunday(3, 2)?, sunday(11, 1)?),
+    };
+    // 0200 uses the outgoing offset. Spring clocks resume after 0300.
+    if local > start.and_hms_opt(2, 0, 0)? && local <= start.and_hms_opt(3, 0, 0)? {
+        return None;
+    }
+    Some(local > start.and_hms_opt(3, 0, 0)? && local <= end.and_hms_opt(2, 0, 0)?)
+}
+
+/// A relative date control or series interval in the units sent by the observer.
 #[derive(Debug, Clone, Copy)]
 struct ShefInterval {
     /// Interval unit letter: seconds, minutes, hours, or days.
@@ -277,8 +373,8 @@ pub(crate) fn parse_shef_bulletin(
             }
             FormatParse::Supported(ShefFormat::B) => {
                 let header_line = trimmed;
-                let (parameters, _header_state) =
-                    parse_b_header(header_line, reference_time, &mut issues);
+                // The header captures the clock separately for each parameter.
+                let parameters = parse_b_header(header_line, reference_time, &mut issues);
                 index += 1;
                 let mut terminated = false;
                 while index < lines.len() {
@@ -442,27 +538,17 @@ fn parse_a_statement(
         ));
         return;
     }
-    let date = parse_date_token(date_token, reference_time);
-    if date.is_none() {
-        issues.push(shef_issue(
-            "invalid_shef_date",
-            format!("could not parse SHEF date `{date_token}`"),
-            raw_line,
-        ));
-    }
+    // The zone precedes controls in every supported format.
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
-    let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    resolve_creation(&mut state, data_string, reference_time, raw_line, issues);
-    if state.utc_adjustment().is_none() {
-        issues.push(shef_issue(
-            "unsupported_shef_time_zone",
-            format!(
-                "SHEF time zone `{}` is not converted to UTC",
-                state.zone.as_deref().unwrap_or_default()
-            ),
-            raw_line,
-        ));
-    }
+    // Each statement starts with its own observation clock.
+    let mut state = TimeState::from_header(
+        date_token,
+        zone,
+        data_string,
+        reference_time,
+        raw_line,
+        issues,
+    );
     if data_string.trim().is_empty() {
         issues.push(shef_issue(
             "invalid_shef_statement",
@@ -531,7 +617,8 @@ fn parse_a_statement(
             match parse_shef_value(raw_value, &parameter, state.qualifier.as_deref()) {
                 Ok((value, raw_value, qualifier)) => {
                     observations.push(build_observation(
-                        &station, format, &state, &parameter, value, raw_value, qualifier, raw_line,
+                        &station, format, &state, &parameter, value, raw_value, qualifier,
+                        raw_line, issues,
                     ));
                 }
                 Err(message) => issues.push(shef_issue(
@@ -592,27 +679,17 @@ fn parse_e_statement(
         ));
         return;
     }
-    let date = parse_date_token(date_token, reference_time);
-    if date.is_none() {
-        issues.push(shef_issue(
-            "invalid_shef_date",
-            format!("could not parse SHEF date `{date_token}`"),
-            raw_line,
-        ));
-    }
+    // The zone precedes controls in every supported format.
     let (zone, data_string) = extract_optional_zone(rest.trim_start());
-    let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    resolve_creation(&mut state, data_string, reference_time, raw_line, issues);
-    if state.utc_adjustment().is_none() {
-        issues.push(shef_issue(
-            "unsupported_shef_time_zone",
-            format!(
-                "SHEF time zone `{}` is not converted to UTC",
-                state.zone.as_deref().unwrap_or_default()
-            ),
-            raw_line,
-        ));
-    }
+    // Each statement starts with its own observation clock.
+    let mut state = TimeState::from_header(
+        date_token,
+        zone,
+        data_string,
+        reference_time,
+        raw_line,
+        issues,
+    );
     if data_string.trim().is_empty() {
         issues.push(shef_issue(
             "invalid_shef_statement",
@@ -703,6 +780,7 @@ fn parse_e_statement(
                             raw_value,
                             qualifier,
                             source,
+                            issues,
                         ));
                     }
                     Err(message) => issues.push(shef_issue(
@@ -765,16 +843,16 @@ fn parse_e_statement(
     }
 }
 
-/// Parses a `.B` header and returns parameter snapshots plus final header state.
+/// Parse the parameter snapshots in one `.B` header.
 fn parse_b_header(
     line: &str,
     reference_time: DateTime<Utc>,
     issues: &mut Vec<ProductParseIssue>,
-) -> (Vec<ParamSpec>, TimeState) {
+) -> Vec<ParamSpec> {
     let raw_line = line.trim();
     let code_part = raw_line.split(':').next().unwrap_or("").trim();
     let Some(rest) = strip_statement_prefix(code_part, b'B') else {
-        return (Vec::new(), TimeState::new("", None, None));
+        return Vec::new();
     };
     let (source_token, rest) = split_token(rest.trim_start());
     let source = source_token.to_ascii_uppercase();
@@ -784,7 +862,7 @@ fn parse_b_header(
             "SHEF `.B` header has an invalid message source identifier",
             raw_line,
         ));
-        return (Vec::new(), TimeState::new("", None, None));
+        return Vec::new();
     }
     let (date_token, rest) = split_token(rest);
     if date_token.is_empty() {
@@ -793,29 +871,19 @@ fn parse_b_header(
             "SHEF `.B` header is missing the date field",
             raw_line,
         ));
-        return (Vec::new(), TimeState::new("", None, None));
+        return Vec::new();
     }
-    let date = parse_date_token(date_token, reference_time);
-    if date.is_none() {
-        issues.push(shef_issue(
-            "invalid_shef_date",
-            format!("could not parse SHEF date `{date_token}`"),
-            raw_line,
-        ));
-    }
+    // The zone precedes controls in every supported format.
     let (zone, control_string) = extract_optional_zone(rest.trim_start());
-    let mut state = TimeState::new(&date_token.to_ascii_uppercase(), date, zone);
-    resolve_creation(&mut state, control_string, reference_time, raw_line, issues);
-    if state.utc_adjustment().is_none() {
-        issues.push(shef_issue(
-            "unsupported_shef_time_zone",
-            format!(
-                "SHEF time zone `{}` is not converted to UTC",
-                state.zone.as_deref().unwrap_or_default()
-            ),
-            raw_line,
-        ));
-    }
+    // Each statement starts with its own observation clock.
+    let mut state = TimeState::from_header(
+        date_token,
+        zone,
+        control_string,
+        reference_time,
+        raw_line,
+        issues,
+    );
     let mut parameters = Vec::new();
     if control_string.trim().is_empty() {
         issues.push(shef_issue(
@@ -823,7 +891,7 @@ fn parse_b_header(
             "SHEF `.B` header is missing parameter codes",
             raw_line,
         ));
-        return (parameters, state);
+        return parameters;
     }
     for element in control_string.split('/') {
         // Some Hawaii headers separate the DH designator and its hour with whitespace.
@@ -873,7 +941,7 @@ fn parse_b_header(
             raw_line,
         ));
     }
-    (parameters, state)
+    parameters
 }
 
 /// Parses one `.B` body line, including packed comma-separated groups.
@@ -981,6 +1049,7 @@ fn parse_b_group(
             raw_value,
             qualifier,
             raw_line,
+            issues,
         ));
     }
     Ok(())
@@ -997,13 +1066,30 @@ fn build_observation(
     raw_value: &str,
     qualifier: Option<String>,
     raw_line: &str,
+    issues: &mut Vec<ProductParseIssue>,
 ) -> ShefObservation {
+    // Invalid dates and unknown zones already carry a header diagnostic.
+    let observed_at = state.observed_at();
+    if observed_at.is_none()
+        && state.date.is_some()
+        && zone_minutes(state.zone.as_deref().unwrap_or("Z")).is_some()
+        && !issues.last().is_some_and(|issue| {
+            issue.code == "invalid_shef_time_element"
+                && issue.line.as_deref() == Some(raw_line.trim())
+        })
+    {
+        issues.push(shef_issue(
+            "invalid_shef_time_element",
+            "Cannot resolve observation time in the reported time zone.",
+            raw_line,
+        ));
+    }
     let physical_element = parameter.get(..2).unwrap_or(parameter).to_string();
     let effective_units_code = state.units_code.clone();
     ShefObservation {
         station: station.to_string(),
         format,
-        observed_at: state.observed_at(),
+        observed_at,
         creation_control: state.creation_control.clone(),
         raw_time: state.raw_time(),
         time_zone: state.zone.clone(),
@@ -1194,28 +1280,19 @@ fn apply_relative(rest: &str, state: &mut TimeState) -> Result<(), String> {
     let amount = amount_text
         .parse::<i64>()
         .map_err(|_| format!("invalid SHEF relative date amount `{rest}`"))?;
-    let seconds = match unit {
-        'S' => amount,
-        'N' => amount
-            .checked_mul(60)
-            .ok_or_else(|| "SHEF relative date overflow".to_string())?,
-        'H' => amount
-            .checked_mul(3600)
-            .ok_or_else(|| "SHEF relative date overflow".to_string())?,
-        'D' => amount
-            .checked_mul(86_400)
-            .ok_or_else(|| "SHEF relative date overflow".to_string())?,
-        _ => return Err(format!("unsupported SHEF relative date unit `{unit}`")),
-    };
-    let date = state
-        .date
-        .ok_or_else(|| "SHEF relative date element has no base date".to_string())?;
-    // Validate the replacement before committing it, including at calendar boundaries.
-    let delta = Duration::try_seconds(seconds).ok_or("SHEF relative date overflow")?;
-    NaiveDateTime::new(date, state.time)
+    if !matches!(unit, 'S' | 'N' | 'H' | 'D') {
+        return Err(format!("unsupported SHEF relative date unit `{unit}`"));
+    }
+    // Keep the unit so that 24 elapsed hours are not mistaken for a calendar day.
+    let interval = ShefInterval { unit, amount };
+    // Validate replacement before discarding the previous relative control.
+    let delta = interval.delta(1).ok_or("SHEF relative date overflow")?;
+    state
+        .local_time()
+        .ok_or("SHEF relative date element has no base date")?
         .checked_add_signed(delta)
         .ok_or("SHEF relative date overflow")?;
-    state.relative = Some((delta, format!("DR{rest}")));
+    state.relative = Some((interval, format!("DR{rest}")));
     Ok(())
 }
 
@@ -1227,31 +1304,22 @@ impl TimeState {
         minute: Option<u32>,
         second: Option<u32>,
     ) -> Result<(), String> {
-        let hour = hour.unwrap_or_else(|| self.time.hour());
-        let minute = minute.unwrap_or_else(|| self.time.minute());
-        let second = second.unwrap_or_else(|| self.time.second());
-        self.time = NaiveTime::from_hms_opt(hour, minute, second)
-            .ok_or_else(|| "invalid SHEF observation time".to_string())?;
-        Ok(())
+        self.set_clock(
+            hour.unwrap_or_else(|| self.time.map_or(24, |time| time.hour())),
+            minute.unwrap_or_else(|| self.time.map_or(0, |time| time.minute())),
+            second.unwrap_or_else(|| self.time.map_or(0, |time| time.second())),
+        )
     }
 
-    /// Applies an hour/minute/second clock and handles the SHEF `24:00` form.
+    /// Preserve the source date when the clock denotes end of day.
     fn set_clock(&mut self, hour: u32, minute: u32, second: u32) -> Result<(), String> {
-        if hour == 24 {
-            if minute != 0 || second != 0 {
-                return Err("invalid SHEF observation time".to_string());
-            }
-            self.time = NaiveTime::from_hms_opt(0, 0, 0).expect("valid midnight");
-            if let Some(date) = self.date {
-                self.date = Some(
-                    date.checked_add_signed(Duration::days(1))
-                        .ok_or_else(|| "SHEF observation date overflow".to_string())?,
-                );
-            }
-            return Ok(());
-        }
-        self.time = NaiveTime::from_hms_opt(hour, minute, second)
-            .ok_or_else(|| "invalid SHEF observation time".to_string())?;
+        self.time = match (hour, minute, second) {
+            (24, 0, 0) => None,
+            _ => Some(
+                NaiveTime::from_hms_opt(hour, minute, second)
+                    .ok_or_else(|| "invalid SHEF observation time".to_string())?,
+            ),
+        };
         Ok(())
     }
 }
@@ -1284,13 +1352,17 @@ fn parse_interval(token: &str) -> Result<ShefInterval, String> {
 /// Copies a base state and applies a series offset for one `.E` value.
 fn state_with_offset(base: &TimeState, interval: ShefInterval, index: usize) -> Option<TimeState> {
     // Keep a missing base date unresolved on every observation.
+    // A series is always measured from its anchor, not the preceding row.
     let mut next = base.clone();
     if let Some(date) = base.date {
-        // Use checked arithmetic for large or negative intervals.
-        let shifted =
-            NaiveDateTime::new(date, base.time).checked_add_signed(interval.delta(index)?)?;
-        next.date = Some(shifted.date());
-        next.time = shifted.time();
+        // Validate signed arithmetic even when the zone cannot be resolved.
+        let delta = interval.delta(index)?;
+        if interval.unit == 'D' {
+            next.date = Some(date.checked_add_signed(delta)?);
+        } else {
+            base.local_time()?.checked_add_signed(delta)?;
+            next.series_elapsed = delta;
+        }
     }
     Some(next)
 }
@@ -1409,31 +1481,9 @@ fn extract_optional_zone(rest: &str) -> (Option<String>, &str) {
 
 /// Recognizes SHEF time zone designators without confusing parameter codes.
 fn is_time_zone_token(token: &str) -> bool {
-    let upper = token.to_ascii_uppercase();
-    if upper.len() == 1 && upper.as_bytes()[0].is_ascii_alphabetic() {
-        return true;
-    }
-    matches!(
-        upper.as_str(),
-        "AD" | "AS"
-            | "ED"
-            | "ES"
-            | "CD"
-            | "CS"
-            | "MD"
-            | "MS"
-            | "PD"
-            | "PS"
-            | "YD"
-            | "YS"
-            | "HS"
-            | "LD"
-            | "LS"
-            | "BD"
-            | "BS"
-            | "UTC"
-            | "GMT"
-    )
+    // Unknown one-letter zones are retained for the unsupported-zone diagnostic.
+    (token.len() == 1 && token.as_bytes()[0].is_ascii_alphabetic())
+        || zone_minutes(&token.to_ascii_uppercase()).is_some()
 }
 
 /// Checks whether an element starts with a SHEF date or control designator.
@@ -1904,13 +1954,12 @@ MTTK1 +/2.75 :MANHATTAN, KS
             .find(|observation| observation.station == "MTTK1" && observation.parameter == "HG")
             .expect("MTTK1 stage");
         assert_eq!(mtt.value, ShefValue::Missing);
-        assert_eq!(lvn.observed_at, None);
-        assert_eq!(lvn.time_zone.as_deref(), Some("C"));
-        assert!(
-            issues
-                .iter()
-                .any(|issue| issue.code == "unsupported_shef_time_zone")
+        assert_eq!(
+            lvn.observed_at.as_deref(),
+            Some("2026-10-10T13:00:00+00:00")
         );
+        assert_eq!(lvn.time_zone.as_deref(), Some("C"));
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
@@ -1924,11 +1973,11 @@ BIST2 0.25, BNFT2 0.08
         let bulletin = bulletin.expect("SHEF bulletin");
         assert_eq!(bulletin.observations.len(), 2);
         assert_eq!(bulletin.observations[1].station, "BNFT2");
-        assert!(
-            issues
-                .iter()
-                .any(|issue| issue.code == "unsupported_shef_time_zone")
+        assert_eq!(
+            bulletin.observations[1].observed_at.as_deref(),
+            Some("2027-03-01T14:00:00+00:00")
         );
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]
@@ -1954,24 +2003,94 @@ BIST2 0.25, BNFT2 0.08
     }
 
     #[test]
-    fn preserves_unknown_timestamp_for_local_time_zone() {
-        let text = ".A EGTM7 1120 C DH08/HG 5.75/QR 5.97/PP 2.15\n";
+    fn local_zone_defaults_roll_over_only_without_a_clock_override() {
+        let text = ".A STN 20261231 C HG 1/DH07/HG 2/DH24/HG 3/DH00/HG 4
+.A STN 20261231 HG 5
+.A STN 20261231 M DM010204/HG 6";
         let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
-        let bulletin = bulletin.expect("SHEF bulletin");
-        assert_eq!(bulletin.observations.len(), 3);
-        assert!(
-            bulletin
-                .observations
-                .iter()
-                .all(|observation| observation.observed_at.is_none())
+        assert!(issues.is_empty(), "{issues:?}");
+        let rows = bulletin.expect("six readings").observations;
+        assert_eq!(
+            rows.iter()
+                .map(|o| o.observed_at.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "2027-01-01T06:00:00+00:00",
+                "2026-12-31T13:00:00+00:00",
+                "2027-01-01T06:00:00+00:00",
+                "2026-12-31T06:00:00+00:00",
+                "2026-12-31T12:00:00+00:00",
+                // DM replaces the month and day, not the header year.
+                "2026-01-02T11:00:00+00:00"
+            ]
         );
-        assert_eq!(bulletin.observations[0].time_zone.as_deref(), Some("C"));
-        assert_eq!(bulletin.observations[0].station, "EGTM7");
-        assert!(
-            issues
-                .iter()
-                .any(|issue| issue.code == "unsupported_shef_time_zone")
+    }
+
+    #[test]
+    fn local_zone_transition_rules_distinguish_calendar_and_elapsed_time() {
+        let text = ".E STN 20260308 E DH01/HG/DIH1/1/2/3
+.B TOP 20261031 C DH08/HG/DRH+24/HG/DRD+1/HG
+STN1 1/2/3
+.END
+.A STN 20261101 E DH0130/HG 1/DH02/HG 2/DRH+1/HG 3/DH0201/HG 4
+.E STN 20260307 M DH09/HG/DID1/1/2";
+        let (bulletin, issues) = parse_shef_bulletin(text, reference_time());
+        assert!(issues.is_empty(), "{issues:?}");
+        let rows = bulletin.expect("transition observations").observations;
+        assert_eq!(
+            rows.iter()
+                .map(|o| o.observed_at.as_deref().unwrap())
+                .collect::<Vec<_>>(),
+            [
+                "2026-03-08T06:00:00+00:00",
+                "2026-03-08T07:00:00+00:00",
+                "2026-03-08T08:00:00+00:00",
+                "2026-10-31T13:00:00+00:00",
+                "2026-11-01T13:00:00+00:00",
+                "2026-11-01T14:00:00+00:00",
+                "2026-11-01T05:30:00+00:00",
+                "2026-11-01T06:00:00+00:00",
+                "2026-11-01T07:00:00+00:00",
+                "2026-11-01T07:01:00+00:00",
+                "2026-03-07T16:00:00+00:00",
+                "2026-03-08T15:00:00+00:00"
+            ]
         );
+    }
+
+    #[test]
+    fn local_zone_transition_gap_keeps_the_value_but_not_an_invented_utc_time() {
+        for (clock, utc) in [
+            ("0200", Some("2026-03-08T08:00:00+00:00")),
+            ("0201", None),
+            ("0300", None),
+            ("0301", Some("2026-03-08T08:01:00+00:00")),
+        ] {
+            let text = format!(".A STN 20260308 C DH{clock}/HG 1/PP 3");
+            let (bulletin, issues) = parse_shef_bulletin(&text, reference_time());
+            let rows = bulletin.expect("preserve values").observations;
+            assert_eq!(rows.len(), 2);
+            assert!(
+                rows.iter().all(|o| o.observed_at.as_deref() == utc),
+                "{clock}"
+            );
+            assert_eq!(issues.len(), usize::from(utc.is_none()));
+            assert!(issues.iter().all(|i| i.code == "invalid_shef_time_element"));
+        }
+    }
+
+    #[test]
+    fn unsupported_zone_keeps_values_and_diagnostic() {
+        let (bulletin, issues) =
+            parse_shef_bulletin(".A STN 1120 X DH08/HG 5.75/PP 2.15", reference_time());
+        let rows = bulletin.expect("unknown zone").observations;
+        assert_eq!(rows.len(), 2);
+        assert!(
+            rows.iter()
+                .all(|o| o.observed_at.is_none() && o.time_zone.as_deref() == Some("X"))
+        );
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "unsupported_shef_time_zone");
     }
 
     #[test]
@@ -2028,7 +2147,10 @@ STN1 6.5
         assert_eq!(bulletin.observations.len(), 2);
         for observation in &bulletin.observations {
             assert_eq!(observation.time_zone.as_deref(), Some("AD"));
-            assert!(observation.observed_at.is_none());
+            assert_eq!(
+                observation.observed_at.as_deref(),
+                Some("2027-01-15T11:00:00+00:00")
+            );
             assert_eq!(observation.raw_time, "0115 AD DH08");
         }
         assert_eq!(bulletin.observations[0].parameter, "HG");
@@ -2042,19 +2164,7 @@ STN1 6.5
             bulletin.observations[1].value,
             ShefValue::Measured { value: 6.5 }
         );
-        assert_eq!(
-            issues
-                .iter()
-                .filter(|issue| issue.code == "unsupported_shef_time_zone")
-                .count(),
-            2
-        );
-        assert!(
-            issues
-                .iter()
-                .all(|issue| issue.code == "unsupported_shef_time_zone"),
-            "unexpected issues: {issues:?}"
-        );
+        assert!(issues.is_empty(), "{issues:?}");
     }
 
     #[test]

@@ -149,7 +149,7 @@ impl UgcSection {
                     // Never use the replacement zone's location for a retired identifier.
                     let mut area = build_area(&code, Some(lookup));
                     if area.name.is_none() && !fire_weather && code.geoclass == UgcClass::Zone {
-                        area.name = crate::data::retired_zone_name(&code.state, code.number);
+                        area.name = crate::data::supplemental_zone_name(&code.state, code.number);
                     }
                     bucket.entry(code.state).or_insert_with(Vec::new).push(area);
                 }
@@ -779,6 +779,39 @@ DISCUSSION FOR SAN BERNARDINO ECC DISPATCH
 
     fn test_valid_time() -> DateTime<Utc> {
         Utc.with_ymd_and_hms(2025, 3, 5, 12, 0, 0).unwrap()
+    }
+
+    #[test]
+    fn coastal_wildcard_and_dispatch_names_have_no_synthetic_points() {
+        let sections = parse_ugc_sections(
+            "FLZ000-GAZ000-SCZ000-CWZ000-240000-\nECC001-002-102-003-006-099-300615-",
+            test_valid_time(),
+        );
+        let coast = &sections[0].zones["CW"][0];
+        assert_eq!(
+            (coast.id, coast.name, coast.lat, coast.lon),
+            (0, Some("Coastal Waters"), None, None)
+        );
+        let areas = &sections[1].dispatch_areas["EC"];
+        assert_eq!(
+            areas
+                .iter()
+                .map(|area| (area.id, area.name))
+                .collect::<Vec<_>>(),
+            [
+                (1, Some("Fortuna")),
+                (2, Some("West Yreka")),
+                (102, Some("East Yreka")),
+                (3, Some("Alturas")),
+                (6, Some("Howard Forest")),
+                (99, None)
+            ]
+        );
+        assert!(
+            areas
+                .iter()
+                .all(|area| area.lat.is_none() && area.lon.is_none())
+        );
     }
 
     #[test]

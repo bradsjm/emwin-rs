@@ -112,11 +112,13 @@ fn partial_hdob_separates_issue_counts_from_product_counts() {
 #[test]
 fn exact_routing_and_malformed_recon_are_distinct() {
     for text in [RECCO, HDOB] {
-        let relay = text.replace("KNHC", "KWBC");
-        assert_eq!(
-            enrich_product("R.TXT", relay.as_bytes()).parsed,
-            enrich_product("R.TXT", text.as_bytes()).parsed
-        );
+        for center in ["KWBC", "KBIX"] {
+            let relay = text.replace("KNHC", center);
+            assert_eq!(
+                enrich_product("R.TXT", relay.as_bytes()).parsed,
+                enrich_product("R.TXT", text.as_bytes()).parsed
+            );
+        }
     }
     for text in [
         RECCO.replace("KNHC", "KZZZ"),

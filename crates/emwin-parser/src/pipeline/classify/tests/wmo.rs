@@ -64,6 +64,39 @@ fn wmo_taf_strategy_returns_taf_candidate() {
 }
 
 #[test]
+fn area_forecast_narrative_does_not_consume_the_first_appended_taf() {
+    let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
+        "R.TXT",
+        b"FAKU40 NFFN 291400\nISLAND AREA FORECAST VALID FROM 291600 UTC\nCLOUD: FEW-SCT CU 015-030.\nTAF NCPY 282323Z 2900/2912 07007KT 9999 FEW015=\nTAF NCMH 282324Z NIL=\n",
+    ));
+    let ClassificationCandidate::Taf(candidate) = classify(&envelope) else {
+        panic!("expected appended forecasts");
+    };
+    assert!(candidate.issues.is_empty());
+    assert_eq!(candidate.bulletin.station, "NCPY");
+    assert_eq!(candidate.bulletin.issue_time, "282323Z");
+    assert_eq!(candidate.bulletin.valid_to.as_deref(), Some("2912"));
+    assert_eq!(candidate.bulletin.reports.len(), 2);
+    assert_eq!(candidate.bulletin.reports[1].station, "NCMH");
+    assert!(candidate.bulletin.reports[1].nil);
+}
+
+#[test]
+fn area_forecast_keeps_first_taf_failure_and_amendment() {
+    let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
+        "R.TXT",
+        b"FAXX41 KWBC 291500\nCLOUD: FEW\nTAF AMD\nKABC BAD=\nKDEF 291515Z NIL=\n",
+    ));
+    let ClassificationCandidate::Taf(candidate) = classify(&envelope) else {
+        panic!("expected surviving forecast");
+    };
+    assert_eq!(candidate.issues.len(), 1);
+    assert_eq!(candidate.issues[0].code, "invalid_taf_report");
+    assert_eq!(candidate.bulletin.station, "KDEF");
+    assert!(candidate.bulletin.amendment);
+}
+
+#[test]
 fn wmo_multipart_taf_routes_to_explicit_unsupported_family() {
     let envelope = ParsedEnvelope::build(NormalizedInput::from_input(
         "TAFMD1.TXT",

@@ -28,14 +28,14 @@ use super::text::{
     looks_like_surface_observation_bulletin, looks_like_taf_wmo_bulletin,
 };
 
-/// Accept Atlantic reconnaissance products from the center and its national relay.
+/// Accept the Atlantic reconnaissance centers and relay specified by the National Hurricane Operations Plan.
 pub(super) fn classify_recon(
     context: &WmoClassificationContext<'_>,
 ) -> Option<ClassificationCandidate> {
     classify_supported_wmo(
         context,
         |c| {
-            matches!(c.header.cccc.as_str(), "KNHC" | "KWBC")
+            matches!(c.header.cccc.as_str(), "KNHC" | "KBIX" | "KWBC")
                 && matches!(c.header.ttaaii.as_str(), "URNT15" | "URNT10")
         },
         &SupportedFamilySpec {
@@ -237,8 +237,19 @@ pub(super) fn classify_wmo_taf(
         |context| looks_like_taf_wmo_bulletin(context.body_text),
         &TAF_WMO_SPEC,
         |context| {
+            // Area forecasts may introduce the terminal reports with narrative text.
+            let mut reports = context.body_text;
+            if context.header.ttaaii.starts_with("FA") {
+                // Stop at the first report, even a damaged one, to retain diagnostics and amendments.
+                while let Some((line, rest)) = reports.split_once('\n')
+                    && !line.contains('=')
+                    && !looks_like_taf_wmo_bulletin(line)
+                {
+                    reports = rest;
+                }
+            }
             parsed_with_issues(
-                parse_taf_bulletin(context.body_text)
+                parse_taf_bulletin(reports)
                     .ok_or(super::common::SupportedFamilyFailure::ParseFailure)?,
             )
         },

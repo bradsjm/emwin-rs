@@ -40,7 +40,7 @@ The crate currently supports:
   - CF6 climate bulletins
   - DSM collectives, including a repeated header with the same WMO product code, office and AFOS identifier (if present)
   - HML bulletins with document and row diagnostics
-  - Atlantic reconnaissance reports from `KNHC` or `KWBC` (`URNT10` and `URNT15`)
+  - Atlantic reconnaissance reports from `KNHC`, `KWBC`, or `KBIX` (`URNT10` and `URNT15`)
   - Alaska aviation guidance (`AAG`) and paired hourly temperature and moisture reports (`HRR`)
   - Regional weather roundups (`RWR`), city roundups in `OSO` and `HRR` reports, and marine observations (`MAROBS`) with fixed-width tables
   - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B`, `.E` or `.ER` tables
@@ -283,7 +283,7 @@ WMO-only envelope
     +--> METAR
     +--> TAF
     +--> DCP
-    +--> Atlantic reconnaissance from KNHC or KWBC (URNT10 and URNT15)
+    +--> Atlantic reconnaissance from KNHC, KWBC, or KBIX (URNT10 and URNT15)
     +--> SIGMET
     +--> unsupported AIRMET
     +--> explicit Canadian family routing
@@ -474,7 +474,7 @@ Verified gauge identifiers include [`HRAG1`](https://api.water.noaa.gov/nwps/v1/
 
 Fire forecasts (`FWF`), fire-weather VTEC segments (`FW`), and explicit fire codes use separate NWS fire metadata. The parser keeps the transmitted identifier for searches. `scripts/generate_map_data.py` uses the April 16, 2026 NWS editions for the fire catalog and missing public and marine zones.
 
-The decoder recognizes 19 retired public zones in California, Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. The same rule applies to the retired marine zones `GMZ230` and `GMZ235` in [NWS notice 22-04](https://www.weather.gov/media/notification/pdf2/scn22-04_marine_zones_crp.pdf). Fire zones do not use this fallback. The decoder places local `ECC` identifiers, including San Bernardino (`ECC027`) and the Sacramento, Los Angeles/Oxnard and Hanford land management dispatch areas, under `dispatch_areas`. These identifiers have no county coordinates or state assignments. A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
+The decoder recognizes 19 retired public zones in California, Florida, Georgia, Indiana, North Carolina and Virginia. It uses the last published name only if the current catalog has no entry. It preserves the original identifier without adding coordinates or substituting a successor zone. The same rule applies to the retired marine zones `GMZ230` and `GMZ235` in [NWS notice 22-04](https://www.weather.gov/media/notification/pdf2/scn22-04_marine_zones_crp.pdf). Fire zones do not use this fallback. The decoder resolves the `CWZ000` Coastal Waters wildcard name without adding coordinates or changing its transmitted bucket. It places local `ECC` identifiers under `dispatch_areas` without county coordinates or state assignments. Named areas include San Bernardino (`ECC027`), the Sacramento, Los Angeles/Oxnard, and Hanford land management dispatch areas, and the Eureka and Medford areas: Fortuna (`ECC001`), West Yreka (`ECC002`), East Yreka (`ECC102`), Alturas (`ECC003`), and Howard Forest (`ECC006`). A hydrologic VTEC location of `00000` indicates no forecast point. The decoder preserves the code but does not count it as an unresolved station.
 
 Relevant helpers include:
 
@@ -496,6 +496,8 @@ Alaska aviation guidance keeps dates, overlapping periods, weather and units as 
 
 Mixed aviation bulletins keep the observations in `reports`. The optional `embedded_forecasts` list contains TAF reports with separate validity periods. The METAR quality counters exclude these forecasts. In METAR and TAF wind groups, the decoder converts metric speeds in `MPS` or `KMH` to the nearest whole knot.
 
+In WMO area forecasts (`FA`), the decoder extracts only appended TAF reports from the first `TAF` marker and keeps their printed issue and validity times.
+
 Tabular state forecasts (`SFT`) keep station forecasts in printed column order, including the forecast day and date, weather, temperatures and precipitation probabilities. When the table specifies midnight-to-midnight precipitation in inches, `precip_inches` gives the amount for each day. `MM` means missing, not zero. In the first `Today` column, `/45` omits the overnight low and gives a high of 45. A precipitation entry of `/00` omits the overnight probability and gives a daytime probability of zero.
 
 TAF verification bulletins (`VFT`) keep the bulletin and station identifiers, issue and validity times, and the final verification value as printed. The decoder does not assign a unit to that value.
@@ -514,10 +516,10 @@ Roundup sections retain wildcard identifiers such as `ANZALL`. Wave and swell pe
 
 A final `CITY` heading without column labels triggers `truncated_rwr_product`. A short final station row can trigger `truncated_rwr_row`. The decoder keeps usable fields, including complete wind tokens such as `W2`, and omits a truncated row with no usable observations. Check the original row before you use its last value. The decoder cannot determine where the text ended.
 
-The `hurricane_recon` artifact decodes two Atlantic reconnaissance formats from `KNHC` or `KWBC`:
+The `hurricane_recon` artifact decodes two Atlantic reconnaissance formats from `KNHC`, `KWBC`, or `KBIX`:
 
 - `URNT15`: [High-density observations](https://www.nhc.noaa.gov/abouthdobs_2007.shtml) include the mission, sequence, sample times, positions, winds and quality flags. The decoder uses the aircraft pressure to distinguish surface pressure from height departure. It reports damaged rows and keeps valid samples.
-- `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder retains optional groups and remarks without interpreting them. A missing coded dewpoint stays missing even if the remarks give a value.
+- `URNT10`: RECCO section one includes the weekday and UTC time, position, pressure altitude, winds and temperatures. The decoder keeps optional groups and `RMK` text, including training notices, without interpreting them or inferring operational status. A missing coded dewpoint stays missing even if the remarks give a value.
 
 The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated creation control (`DC` with a year) supplies the year reference for month-day SHEF reports. The decoder reports a gap of more than 366 days from the bulletin or explicit report date. It reports malformed creation controls separately and keeps the observations. A timestamp based on the bulletin date can be inaccurate for an old retransmission. Check these dates before you treat a forecast as current.
 
@@ -577,7 +579,7 @@ Domestic convective SIGMETs use FAA navigation aids, not airport coordinates. `s
 
 A two-point thunderstorm boundary can conflict with a longer open path. If one region contains the other, the decoder keeps only the smaller region. It marks this overlap with `partial_boundary` and reports `partial_spc_geometry`.
 
-The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF zones `H` and `HS` use Hawaii Standard Time (UTC-10). Other SHEF local times without a supported UTC reference remain unresolved. Each SHEF relative time uses the last explicit date and time, and `DM` controls can include a clock. The decoder accepts spaced `DH` controls in `.B` headers. In `.B` rows, it skips paired `:` comments. Prose or comments alone never create observations, so empty `.B` station rows produce issues; explicit missing markers are retained. Unsupported revisions and continuations produce diagnostics.
+The parser reports unresolved thresholds in `ProductEnrichment.issues`. It omits their polygons instead of connecting points across a gap. Treat derived boundaries as estimates. Storm reports use the zone abbreviation in the bulletin. A delayed report across a clock change can lack enough information to resolve the original offset. SHEF time conversion supports Table 8 fixed-offset zones and single-letter seasonal zones since 1976 per the [NWS SHEF Code Manual](https://www.weather.gov/media/mdl/SHEF_CodeManual_5July2012.pdf) (sections 4.4.1 and 5.2.6). Omitted SHEF zones use UTC; Zulu times default to 12:00, and local times default to 24:00. During seasonal clock changes, explicit local times from 02:01 to 03:00 in spring are invalid, and repeated times from 01:01 to 02:00 in fall resolve to daylight time. Second, minute, and hour increments apply as elapsed time after UTC conversion; day increments apply in local time. For an unknown zone or an unresolvable time, the decoder omits `observed_at` and reports `unsupported_shef_time_zone` or `invalid_shef_time_element`. Each SHEF relative time uses the last explicit date and time, and `DM` controls can include a clock. The decoder accepts spaced `DH` controls in `.B` headers. In `.B` rows, it skips paired `:` comments. Prose or comments alone never create observations, so empty `.B` station rows produce issues; explicit missing markers are retained. Unsupported revisions and continuations produce diagnostics.
 
 ## Current Limitations
 

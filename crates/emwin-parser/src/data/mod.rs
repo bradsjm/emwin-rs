@@ -162,10 +162,11 @@ pub fn ugc_zone_entry(code: &str) -> Option<&'static UgcLocationEntry> {
         .map(|index| &ugc::zone_catalog()[index])
 }
 
-/// Last public names for retired zones still printed in forecast products.
-/// The NWS service change notices identify names, not representative points.
-pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str> {
+/// Resolve regional wildcards and retired zones without assigning a representative point.
+pub(crate) fn supplemental_zone_name(state: &str, number: u16) -> Option<&'static str> {
     Some(match (state, number) {
+        // SPC watch areas include a collective coastal waters identifier.
+        ("CW", 0) => "Coastal Waters",
         // Corpus Christi marine zones split under NWS SCN 22-04.
         ("GM", 230) => "Bays and Waterways from Baffin Bay to Port Aransas",
         ("GM", 235) => "Bays and Waterways from Port Aransas to Port O'Connor",
@@ -200,6 +201,12 @@ pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str
 /// These identifiers do not name counties and have no representative coordinates.
 pub(crate) fn local_dispatch_name(state: &str, number: u16) -> Option<&'static str> {
     Some(match (state, number) {
+        // Eureka and Medford ECCDA dispatch areas use separate identifiers for both sides of Yreka.
+        ("EC", 1) => "Fortuna",
+        ("EC", 2) => "West Yreka",
+        ("EC", 102) => "East Yreka",
+        ("EC", 3) => "Alturas",
+        ("EC", 6) => "Howard Forest",
         // Sacramento FWLSTO dispatch headings identify these discussion areas.
         ("EC", 5) => "Redding",
         ("EC", 7) => "Willows",
