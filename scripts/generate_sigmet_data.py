@@ -48,7 +48,7 @@ def main():
             continue
         code, *_, country, lat, lon, elevation, priority = line.split()
         point = [int(lat) / 100, int(lon) / 100]
-        if country == "US" and 24 <= point[0] <= 50 and -126 <= point[1] <= -65:
+        if (country == "US" or (country, code) == ("CN", "YSJ")) and 24 <= point[0] <= 50 and -126 <= point[1] <= -65:
             if code in historical:
                 raise ValueError(f"Ambiguous historical identifier: {code}")
             historical[code] = point

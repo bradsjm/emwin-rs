@@ -730,6 +730,14 @@ mod tests {
             .geometry
             .is_some()
         );
+        assert!(
+            section(
+                "140NE ACK-180S YSJ-140E ACK-80E ACK-140NE ACK",
+                "AREA EMBD TS"
+            )
+            .geometry
+            .is_some()
+        );
         for (fixes, kind) in [
             ("TRV-XXX-PBI-EYW-TRV", "AREA TS"),
             ("TRV-PBI-EYW", "AREA TS"),

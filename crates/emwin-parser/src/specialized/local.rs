@@ -594,6 +594,15 @@ fn parse_coastal_row(line: &str) -> Option<CoastalObservation> {
     })
 }
 
+/// Detect the wider OSOILM layout by the right edge of the humidity value or MM marker.
+fn ilm_weather_shift(line: &str) -> usize {
+    usize::from(
+        line.as_bytes()
+            .get(53)
+            .is_some_and(|b| !b.is_ascii_whitespace()),
+    )
+}
+
 /// Parses one OSOILM county mesonet row from its fixed columns.
 fn parse_meson_row(line: &str) -> Option<MesonetObservation> {
     // The location occupies the leading fixed column.
@@ -601,18 +610,20 @@ fn parse_meson_row(line: &str) -> Option<MesonetObservation> {
     if location.is_empty() {
         return None;
     }
+    // The wider humidity column moves all subsequent fields one byte right.
+    let shift = ilm_weather_shift(line);
     Some(MesonetObservation {
         location: location.to_owned(),
         time: optional_text(field(line, 34, Some(39))),
         air_temperature: optional_i32(field(line, 39, Some(44)))?,
         dew_point: optional_i32(field(line, 44, Some(49)))?,
         relative_humidity: optional_u8(field(line, 49, Some(54)))?,
-        wind_direction: optional_u16(field(line, 54, Some(59)))?,
-        wind_speed_mph: optional_u16(field(line, 59, Some(64)))?,
-        wind_gust_mph: optional_u16(field(line, 64, Some(69)))?,
-        pressure: optional_f64(field(line, 69, Some(77)))?,
-        one_hour_precipitation: optional_f64(field(line, 77, Some(84)))?,
-        daily_precipitation: optional_f64(field(line, 84, None))?,
+        wind_direction: optional_u16(field(line, 54 + shift, Some(59 + shift)))?,
+        wind_speed_mph: optional_u16(field(line, 59 + shift, Some(64 + shift)))?,
+        wind_gust_mph: optional_u16(field(line, 64 + shift, Some(69 + shift)))?,
+        pressure: optional_f64(field(line, 69 + shift, Some(77 + shift)))?,
+        one_hour_precipitation: optional_f64(field(line, 77 + shift, Some(84 + shift)))?,
+        daily_precipitation: optional_f64(field(line, 84 + shift, None))?,
     })
 }
 
@@ -623,16 +634,18 @@ fn parse_marine_row(line: &str) -> Option<MarineObservation> {
     if location.is_empty() {
         return None;
     }
+    // The wider humidity column moves all subsequent fields one byte right.
+    let shift = ilm_weather_shift(line);
     Some(MarineObservation {
         location: location.to_owned(),
         time: optional_text(field(line, 34, Some(39))),
         air_temperature: optional_i32(field(line, 39, Some(44)))?,
         dew_point: optional_i32(field(line, 44, Some(49)))?,
         relative_humidity: optional_u8(field(line, 49, Some(54)))?,
-        wind_direction: optional_u16(field(line, 54, Some(59)))?,
-        wind_speed_mph: optional_u16(field(line, 59, Some(64)))?,
-        wind_gust_mph: optional_u16(field(line, 64, Some(69)))?,
-        pressure: optional_f64(field(line, 69, Some(77)))?,
+        wind_direction: optional_u16(field(line, 54 + shift, Some(59 + shift)))?,
+        wind_speed_mph: optional_u16(field(line, 59 + shift, Some(64 + shift)))?,
+        wind_gust_mph: optional_u16(field(line, 64 + shift, Some(69 + shift)))?,
+        pressure: optional_f64(field(line, 69 + shift, Some(77 + shift)))?,
     })
 }
 
@@ -1323,6 +1336,36 @@ $$
         // Public pipeline test input uses the normal AFOS envelope.
         let source = format!("{body}\n");
         enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn wider_humidity_keeps_wind_pressure_and_rain_aligned() {
+        let row = super::parse_meson_row("WATHA-HORSE BRANCH RD.            1920   49   41    72   280    5    8   29.88   0.00   0.25").unwrap();
+        assert_eq!(
+            (
+                row.relative_humidity,
+                row.wind_direction,
+                row.wind_speed_mph,
+                row.wind_gust_mph
+            ),
+            (Some(72), Some(280), Some(5), Some(8))
+        );
+        assert_eq!(
+            (
+                row.pressure,
+                row.one_hour_precipitation,
+                row.daily_precipitation
+            ),
+            (Some(29.88), Some(0.0), Some(0.25))
+        );
+        let buoy = super::parse_marine_row(
+            "BUOY 41013-FRYING PAN SHOALS      1850   58   47    MM   290   22   27   29.91",
+        )
+        .unwrap();
+        assert_eq!(
+            (buoy.relative_humidity, buoy.wind_direction, buoy.pressure),
+            (None, Some(290), Some(29.91))
+        );
     }
 
     #[test]

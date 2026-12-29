@@ -20119,6 +20119,14 @@
     "latitude": 28.0381,
     "longitude": -97.8708
   },
+  "MTLP1": {
+    "state_code": "PA",
+    "stream_name": "Swatara Creek",
+    "proximity": "at",
+    "place_name": "Middletown",
+    "latitude": 40.1925,
+    "longitude": -76.728333333333
+  },
   "MTMP1": {
     "state_code": "PA",
     "stream_name": "Delaware River",
@@ -21430,6 +21438,14 @@
     "place_name": "North Stratford",
     "latitude": 44.7505,
     "longitude": -71.6311
+  },
+  "NSWM2": {
+    "state_code": "MD",
+    "stream_name": "Nassawango Creek",
+    "proximity": "near",
+    "place_name": "Snow Hill",
+    "latitude": 38.228888888889,
+    "longitude": -75.471388888889
   },
   "NTDN2": {
     "state_code": "NV",
@@ -30198,6 +30214,14 @@
     "place_name": "Tahoe City",
     "latitude": 39.1664,
     "longitude": -120.1433
+  },
+  "TRTN7": {
+    "state_code": "NC",
+    "stream_name": "Trent River",
+    "proximity": "at",
+    "place_name": "Trenton",
+    "latitude": 35.065,
+    "longitude": -77.351111111111
   },
   "TRTN8": {
     "state_code": "ND",

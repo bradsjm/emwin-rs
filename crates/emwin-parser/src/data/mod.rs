@@ -214,6 +214,13 @@ pub(crate) fn local_dispatch_name(state: &str, number: u16) -> Option<&'static s
         ("EC", 23) => "Visalia",
         ("EC", 25) => "Bakersfield",
         ("EC", 26) => "Porterville",
+        // Los Angeles/Oxnard FWLLOX dispatch headings identify these discussion areas.
+        ("EC", 24) => "San Luis Obispo",
+        ("EC", 28) => "Santa Barbara",
+        ("EC", 29) => "Vandenberg",
+        ("EC", 30) => "Los Angeles",
+        ("EC", 31) => "Lancaster",
+        ("EC", 32) => "Ventura",
         // Las Vegas land management forecasts use ECC dispatch discussion areas.
         ("EC", 27) => "San Bernardino",
         _ => return None,
@@ -655,7 +662,7 @@ mod tests {
 
     #[test]
     fn northeast_forecast_points_match_nwps() {
-        assert_eq!(super::nwslid::catalog().len(), 4174);
+        assert_eq!(super::nwslid::catalog().len(), 4177);
         for (id, state, stream, proximity, place, lat, lon) in [
             (
                 "MHDC3",
@@ -692,6 +699,33 @@ mod tests {
                 "Wood River Junction",
                 41.44510024,
                 -71.68089828,
+            ),
+            (
+                "TRTN7",
+                "NC",
+                "Trent River",
+                "at",
+                "Trenton",
+                35.065,
+                -77.351111111111,
+            ),
+            (
+                "MTLP1",
+                "PA",
+                "Swatara Creek",
+                "at",
+                "Middletown",
+                40.1925,
+                -76.728333333333,
+            ),
+            (
+                "NSWM2",
+                "MD",
+                "Nassawango Creek",
+                "near",
+                "Snow Hill",
+                38.228888888889,
+                -75.471388888889,
             ),
             (
                 "EDFM2",

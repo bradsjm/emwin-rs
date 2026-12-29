@@ -707,7 +707,13 @@ ECC022-290015-
 ASH MOUNTAIN-
 ECC026-290015-
 PORTERVILLE-
+ECC024-290015-
+ECC028-290015-
+ECC029-290015-
 ECC030-290015-
+ECC031-290015-
+ECC032-290015-
+ECC099-290015-
 ";
         let sections = parse_ugc_sections(text, test_valid_time());
         let expected = [
@@ -718,7 +724,13 @@ ECC030-290015-
             (20, Some("Yosemite")),
             (22, Some("Ash Mountain")),
             (26, Some("Porterville")),
-            (30, None),
+            (24, Some("San Luis Obispo")),
+            (28, Some("Santa Barbara")),
+            (29, Some("Vandenberg")),
+            (30, Some("Los Angeles")),
+            (31, Some("Lancaster")),
+            (32, Some("Ventura")),
+            (99, None),
         ];
         assert_eq!(sections.len(), expected.len());
         for (section, (id, name)) in sections.iter().zip(expected) {
