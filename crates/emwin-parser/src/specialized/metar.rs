@@ -160,15 +160,27 @@ fn station_clock<'a>(words: impl Iterator<Item = &'a str>) -> Option<(&'a str, &
     let mut fields = words.filter(|word| *word != "COR");
     // Do not classify free text as a dropped collective observation.
     let station = fields.next()?;
-    // Attached fields may follow Z. A shortened clock still identifies a failed report.
+    // Keep attached fields outside the clock slot.
     let clock = fields.next()?;
-    // Keep the clock only, not the attached field.
-    let end = clock.find('Z')?;
+    // A damaged or absent Z prevents decoding but not recognition.
+    let clock = clock
+        .get(..7)
+        .filter(|time| time.ends_with('Z'))
+        .unwrap_or(clock);
     // One intact slot is enough evidence to diagnose the other, not to decode it.
-    let clock = &clock[..=end];
-    ((is_metar_station(station) && (5..=6).contains(&end))
-        || (station.len() == 4 && is_observation_time(clock)))
+    ((is_metar_station(station) && looks_like_clock(clock))
+        || ((3..=5).contains(&station.len()) && is_observation_time(clock)))
     .then_some((station, clock))
+}
+
+/// Recognize the numeric footprint of a DDHHMM slot without accepting its value.
+fn looks_like_clock(token: &str) -> bool {
+    // A trailing Z identifies the slot even if the digits are damaged.
+    if let Some(clock) = token.strip_suffix('Z') {
+        return (5..=6).contains(&clock.len());
+    }
+    // Without Z, require six digits so wind groups do not identify reports.
+    (6..=7).contains(&token.len()) && token.bytes().take(6).all(|b| b.is_ascii_digit())
 }
 
 /// Parser family selected for one source fragment inside a bulletin.
@@ -208,11 +220,9 @@ fn starts_embedded_taf(line: &str) -> bool {
     };
     // With no explicit TAF marker a compact range must be numeric. A damaged
     // wind group also occupies six columns but does not establish a forecast.
-    let digits = clock.strip_suffix('Z').unwrap_or(clock);
-    digits.len() == 6
-        && digits.bytes().all(|b| b.is_ascii_digit())
+    looks_like_clock(clock)
         && tokens.next().is_some_and(|token| {
-            (token.contains('/') || token.bytes().all(|b| b.is_ascii_digit()))
+            (token.len() != 6 || token.bytes().all(|b| b.is_ascii_digit()))
                 && super::taf::looks_like_validity(token)
         })
 }
@@ -1173,6 +1183,35 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
     }
 
     #[test]
+    fn damaged_time_slots_still_separate_forecasts_from_observations() {
+        let observation = "METAR LFBD 020100Z 26006KT 9999 SCT050";
+        let header = "020000Z 0201/0212";
+        for (index, ch) in header.char_indices() {
+            if ch == ' ' {
+                continue;
+            }
+            for replacement in ["X", ""] {
+                // TAF permits omission of Z.
+                if ch == 'Z' && replacement.is_empty() {
+                    continue;
+                }
+                let mut slots = header.to_owned();
+                slots.replace_range(index..=index, replacement);
+                let text = format!("{observation}\nKDEN {slots} 01030KT 1SM SN BKN010=");
+                let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
+                assert_eq!(bulletin.reports[0].raw, observation, "{slots}");
+                assert!(bulletin.embedded_forecasts.is_empty(), "{slots}");
+                assert!(
+                    issues
+                        .iter()
+                        .any(|issue| issue.code == "invalid_taf_report"),
+                    "{slots}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn rejects_invalid_metar_clocks_and_validates_sa_times() {
         for clock in ["000000Z", "320000Z", "282400Z", "280060Z", "28000Z"] {
             assert!(!super::is_observation_time(clock), "{clock}");
@@ -1198,13 +1237,20 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
 
     #[test]
     fn bare_reports_reject_bad_clocks_without_losing_collective_siblings() {
-        for clock in ["991500Z", "091560Z", "092500Z", "09150Z"] {
-            let text =
-                format!("METAR KDSM 091455Z 10SM CLR=MHRO {clock} 1500 RA=KSEA 091505Z NIL=");
+        for header in [
+            "MHRO 991500Z",
+            "MHRO 091560Z",
+            "MHRO 092500Z",
+            "MHRO 09150Z",
+            "MHRO 091500",
+            "MHR 091500Z",
+            "MHRRO 091500Z",
+        ] {
+            let text = format!("METAR KDSM 091455Z 10SM CLR={header} 1500 RA=KSEA 091505Z NIL=");
             let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
             assert_eq!(bulletin.reports.len(), 2);
             assert_eq!(bulletin.reports[1].station, "KSEA");
-            assert_eq!(issues.len(), 1, "{clock}");
+            assert_eq!(issues.len(), 1, "{header}");
             assert_eq!(issues[0].code, "invalid_metar_report");
         }
     }

@@ -791,9 +791,19 @@ fn is_issue_time_token(token: &str) -> bool {
 
 /// Distinguish a damaged validity slot from the start of weather conditions.
 pub(super) fn looks_like_validity(token: &str) -> bool {
-    // The modern divider separates two DDHH fields, not a wind shear or visibility group.
+    // One complete DDHH field and a divider identify the range even if the other bound is short.
     if let Some((start, end)) = token.split_once('/') {
-        return start.len() == 4 && (end.len() == 4 || start.bytes().all(|b| b.is_ascii_digit()));
+        return (start.len() == 4 && end.len() == 4)
+            || (start.len() == 4 && super::ascii_digits(start))
+            || (end.len() == 4 && super::ascii_digits(end) && super::ascii_digits(start));
+    }
+    // Missing or substituted dividers leave both four-digit fields intact.
+    if let Some((start, tail)) = token.split_at_checked(4)
+        && matches!(tail.len(), 4 | 5)
+        && super::ascii_digits(start)
+        && tail.get(tail.len() - 4..).is_some_and(super::ascii_digits)
+    {
+        return true;
     }
     // A single corrupted digit still leaves five digits in a compact DDHHhh field.
     token.len() == 6 && token.bytes().filter(u8::is_ascii_digit).count() >= 5
@@ -827,7 +837,14 @@ mod tests {
 
     #[test]
     fn damaged_validity_is_not_an_omitted_range() {
-        for token in ["02X1/0212", "0201/02X2", "020X12"] {
+        for token in [
+            "02X1/0212",
+            "0201/02X2",
+            "020X12",
+            "0201X0212",
+            "201/0212",
+            "02010212",
+        ] {
             let text = format!("TAF KDEN 020000Z {token} 01030KT 1SM SN BKN010=");
             assert!(super::parse_taf_bulletin(&text).is_none(), "{token}");
         }
