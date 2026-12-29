@@ -207,6 +207,7 @@ fn parse_segments(
                     &raw_segment,
                     reference_time,
                     vtec.iter().any(|c| c.phenomena == "FW"),
+                    false,
                 );
                 segment_issues.append(&mut parse_issues);
                 parsed

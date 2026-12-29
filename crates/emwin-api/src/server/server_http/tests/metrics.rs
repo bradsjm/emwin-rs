@@ -169,6 +169,7 @@ async fn metrics_endpoint_includes_persistence_fields_when_enabled() {
             "required_geometry_total": 0,
             "missing_required_geometry_total": 0,
             "ugc_identifiers_total": 0,
+            "synopsis_ugc_identifiers_total": 0,
             "unknown_ugc_identifiers_total": 0,
             "unresolved_stations_total": 0
         }))
@@ -233,6 +234,7 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
         required_geometry_total: 1,
         missing_required_geometry_total: 1,
         ugc_identifiers_total: 4,
+        synopsis_ugc_identifiers_total: 2,
         unknown_ugc_identifiers_total: 1,
         ..FamilyExtractionMetrics::default()
     };
@@ -253,6 +255,7 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
         required_geometry_total: 1,
         missing_required_geometry_total: 1,
         ugc_identifiers_total: 4,
+        synopsis_ugc_identifiers_total: 2,
         unknown_ugc_identifiers_total: 1,
         unresolved_stations_total: 2,
         ..FamilyExtractionMetrics::default()
@@ -291,6 +294,14 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
         .expect("body should read");
     let value: serde_json::Value =
         serde_json::from_slice(&body).expect("body should be json object");
+    assert_eq!(
+        value["extraction_totals"]["synopsis_ugc_identifiers_total"],
+        2
+    );
+    assert_eq!(
+        value["extraction_families"]["nws_text_product"]["synopsis_ugc_identifiers_total"],
+        2
+    );
     assert_eq!(
         value["extraction_families"]["nws_text_product"]["unknown_ugc_identifiers_total"],
         serde_json::json!(1)

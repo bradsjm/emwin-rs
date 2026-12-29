@@ -28,6 +28,9 @@ pub struct UgcSection {
     /// Marine UGC areas grouped by state/prefix.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub marine_zones: BTreeMap<String, Vec<UgcArea>>,
+    /// The single marine code introduces an explicit regional synopsis, not an individual zone.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub marine_synopsis: bool,
     /// Expiration time for this UGC section.
     pub expires: DateTime<Utc>,
 }
@@ -177,6 +180,7 @@ impl UgcSection {
             zones,
             fire_zones,
             marine_zones,
+            marine_synopsis: false,
             expires,
         }
     }
@@ -236,7 +240,7 @@ pub fn parse_ugc_sections_with_issues(
     text: &str,
     valid_time: DateTime<Utc>,
 ) -> (Vec<UgcSection>, Vec<ProductParseIssue>) {
-    parse_sections(text, valid_time, false)
+    parse_sections(text, valid_time, false, false)
 }
 
 /// Select metadata at the segment boundary, before constructing any UGC areas.
@@ -244,39 +248,74 @@ pub(super) fn parse_sections(
     text: &str,
     valid_time: DateTime<Utc>,
     fire_weather: bool,
+    marine_forecast: bool,
 ) -> (Vec<UgcSection>, Vec<ProductParseIssue>) {
+    // Keep successful sections and diagnostics in source order.
     let mut sections = Vec::new();
+    // A damaged code must not discard valid neighbors.
     let mut issues = Vec::new();
-
-    for candidate in extract_ugc_candidates(text) {
-        match parse_ugc_capture(&candidate, valid_time, fire_weather) {
-            Ok(section) => sections.push(section),
-            Err(issue) => issues.push(issue),
-        }
-    }
-
-    (sections, issues)
-}
-
-fn extract_ugc_candidates(text: &str) -> Vec<String> {
-    let mut candidates = Vec::new();
-    let mut lines = iter_candidate_lines(text).peekable();
-
+    // Peek after each header without consuming the next candidate.
+    let mut lines = text
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .peekable();
     while let Some(line) = lines.next() {
         if !is_ugc_start(line) {
             continue;
         }
-
-        if let Some(candidate) = collect_ugc_candidate(line, &mut lines) {
-            candidates.push(candidate);
+        // The collector may join lines or truncate attached location text.
+        let Some(candidate) = collect_ugc_candidate(line, &mut lines) else {
+            continue;
+        };
+        match parse_ugc_capture(&candidate, valid_time, fire_weather) {
+            Ok(mut section) => {
+                // Only a standalone XXZnnn-DDHHMM- can identify a synopsis.
+                section.marine_synopsis = marine_forecast
+                    && candidate.len() == 14
+                    && candidate.as_bytes()[2] == b'Z'
+                    && line.trim() == candidate
+                    && section
+                        .marine_zones
+                        .values()
+                        .flatten()
+                        .any(|a| a.name.is_none())
+                    && has_synopsis_heading(lines.clone());
+                sections.push(section);
+            }
+            Err(issue) => issues.push(issue),
         }
     }
-
-    candidates
+    (sections, issues)
 }
 
-fn iter_candidate_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().map(|line| line.trim_end_matches('\r'))
+/// Accept a regional heading immediately after the code or its local issue line.
+fn has_synopsis_heading<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
+    // Marine issue lines use a local clock, time zone and calendar date.
+    static ISSUE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(?:0?[1-9]|1[0-2])[0-5][0-9] [AP]M [A-Z]{2,5} [A-Z]{3} [A-Z]{3} [0-9]{1,2} [0-9]{4}$")
+            .unwrap_or_else(|_| unreachable!())
+    });
+    // Never skip area names, prose, other codes or segment boundaries.
+    let mut content = lines.map(str::trim).filter(|line| !line.is_empty());
+    // A heading may have a leading period.
+    let Some(mut heading) = content.next() else {
+        return false;
+    };
+    if ISSUE.is_match(heading) {
+        heading = content.next().unwrap_or_default();
+    }
+    // Require a subject so an incomplete heading cannot explain an unknown code.
+    let mut words = heading
+        .strip_prefix('.')
+        .unwrap_or(heading)
+        .split_ascii_whitespace();
+    words
+        .next()
+        .is_some_and(|w| w.eq_ignore_ascii_case("synopsis"))
+        && words.next().is_some_and(|w| w.eq_ignore_ascii_case("for"))
+        && words
+            .next()
+            .is_some_and(|w| w.bytes().any(|b| b.is_ascii_alphabetic()))
 }
 
 fn collect_ugc_candidate<'a, I>(
@@ -670,7 +709,7 @@ mod tests {
         let sections = parse_ugc_sections("FLZ120-999-051200-", test_valid_time());
         assert!(sections[0].zones["FL"][0].lat.is_some());
         assert!(sections[0].zones["FL"][1].name.is_none());
-        let fire = super::parse_sections("FLZ020-051200-", test_valid_time(), true);
+        let fire = super::parse_sections("FLZ020-051200-", test_valid_time(), true, false);
         assert_eq!(fire.0[0].zones["FL"][0].name, None);
     }
 

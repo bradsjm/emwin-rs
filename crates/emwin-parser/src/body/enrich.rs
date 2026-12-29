@@ -309,7 +309,9 @@ pub(crate) fn enrich_body_from_plan_with_format(
 
     // Marine forecasts use standalone zones unless an event owns the geography.
     // Select one plan so damaged event codes keep their diagnostics and UGC is checked once.
-    let plan = if plan.extractors == [BodyExtractorId::VtecEvents, BodyExtractorId::Ugc] {
+    let marine_forecast = plan.extractors == [BodyExtractorId::VtecEvents, BodyExtractorId::Ugc];
+    // Preserve this catalog decision when narrowing the plan to one extractor.
+    let plan = if marine_forecast {
         if text.lines().any(super::vtec::has_vtec_candidate) {
             body_extraction_plan(&[BodyExtractorId::VtecEvents])
         } else {
@@ -328,7 +330,9 @@ pub(crate) fn enrich_body_from_plan_with_format(
     for extractor in plan.extractors {
         match extractor {
             BodyExtractorId::VtecEvents => apply_vtec_events_extractor(&mut state, &context),
-            BodyExtractorId::Ugc => apply_ugc_extractor(&mut state, &context, plan.fire_weather),
+            BodyExtractorId::Ugc => {
+                apply_ugc_extractor(&mut state, &context, plan.fire_weather, marine_forecast)
+            }
             BodyExtractorId::LatLon => apply_latlon_extractor(&mut state, &context),
             BodyExtractorId::TimeMotLoc => apply_time_mot_loc_extractor(&mut state, &context),
             BodyExtractorId::WindHail => apply_wind_hail_extractor(&mut state, &context),
@@ -380,12 +384,17 @@ fn apply_ugc_extractor(
     state: &mut BodyExtractionState,
     context: &BodyExtractionContext<'_>,
     fire_weather: bool,
+    marine_forecast: bool,
 ) {
     match context.reference_time {
         Some(reference_time) => {
             // Keep the Z identity for public search even when the metadata comes from fire zones.
-            let (parsed, issues) =
-                super::ugc::parse_sections(context.text, reference_time, fire_weather);
+            let (parsed, issues) = super::ugc::parse_sections(
+                context.text,
+                reference_time,
+                fire_weather,
+                marine_forecast,
+            );
             if !parsed.is_empty() {
                 state.generic_body.ugc = Some(parsed);
                 state.has_generic_content = true;

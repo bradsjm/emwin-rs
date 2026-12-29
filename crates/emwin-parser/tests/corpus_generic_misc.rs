@@ -69,7 +69,8 @@ fn nearshore_forecasts_preserve_standalone_marine_sections() {
 }
 
 #[test]
-fn marine_forecasts_keep_standalone_zones_and_unknown_synopsis_codes() {
+fn marine_forecasts_distinguish_explicit_synopses_from_individual_zones() {
+    let mut metrics = emwin_parser::ExtractionMetrics::default();
     for family in ["coastal_waters_forecast", "offshore_forecast"] {
         for case in fixture_cases("generic", family) {
             let (prefix, ids, end) = if case.name.contains("CWFSEW") {
@@ -114,7 +115,8 @@ fn marine_forecasts_keep_standalone_zones_and_unknown_synopsis_codes() {
                 let zones = &section.marine_zones[prefix];
                 assert_eq!(zones.len(), 1);
                 assert_eq!(zones[0].id, id, "{}", case.name);
-                if matches!(id, 100 | 700) {
+                assert_eq!(section.marine_synopsis, id == ids[0], "{}", case.name);
+                if id == ids[0] {
                     assert_eq!(
                         (zones[0].name, zones[0].lat, zones[0].lon),
                         (None, None, None)
@@ -125,12 +127,85 @@ fn marine_forecasts_keep_standalone_zones_and_unknown_synopsis_codes() {
             assert!(q.expected_extraction);
             assert_eq!(q.ugc_identifiers, ids.len());
             assert!(product.issues.is_empty());
-            if prefix == "PZ" {
-                assert_eq!(q.unknown_ugc_identifiers, 1);
-                assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Partial);
-            }
+            assert_eq!(q.synopsis_ugc_identifiers, 1, "{}", case.name);
+            assert_eq!(q.unknown_ugc_identifiers, 0, "{}", case.name);
+            assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Parsed);
+            metrics.record(&q);
         }
     }
+    assert_eq!(metrics.totals.ugc_identifiers_total, 19);
+    assert_eq!(metrics.totals.synopsis_ugc_identifiers_total, 3);
+    assert_eq!(
+        metrics.families["nws_text_product"].synopsis_ugc_identifiers_total,
+        3
+    );
+}
+
+#[test]
+fn synopsis_requires_an_adjacent_heading_and_one_unnamed_marine_code() {
+    let quality = |pil: &str, body: &str| {
+        let source = format!("FZUS56 KSEW 292127\n{pil}SEW\n{body}");
+        common::inline(&format!("{pil}SEW.TXT"), source.as_bytes()).extraction_quality()
+    };
+    let heading = ".SYNOPSIS FOR WASHINGTON...";
+    for pil in ["CWF", "NSH", "OFF"] {
+        let q = quality(
+            pil,
+            &format!("PZZ898-301030-\n{heading}\n$$\nPZZ899-301030-\nOffshore waters"),
+        );
+        assert_eq!(
+            (
+                q.ugc_identifiers,
+                q.synopsis_ugc_identifiers,
+                q.unknown_ugc_identifiers
+            ),
+            (2, 1, 1),
+            "{pil}"
+        );
+        assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Partial);
+    }
+    assert_eq!(quality("CWF", "PZZ898-301030-").unknown_ugc_identifiers, 1);
+    for data in [
+        "PZZ898-301030-\n$$",
+        "PZZ898-301030-\nAn intervening line",
+        "PZZ898-301030-ATTACHED",
+        "PZZ898-899-301030-",
+        "PZZ898-301030-\nPZZ150-301030-",
+    ] {
+        let q = quality("CWF", &format!("{data}\n{heading}"));
+        assert_eq!(q.synopsis_ugc_identifiers, 0, "{data}");
+        assert!(q.unknown_ugc_identifiers > 0, "{data}");
+    }
+    for line in [
+        "See synopsis for the coast",
+        "Synopsis forecast",
+        ".Synopsis for",
+        ".Synopsis for ...",
+    ] {
+        assert_eq!(
+            quality("OFF", &format!("PZZ899-301030-\n{line}")).unknown_ugc_identifiers,
+            1
+        );
+    }
+    let other = quality("AFD", &format!("PZZ898-301030-\n{heading}"));
+    assert_eq!(
+        (
+            other.synopsis_ugc_identifiers,
+            other.unknown_ugc_identifiers
+        ),
+        (0, 1)
+    );
+    let warning = quality(
+        "CWF",
+        &format!("PZZ898-301030-\n{heading}\n/O.NEW.KSEW.SC.Y.0012.261229T2127Z-261230T1030Z/"),
+    );
+    assert_eq!(
+        (
+            warning.synopsis_ugc_identifiers,
+            warning.unknown_ugc_identifiers
+        ),
+        (0, 1)
+    );
 }
 
 #[test]

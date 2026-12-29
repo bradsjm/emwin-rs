@@ -232,7 +232,11 @@ generic products now use the `vtec_events` extractor and emit a tagged
 emit the `generic` body variant. If `body_behavior` is `never`, the candidate
 remains bodyless.
 
-For `CWF`, `NSH`, and `OFF` bulletins with no VTEC candidate, the parser extracts UGC sections into the `generic` body variant. When one of these bulletins contains a VTEC candidate, including a damaged code, the parser keeps the `vtec_events` path. Unnamed synopsis UGC codes still count toward `unknown_ugc_identifiers`.
+For `CWF`, `NSH`, and `OFF` bulletins with no VTEC candidate, the parser extracts UGC sections into the `generic` body variant. When one of these bulletins contains a VTEC candidate, even a damaged code, the parser keeps the `vtec_events` path.
+
+On this `generic` marine path, the parser sets optional `UgcSection.marine_synopsis` to `true` only for a verified marine synopsis section and omits it otherwise. A verified section has one standalone `XXZnnn-DDHHMM-` header and a case-insensitive `.SYNOPSIS FOR ...` or `Synopsis for ...` line in the same section. That heading must appear directly after the UGC header, or after only an issue time and blank lines. Sections without that explicit heading, or with multiple or ambiguous UGC codes, do not change.
+
+For a classified marine synopsis section, the parser keeps the code in `marine_zones` and does not invent a zone name or coordinates. `ExtractionQuality` keeps the code in `ugc_identifiers`, excludes it from `unknown_ugc_identifiers` only, and counts it in `synopsis_ugc_identifiers`. Serialized `ExtractionQuality` omits `synopsis_ugc_identifiers` when the count is zero. `FamilyExtractionMetrics` adds `synopsis_ugc_identifiers_total` and keeps `ugc_identifiers_total` inclusive. Because a classified synopsis code does not increment `unknown_ugc_identifiers`, it does not downgrade an otherwise clean bulletin from `parsed` to `partial`.
 
 CAP products remain on generic routing. Their wrapper AFOS/WMO identity stays
 authoritative, while the body pipeline detects CAP XML and projects supported
@@ -319,7 +323,7 @@ The core entrypoints are:
 - `enrich_header(&TextProductHeader) -> TextProductEnrichment`
 - `enrich_product_at(filename, bytes, reference_time) -> ProductEnrichment` for ingestion and replay. Supply the UTC source timestamp to resolve partial dates.
 - `enrich_product(filename, bytes) -> ProductEnrichment` resolves partial dates only when the filename contains a timestamp. When no clock is available, it omits unresolvable timestamps instead of falling back to the Unix epoch.
-- `ProductEnrichment::extraction_quality()` derives an `ExtractionOutcome` (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, or `unknown`) and counts parse issues, source contradictions, missing required geometry, unknown UGC identifiers, and unresolved stations.
+- `ProductEnrichment::extraction_quality()` derives an `ExtractionOutcome` (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, or `unknown`). It counts parse issues, source contradictions, missing required geometry, unknown UGC identifiers, marine synopsis UGC identifiers (`synopsis_ugc_identifiers`, omitted when zero), and unresolved stations.
 - `ProductEnrichment::extraction_quality_with_source(bytes)` (used by live metrics and `bulletin_replay`) adds source-header checks for missing METAR/SPECI reports in `metar_collective`. It also excludes two clean `unstructured` cases from expected extraction without parsing them: `OFF` bulletins with a NAVTEX narrative and forecast periods, and `CGR` Coastal Weather Observations tables that explicitly declare `NO REPORTS` with no station data. Source-free `extraction_quality()` still counts both as expected; clean `unstructured` `AFD` and `PNS` products with a UGC-only policy and no UGC output or issues remain excluded in both methods.
 - body parsers such as:
   - `parse_ugc_sections`
@@ -529,7 +533,7 @@ Paired hourly reports keep Fahrenheit and Celsius readings, humidity over water 
 
 Marine observations can have a wave height without a period. A `WVE H/P(F/S)=` line supplies height and period only for the preceding station. In CAP messages, `Up to .75` sets an inclusive upper bound (`≤`) on hail size in inches. It cannot satisfy a minimum hail threshold.
 
-The decoder retains local tide UGC identifiers without assigning county names or coordinates. `unknown_ugc_identifiers` counts every unresolved UGC code, including local tide identifiers.
+The decoder retains local tide UGC identifiers without assigning county names or coordinates. `unknown_ugc_identifiers` counts unresolved UGC codes, including local tide identifiers, except classified marine synopsis identifiers.
 
 Roundup sections keep city rows in `observations` and marine rows in `marine_observations`. Standard and wide city tables use miles per hour (`speed_mph` and `gust_mph`). Alaska tables include `station_id` and use knots (`speed_kt` and `gust_kt`). Marine wind fields use degrees and knots (`direction_degrees`, `speed_kt`, and `gust_kt`). A missing wind reading does not mean calm wind.
 

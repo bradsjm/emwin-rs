@@ -77,7 +77,10 @@ pub struct ExtractionQuality {
     pub missing_required_geometry: usize,
     /// Number of parsed UGC identifiers in the typed body.
     pub ugc_identifiers: usize,
-    /// Number of parsed UGC identifiers without catalog enrichment.
+    /// Unnamed marine identifiers explained by a regional synopsis heading.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub synopsis_ugc_identifiers: usize,
+    /// Unresolved UGC identifiers excluding explicit marine synopses.
     pub unknown_ugc_identifiers: usize,
     /// Number of station identifiers left unresolved by typed parsers.
     pub unresolved_stations: usize,
@@ -87,6 +90,11 @@ pub struct ExtractionQuality {
     pub metar_matched_reports: usize,
     /// Source headers with no corresponding decoded report.
     pub metar_missing_reports: usize,
+}
+
+/// Keep unaffected per-product replay records unchanged.
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// Bounded cumulative extraction counters for one outcome scope.
@@ -124,7 +132,10 @@ pub struct FamilyExtractionMetrics {
     pub missing_required_geometry_total: u64,
     /// Parsed UGC identifiers across processed products.
     pub ugc_identifiers_total: u64,
-    /// Parsed UGC identifiers without catalog enrichment.
+    /// Explicit marine synopsis identifiers included in the UGC total.
+    #[serde(default)]
+    pub synopsis_ugc_identifiers_total: u64,
+    /// Unresolved identifiers excluding explicit marine synopses.
     pub unknown_ugc_identifiers_total: u64,
     /// Station identifiers left unresolved by typed parsers.
     pub unresolved_stations_total: u64,
@@ -163,6 +174,7 @@ impl FamilyExtractionMetrics {
         self.required_geometry_total += count_to_u64(quality.required_geometry);
         self.missing_required_geometry_total += count_to_u64(quality.missing_required_geometry);
         self.ugc_identifiers_total += count_to_u64(quality.ugc_identifiers);
+        self.synopsis_ugc_identifiers_total += count_to_u64(quality.synopsis_ugc_identifiers);
         self.unknown_ugc_identifiers_total += count_to_u64(quality.unknown_ugc_identifiers);
         self.unresolved_stations_total += count_to_u64(quality.unresolved_stations);
     }
@@ -267,6 +279,7 @@ impl ProductEnrichment {
             required_geometry: 0,
             missing_required_geometry: 0,
             ugc_identifiers: 0,
+            synopsis_ugc_identifiers: 0,
             unknown_ugc_identifiers: 0,
             unresolved_stations: 0,
             metar_source_reports: 0,
@@ -507,7 +520,13 @@ fn count_ugc_sections(sections: &[UgcSection], quality: &mut ExtractionQuality) 
         count_ugc_groups(&section.dispatch_areas, quality);
         count_ugc_groups(&section.zones, quality);
         count_ugc_groups(&section.fire_zones, quality);
-        count_ugc_groups(&section.marine_zones, quality);
+        if section.marine_synopsis {
+            // The parsed header contains exactly one marine identifier.
+            quality.ugc_identifiers += 1;
+            quality.synopsis_ugc_identifiers += 1;
+        } else {
+            count_ugc_groups(&section.marine_zones, quality);
+        }
     }
 }
 

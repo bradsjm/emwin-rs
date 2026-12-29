@@ -237,6 +237,7 @@ fn legacy_metrics_fields_default_partition_totals_to_zero() {
     assert_eq!(metrics.issues_total, 4);
     assert_eq!(metrics.source_contradictions_total, 0);
     assert_eq!(metrics.parse_issues_total, 0);
+    assert_eq!(metrics.synopsis_ugc_identifiers_total, 0);
 }
 
 #[test]
