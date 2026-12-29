@@ -1,0 +1,205 @@
+FXUS61 KBOX 291939
+AFDBOX
+
+Area Forecast Discussion
+National Weather Service Boston/Norton MA
+239 PM EST Tue Dec 29 2026
+
+.WHAT HAS CHANGED...
+Numerous River Flood Warnings remain in effect, including major 
+flooding forecast along the Pawtuxet River at Cranston. Little 
+change to the overall forecast thinking for Wednesday morning, with 
+a period of light snow or flurries. Any accumulations would be very 
+light and limited to less than an inch. 
+
+&&
+
+.KEY MESSAGES...
+
+- Many rivers remain in minor to moderate flood, with major flooding 
+  along the Pawtuxet River at Cranston. Dry/tranquil weather tonight.
+
+- Other than a period of light snow or flurries Wednesday morning, 
+  dry weather prevails, along with seasonably cold temperatures.
+
+- Next chance of meaningful precip will be around Saturday, with
+  a chance of rain and/or snow
+
+&&
+
+.DISCUSSION...
+
+KEY MESSAGE 1...Many rivers remain in minor to moderate flood, with 
+major flooding along the Pawtuxet River at Cranston. Dry/tranquil 
+weather tonight.  
+
+Numerous rivers remain in flood after yesterday's heavy rainfall, 
+with most locations receiving 1.5 to 3.0 inches, except 4 to 5 
+inches across Northeast MA, including Worcester county. This is in 
+addition to the 3-5 inches of rain from the Christmas Eve storm. 
+Thus, up to two months of rainfall in five days! Most of the rivers 
+have crested or will within the next day or two. Thankfully, mainly 
+dry weather prevails in the forecast, but it will take most rivers 
+multiple days/late week before dropping below flood stage. View 
+water.noaa.gov to see all the hydrographs for individual locations. 
+
+Quiet/dry weather tonight and seasonably cold. Gusty west winds will 
+diminish with sunset along with diurnal clouds giving way to mostly 
+clear conditions. Lows mainly 25-30 outside of the urban areas and 
+the coastline, where lows will fall into the low 30s. These 
+subfreezing temps outside the urbans areas will be sufficient for 
+any standing water from swollen rivers/stream/creeks to yield some 
+icy spots on area roadways. Thus, heads up to morning commuters.  
+
+KEY MESSAGE 2...Other than a period of light snow or flurries 
+Wednesday morning, dry weather prevails, along with seasonably cold 
+temperatures.
+
+Strong short wave trough rounding the base of the mid level trough 
+over the Mid Atlc, pivots up the coastline and takes on a negative 
+tilt as it advects across SNE Wed morning. Modest forcing for ascent 
+accompanying this feature, however a lack of deep layer moisture. In 
+fact, model soundings struggle to saturate the column. This also is 
+evident in models only offering chance pops and cloud bases 3,000-
+4,000 ft, which is difficult to get accumulating snow. Most of the 
+model guid only offers a few hundreds of qpf, which seems reasonable 
+for this type of event. Hence, only expecting a trace to a half inch 
+in most locations. Upper end/worst case scenario would be 1-2" 
+(higher terrain given marginal surface temps and light snow 
+intensity) if models underestimate deep layer moisture given trough 
+taking on a negative tilt. However, the more likely scenario is a 
+trace to a half inch and confined to non-paved surfaces outside the 
+high terrain given marginal surface temps. Otherwise, light 
+snow/flurries ending around midday followed by a dry and blustery 
+afternoon. Seasonably cold with highs 35-40, feeling cooler with the 
+chilly NW breeze 10-20 mph. 
+
+KEY MESSAGE 3...Next chance of meaningful precip will be around 
+Saturday, with a chance of rain and/or snow
+
+All model guidance has a robust short wave trough in the WNW flow 
+aloft approaching SNE Sat. The dilemma is how quickly can this 
+positive/open tilt trough transition to a closed wave before moving 
+offshore. Large spread remains in the 12z guidance and given still 4 
+days away, all of these solutions are in play. Thus, not much else 
+to add other than a chance of rain and/or snow, with accumulations 
+possible. Stay tuned! 
+
+&&
+
+.AVIATION /19Z TUESDAY THROUGH SUNDAY/...
+Forecaster Confidence Levels...
+
+Low - less than 30 percent.
+Moderate - 30 to 60 percent.
+High - greater than 60 percent.
+
+TAF UPDATE: 18Z
+
+This afternoon...High confidence.
+
+MVFR cigs early this afternoon will erode and lift to VFR cloud 
+bases late this afternoon, along with gusty west winds 
+diminishing with sunset. 
+
+Tonight...High confidence.
+
+VFR, dry conditions along with light W to NW winds less than 10 kt.
+
+Wednesday...Moderate confidence.
+
+Marginal MVFR/VFR cigs in the morning and accompanied by a period of 
+light snow/flurries. Any vsby restriction will likely be 6 miles or 
+greater most of the time. Snow accumulations less than 0.5 inches. 
+Given the very light snow intensity, any accumulation likely 
+confined to the colder/non paved surfaces. Drying out in the 
+afternoon along with cigs lifting to VFR. NW winds increasing 15-20 
+kt in the afternoon. 
+
+Wed night...high confidence. 
+
+VFR, dry weather and NW winds easing. 
+
+KBOS Terminal...Moderate confidence in TAF. Period of light 
+snow/flurries 12z-16z Wed in marginal VFR/MVFR conditions. Given 
+surface temps at or above freezing, along with light snow intensity, 
+snow accumulations of 0.5 inch or less and mainly on non paved 
+surfaces. 
+
+KBDL Terminal...Moderate confidence in TAF. Period of light 
+snow/flurries 10z-14z Wed in marginal VFR/MVFR conditions. Given 
+light snow intensity, snow accumulations of 0.5 inch or less.
+
+Outlook /Thursday through Sunday/...
+
+Thursday through Friday Night: VFR. 
+
+Saturday: VFR. Chance RA, slight chance SN.
+
+Saturday Night: VFR. Breezy. Chance RA, slight chance SN.
+
+Sunday: VFR. Breezy. 
+
+&&
+
+.MARINE...
+Forecaster Confidence Levels...
+
+Low - less than 30 percent.
+Moderate - 30 to 60 percent.
+High - greater than 60 percent.
+
+Through tonight...High confidence.
+
+West winds 20-30 kt diminishing with sunset and further overnight. 
+Dry weather and good vsby. 
+
+Wednesday...high confidence. 
+
+Developing low pres tracks east of the MA waters across Georges Bank 
+and then into the Maritimes. Light NNW winds in the morning, 
+increase to 15-25 kt in the afternoon. Some morning snow 
+showers/flurries may limit vsby to around 6 nm at times. 
+
+Wednesday night...high confidence.  
+
+As Maritime low moves farther away, NW winds slowly ease. Dry 
+weather and good vsby for the MA/RI waters. 
+
+Outlook /Thursday through Sunday/...
+
+Thursday through New Years Day: Winds less than 25 kt. Seas up
+to 5 ft. 
+
+Friday Night: Winds less than 25 kt. Areas of seas approaching
+5 ft. Slight chance of rain. 
+
+Saturday: Winds less than 25 kt. Seas up to 5 ft. Chance of
+rain. 
+
+Saturday Night: Low risk for Small Craft Advisory winds with
+gusts up to 30 kt. Seas up to 5 ft. Chance of rain. 
+
+Sunday: Strong winds with local gusts up to 30 kt. Rough seas
+up to 8 ft. Slight chance of rain, slight chance of snow. 
+
+&&
+
+.BOX WATCHES/WARNINGS/ADVISORIES...
+CT...None.
+MA...None.
+RI...None.
+MARINE...Small Craft Advisory until 7 PM EST this evening for ANZ230-
+     231.
+     Small Craft Advisory until 7 AM EST Wednesday for ANZ232>235-
+     237-251.
+     Small Craft Advisory until 7 PM EST Wednesday for ANZ250-
+     254>256.
+
+&&
+
+$$
+
+DISCUSSION...Nocera
+AVIATION...Nocera
+MARINE...Nocera

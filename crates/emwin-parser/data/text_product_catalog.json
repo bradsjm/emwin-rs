@@ -2165,7 +2165,8 @@
     "routing": "generic",
     "body_behavior": "catalog",
     "extractors": [
-      "vtec_events"
+      "vtec_events",
+      "ugc"
     ]
   },
   "NSP": {

@@ -1,0 +1,52 @@
+SXUS83 KAPX 291938
+OMRAPX
+
+Marine Observations
+National Weather Service Gaylord MI
+238 PM EST Tue Dec 29 2026
+
+                    WIND  DATA (KTS)   WAVES  WATER          
+SITE   DATE/TIME   DIR   SPEED   GUST  (FT)  TEMP(F) SITE NAME
+-------------------------------------------------------------
+
+Lake Superior/St Marys River
+
+GRMM4   291850Z    250      3                        Grand Marais
+GRMM4   291850Z    250      3                        Grand Marais
+PTIM4   291900Z    330     12     15                 Point Iroquois
+CYAM    291900Z    280      6                        SOO (Canada)
+KANJ    291855Z    300      5                        Sault Ste Marie
+SWPM4   291900Z    340      3      5                 S.W. Pier
+LTRM4   291900Z    310      2      3                 Little Rapids
+RCKM4   291900Z    310      5      8                 Rock Cut
+WNEM4   291900Z    340      6      8                 West Nebish Island
+
+Lake Huron
+
+DTLM4   291900Z     10      8                  39.74    DeTour Village
+KDRM    291915Z    360      4                        Drummond Island
+KMCD    291915Z    360      6                        Mackinac Island
+MACM4   291900Z     20      5                  37.57    Mackinac City
+KSLH    291915Z    360      5                        Cheboygan Airport
+KPZQ    291915Z    360      4                        Rogers City
+KAPN    291854Z    350      7                        Alpena Guard Base
+APNM4   291920Z    350      7     10                 Alpena Harbor Light
+TBIM4   291900Z     10     11     13                 Thunder Bay Island
+SPTM4   291850Z    350     15     17                 Sturgeon Point Light
+KOSC    291915Z     10      9                        Oscoda
+
+Lake Michigan
+
+KISQ    291915Z     30      4                        Manistique
+PNLM4   291900Z     20      7      9                 Port Inland
+NABM4   291840Z     20      8     12                 Naubinway
+KSJX    291915Z    350      5                        St James
+KPLN    291854Z    350      3                        Pellston
+KMGN    291915Z    260      4                        Harbor Springs
+KCVX    291915Z    350      7                        Charlevoix
+GTLM4   291840Z     40      8     10                 Grand Traverse Light
+KTVC    291853Z     30      5                        Traverse City
+KFKS    291915Z     20      7                        Frankfort
+BSBM4   291840Z     20     11     13                 Big Sable Point
+LDTM4   291900Z     80      1      3                 Ludington
+KLDM    291915Z     50      4                        Ludington Airport

@@ -29,6 +29,13 @@ pub enum LocalObservationSection {
         /// County rows in source order.
         rows: Vec<MesonetObservation>,
     },
+    /// OMR marine observations grouped by the printed waterway.
+    MarineSites {
+        /// Printed section heading.
+        name: String,
+        /// Observations in source order, including repeated station times.
+        rows: Vec<MarineSiteObservation>,
+    },
     /// OSOILM marine observations.
     MarineObservations {
         /// Marine rows in source order.
@@ -116,6 +123,29 @@ pub struct MesonetObservation {
     pub one_hour_precipitation: Option<f64>,
     /// Printed daily precipitation.
     pub daily_precipitation: Option<f64>,
+}
+
+/// One site in an OMR wind, wave and water temperature table.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MarineSiteObservation {
+    /// Printed station identifier.
+    pub site: String,
+    /// Printed DDHHMMZ observation time.
+    pub time: String,
+    /// True only when CALM replaces the wind direction.
+    pub calm: bool,
+    /// Direction in degrees, retaining 360 for north.
+    pub wind_direction: Option<u16>,
+    /// Sustained wind speed in knots.
+    pub wind_speed_kt: Option<u16>,
+    /// Gust speed in knots.
+    pub wind_gust_kt: Option<u16>,
+    /// Wave height in feet.
+    pub wave_height_ft: Option<f64>,
+    /// Water temperature in degrees Fahrenheit.
+    pub water_temperature_f: Option<f64>,
+    /// Station name following the measurement columns.
+    pub site_name: String,
 }
 
 /// One OSOILM marine observation row.
@@ -270,7 +300,7 @@ pub(crate) fn parse(
     text: &str,
     issues: &mut Vec<ProductParseIssue>,
 ) -> Option<Option<LocalObservations>> {
-    if !afos.starts_with("OSO") && !afos.starts_with("RRM") {
+    if !afos.starts_with("OSO") && !afos.starts_with("RRM") && !afos.starts_with("OMR") {
         return None;
     }
     // Share one list of header lines across layout checks.
@@ -290,6 +320,8 @@ pub(crate) fn parse(
             (false, false, false, true) => parse_lix(text, issues),
             _ => return None,
         }
+    } else if afos.starts_with("OMR") {
+        parse_omr(&lines, issues)?
     } else if looks_like_rrmewx(&lines) {
         parse_rrmewx(text, issues)
     } else {
@@ -323,6 +355,7 @@ fn section_has_rows(section: &LocalObservationSection) -> bool {
     match section {
         LocalObservationSection::SelectedCoastal { rows } => !rows.is_empty(),
         LocalObservationSection::CountyMesonet { rows, .. } => !rows.is_empty(),
+        LocalObservationSection::MarineSites { rows, .. } => !rows.is_empty(),
         LocalObservationSection::MarineObservations { rows } => !rows.is_empty(),
         LocalObservationSection::OceanWaterTemperatures { rows } => !rows.is_empty(),
         LocalObservationSection::SoilTemperatures { rows, .. } => !rows.is_empty(),
@@ -1006,6 +1039,115 @@ fn parse_hfo(text: &str, issues: &mut Vec<ProductParseIssue>) -> Vec<LocalObserv
     }]
 }
 
+/// Match the fixed column positions and units before accepting any OMR measurements.
+fn parse_omr(
+    lines: &[&str],
+    issues: &mut Vec<ProductParseIssue>,
+) -> Option<Vec<LocalObservationSection>> {
+    // Only this pair establishes the field widths used below.
+    let header = lines.windows(2).position(|pair| {
+        pair[0].trim_end() == "                    WIND  DATA (KTS)   WAVES  WATER"
+            && pair[1].trim_end()
+                == "SITE   DATE/TIME   DIR   SPEED   GUST  (FT)  TEMP(F) SITE NAME"
+    })?;
+    // A heading applies only to the next block of rows, never across a damaged group.
+    let mut sections = Vec::new();
+    // The table ends at the product delimiter.
+    let table = &lines[header + 2..];
+    // Limit the split to rows before the first delimiter.
+    let end = table
+        .iter()
+        .position(|line| line.trim().starts_with("$$"))
+        .unwrap_or(table.len());
+    // Each waterway occupies a separate paragraph above its station observations.
+    let mut heading = None;
+    for block in table[..end].split(|line| line.trim().is_empty()) {
+        if block.is_empty() || matches!(block, [line] if line.trim().bytes().all(|b| b == b'-')) {
+            continue;
+        }
+        if let [line] = block
+            && line.starts_with(char::is_alphabetic)
+            && line
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, ' ' | '/'))
+        {
+            if let Some(empty) = heading.replace(line.trim()) {
+                push_invalid_row(issues, empty);
+            }
+            continue;
+        }
+        let Some(name) = heading.take() else {
+            push_invalid_row(issues, block[0]);
+            continue;
+        };
+        // One rejected row does not invalidate its neighbors.
+        let mut rows = Vec::new();
+        for line in block {
+            if let Some(row) = parse_marine_site(line) {
+                rows.push(row);
+            } else {
+                push_invalid_row(issues, line);
+            }
+        }
+        if !rows.is_empty() {
+            sections.push(LocalObservationSection::MarineSites {
+                name: name.to_owned(),
+                rows,
+            });
+        }
+    }
+    if let Some(empty) = heading {
+        push_invalid_row(issues, empty);
+    }
+    Some(sections)
+}
+
+/// Reject fused columns and short rows before parsing individual readings.
+fn parse_marine_site(line: &str) -> Option<MarineSiteObservation> {
+    if !line.get(..53)?.is_ascii()
+        || line.bytes().any(|b| b.is_ascii_control())
+        || [6, 16, 23, 31, 38, 44, 52]
+            .iter()
+            .any(|&i| line.as_bytes()[i] != b' ')
+    {
+        return None;
+    }
+    // Identifiers and printed UTC tokens are mandatory even on sparse rows.
+    let site = field(line, 0, Some(6));
+    if !(4..=5).contains(&site.len())
+        || !site
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+    {
+        return None;
+    }
+    // Do not infer the month or year from the bulletin issue time.
+    let time = field(line, 7, Some(16));
+    super::parse_day_hour_minute(time.strip_suffix('Z')?, false)?;
+    // CALM is a reported state, not a numeric direction or a missing reading.
+    let direction = field(line, 17, Some(23));
+    // Keep the numeric direction separate from the printed calm marker.
+    let wind_direction = if direction == "CALM" {
+        None
+    } else {
+        optional_u16(direction)?
+    };
+    if wind_direction.is_some_and(|d| d > 360) {
+        return None;
+    }
+    Some(MarineSiteObservation {
+        site: site.to_owned(),
+        time: time.to_owned(),
+        calm: direction == "CALM",
+        wind_direction,
+        wind_speed_kt: optional_u16(field(line, 24, Some(31)))?,
+        wind_gust_kt: optional_u16(field(line, 32, Some(38)))?,
+        wave_height_ft: optional_f64(field(line, 39, Some(44)))?,
+        water_temperature_f: optional_f64(field(line, 45, Some(52)))?,
+        site_name: optional_text(field(line, 53, None))?,
+    })
+}
+
 /// Parses one OSOLIX lake row from its fixed columns.
 fn parse_lake_row(line: &str, width: usize) -> Option<LakeObservation> {
     // Align the measurements with their column labels.
@@ -1295,6 +1437,85 @@ $$
         // Public pipeline test input uses the normal AFOS envelope.
         let source = format!("{body}\n");
         enrich_product(&format!("{afos}.TXT"), source.as_bytes())
+    }
+
+    #[test]
+    fn marine_site_columns_require_the_printed_units_and_keep_valid_neighbors() {
+        let header = "SXUS83 KXYZ 291938\nOMRXYZ\n                    WIND  DATA (KTS)   WAVES  WATER\nSITE   DATE/TIME   DIR   SPEED   GUST  (FT)  TEMP(F) SITE NAME\n\nLake Test\n\n";
+        let full = "KXYZ    291915Z    360      4      9    2.5    39.74    North Pier";
+        let calm = "LDTM4   291900Z   CALM             1                 Ludington";
+        let product = enrich("OMRXYZ", &format!("{header}{calm}\n{full}\n$$\n{full}"));
+        assert!(product.issues.is_empty(), "{:?}", product.issues);
+        let table = product.parsed.unwrap();
+        let LocalObservationSection::MarineSites { rows, .. } =
+            &table.as_local_observations().unwrap().sections[0]
+        else {
+            panic!("expected marine sites")
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].calm);
+        assert_eq!(rows[0].wind_direction, None);
+        assert_eq!(rows[0].wind_speed_kt, None);
+        assert_eq!(rows[0].wind_gust_kt, Some(1));
+        assert_eq!(rows[1].wave_height_ft, Some(2.5));
+        assert_eq!(rows[1].wind_direction, Some(360));
+
+        for other in [
+            header.replace("KTS", "MPH"),
+            header.replace("TEMP(F)", "TEMP(C)"),
+            header.replace("   DIR", " DIR"),
+            header.replace("OMRXYZ", "OSOXYZ"),
+        ] {
+            assert_eq!(
+                enrich("OMRXYZ", &format!("{other}{full}")).family,
+                Some("nws_text_product")
+            );
+        }
+        for bad in [
+            full.replace("291915Z", "292415Z"),
+            full.replace("360", "361"),
+            full.replace("4      9", "40000009"),
+            full.replace("39.74", "NaN  "),
+            full.replace("360", "3\0O"),
+            full[..28].to_owned(),
+        ] {
+            let mixed = enrich("OMRXYZ", &format!("{header}{full}\n{bad}\n{calm}"));
+            assert_eq!(mixed.issues.len(), 1, "{bad}");
+            assert_eq!(mixed.issues[0].code, "invalid_local_observation_row");
+            assert_eq!(
+                mixed.parsed,
+                Some(ProductArtifact::LocalObservations(parse_body(
+                    "OMRXYZ",
+                    &format!("{header}{full}\n{calm}")
+                )))
+            );
+        }
+        // Damaged or missing group labels cannot move stations into an adjacent waterway.
+        let broken = enrich(
+            "OMRXYZ",
+            &format!("{header}{full}\n\nLake\0Broken\n\n{calm}\n\nOther Lake\n\n{full}"),
+        );
+        assert_eq!(
+            broken.extraction_quality().outcome,
+            crate::ExtractionOutcome::Partial
+        );
+        let groups = broken.parsed.unwrap();
+        let sections = &groups.as_local_observations().unwrap().sections;
+        assert_eq!(sections.len(), 2);
+        for (section, expected) in sections.iter().zip(["Lake Test", "Other Lake"]) {
+            let LocalObservationSection::MarineSites { name, rows } = section else {
+                panic!("expected marine sites")
+            };
+            assert_eq!(name, expected);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].site, "KXYZ");
+        }
+        let empty = enrich("OMRXYZ", header);
+        assert_eq!(empty.family, Some("local_observations_bulletin"));
+        assert_eq!(
+            empty.extraction_quality().outcome,
+            crate::ExtractionOutcome::Malformed
+        );
     }
 
     #[test]

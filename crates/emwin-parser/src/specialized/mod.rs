@@ -13,8 +13,9 @@ pub use rainfall::{RainfallAmount, RainfallBulletin, RainfallStation};
 pub mod local;
 pub use local::{
     CoastalObservation, HawaiiWindObservation, HourlyReport, LakeObservation,
-    LocalObservationSection, LocalObservations, MarineObservation, MesonetObservation,
-    PressureStation, PressureValues, SoilTemperatureObservation, WaterTemperatureObservation,
+    LocalObservationSection, LocalObservations, MarineObservation, MarineSiteObservation,
+    MesonetObservation, PressureStation, PressureValues, SoilTemperatureObservation,
+    WaterTemperatureObservation,
 };
 pub mod cf6;
 pub mod cli;

@@ -1,0 +1,107 @@
+FXUS63 KOAX 291933
+AFDOAX
+
+Area Forecast Discussion
+National Weather Service Omaha/Valley NE
+133 PM CST Tue Dec 29 2026
+
+.KEY MESSAGES...
+
+- Dense fog will persist across southeast Nebraska and southwest
+  Iowa through 9-11 AM Wednesday. Expect visibility under 1/4 
+  mile and a few slick spots, especially on elevated and 
+  untreated surfaces.
+
+- Dry and mild weather is expected into the start of the new 
+  year.
+
+- A storm system pushing across the country's mid-section will
+  bring rain to our area. 
+
+&&
+
+.DISCUSSION...
+Issued at 135 PM CST Tue Dec 29 2026
+
+The Dakotas and eastern Nebraska are directly under strong
+northerly flow at H5 this afternoon as a jet streak rounds the
+base of a Midwest trof and an amplified ridge breaks down over 
+the Front Range. A ridge of high pressure at the sfc keeps SSE
+winds light at 0-7 kts. 
+
+The primary forecast concern in the short-term is the dense fog
+that has been reluctant to dissipate this morning, despite NWM
+insistence. In fact, the SSE winds has pushed the fog a dozen 
+miles farther west this afternoon. Have gone bold and pushed the
+FOG ADVISORY'S expiration all the way back another 21 hours... 
+until Wednesday morning at 9am. 
+
+Because of today's persistent fog, have lowered high temp
+expectations along and east of the Missouri River where some
+locations will spin their wheels in the lower-30s all day.
+
+.WEDNESDAY, THURSDAY, and FRIDAY...
+
+Partly cloudy skies will be a welcomed sight across Iowa and the
+warmer temps will shlep along. Expect mid-40s to lower-50s each
+day with southerly winds. These numbers are well above typical 
+highs for year's end (mid-30s). Considering the time of year,
+this weather is particularly pleasant. 
+
+.THE WEEKEND...
+
+A deep and progressive trof crashes ashore on Saturday morning,
+bringing a moist and unstable airmass through the Four Corners
+area. Ahead of the system, temps remain mild and mostly
+unchanged from the work week's second half. Saturday's southerly
+winds will become breezy as the sfc pressure gradient tightens
+with a sfc low developing in the lee of the Rockies. 
+
+Ejecting as a closed and stacked low with a negative tilt, the
+system will have the ability to produce some severe weather
+south of here (Texas). 
+
+Precip chances peak near 90% across our area on Sunday afternoon
+in the eastern flank of the system. Southern flow should keep
+temps well-above freezing and keep the p-type as rain. NAEFS and
+the EC climatological percentages show this system will be in
+the 99th percentile for wind strength, PWAT, and IVT relative to
+time-of-year. LREF suggests a 15-25% chance of 1" of rain for 
+the area and a 50-70% chance of 0.5". 
+
+A wintry mix could develop late on Sunday night / early Monday
+morning as the showers taper and end... especially near the SD
+border. Accumulating snow is not expected this far southeast. 
+Deterministic guidance seems to be in pretty good agreement, but
+should the system slow down or alter its progged track, temps 
+could end up being colder when the precip falls. 
+
+Thankfully the system's Pacific origins helps keep the coldest
+temps at bay. Zonal flow behind the system should preclude a
+significant cool down and the mild winter will look to spill 
+into 2027. 
+
+&&
+
+.AVIATION /18Z TAFS THROUGH 18Z WEDNESDAY/...
+Issued at 1059 AM CST Tue Dec 29 2026
+
+Fog has persisted in the KOMA area and confidence is not high
+for when it will finally break. Fog will clear eventually before
+returning tonight, mostly across southwestern IA and far
+northeastern NE, timing of which is also somewhat unclear.
+Otherwise, southeasterly winds of 5-10 kts will persist.
+
+&&
+
+.OAX WATCHES/WARNINGS/ADVISORIES...
+NE...Dense Fog Advisory until 9 AM CST Wednesday for NEZ091-093.
+IA...Dense Fog Advisory until 9 AM CST Wednesday for IAZ055-056-069-
+     079-080-090-091.
+
+&&
+
+$$
+
+DISCUSSION...Nicolaisen
+AVIATION...Matousek/Nicolaisen

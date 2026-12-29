@@ -6,7 +6,7 @@
 use super::{TextProductBodyBehavior, TextProductCatalogEntry, TextProductRouting};
 use crate::body::BodyExtractorId;
 
-pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-12-27T16:52:26Z";
+pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-12-29T19:50:29Z";
 pub const TEXT_PRODUCT_ENTRY_COUNT: usize = 512;
 
 pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_COUNT] = [
@@ -2346,7 +2346,7 @@ pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_CO
         title: "Nearshore Marine Forecast / Surf Forecast",
         routing: TextProductRouting::Generic,
         body_behavior: TextProductBodyBehavior::Catalog,
-        extractors: &[BodyExtractorId::VtecEvents],
+        extractors: &[BodyExtractorId::VtecEvents, BodyExtractorId::Ugc],
     },
     TextProductCatalogEntry {
         pil: "NSP",

@@ -13,6 +13,133 @@ fn assert_bodyless_text_product(case: &common::FixtureCase) {
 }
 
 #[test]
+fn nearshore_forecasts_preserve_standalone_marine_sections() {
+    for case in fixture_cases("generic", "nearshore_marine_forecast") {
+        let product = enrich(&case);
+        assert_generic_body(&product, &case);
+        let (zones, expires) = if case.name.ends_with("NSHGRBUS.TXT") {
+            (
+                vec![vec![521, 522], vec![541, 542, 543]],
+                "2026-12-29T23:00:00Z",
+            )
+        } else {
+            assert!(case.name.ends_with("NSHGRRUS.TXT"));
+            (
+                (844..=849).rev().map(|id| vec![id]).collect(),
+                "2026-12-30T09:00:00Z",
+            )
+        };
+        let sections = product
+            .body
+            .as_ref()
+            .unwrap()
+            .as_generic()
+            .unwrap()
+            .ugc
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            sections.len(),
+            zones.len(),
+            "{}: one section per zone header",
+            case.name
+        );
+        for (section, expected) in sections.iter().zip(zones) {
+            assert_eq!(
+                section.expires,
+                expires.parse::<chrono::DateTime<chrono::Utc>>().unwrap()
+            );
+            assert_eq!(
+                section.marine_zones["LM"]
+                    .iter()
+                    .map(|area| area.id)
+                    .collect::<Vec<_>>(),
+                expected,
+                "{}: zone range or order",
+                case.name
+            );
+        }
+        assert_eq!(
+            product.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Parsed
+        );
+    }
+}
+
+#[test]
+fn nearshore_events_keep_segment_ownership_and_diagnostics() {
+    let source = "FZUS53 KGRB 291936\nNSHGRB\nLMZ521-292300-\n/O.NEW.KGRB.SC.Y.0012.261229T1936Z-261229T2300Z/\n$$\nLMZ522-292300-";
+    let product = common::inline("NSHGRB.TXT", source.as_bytes());
+    let segments = &product
+        .body
+        .as_ref()
+        .unwrap()
+        .as_vtec_event()
+        .unwrap()
+        .segments;
+    assert_eq!(segments.len(), 1);
+    assert_eq!(segments[0].ugc_sections.len(), 1);
+    assert_eq!(segments[0].ugc_sections[0].marine_zones["LM"][0].id, 521);
+    let damaged = common::inline("NSHGRB.TXT", source.replace(".0012.", ".bad.").as_bytes());
+    assert!(damaged.body.is_none());
+    assert_eq!(damaged.issues.len(), 1);
+    let (body, issues) = emwin_parser::enrich_body("LMZ521-292300-", "NSH", None);
+    assert!(body.is_none());
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].code, "missing_reference_time");
+}
+
+#[test]
+fn optional_geography_does_not_count_prose_as_a_missed_extraction() {
+    for family in ["area_forecast_discussion", "public_information_statement"] {
+        for case in fixture_cases("generic", family) {
+            let mut product = enrich(&case);
+            assert_family(&product, "nws_text_product", &case);
+            let quality = product.extraction_quality_with_source(&case.bytes);
+            assert_eq!(
+                quality.outcome,
+                emwin_parser::ExtractionOutcome::Unstructured,
+                "{}: prose has no formal UGC block",
+                case.name
+            );
+            assert!(
+                !quality.expected_extraction,
+                "{}: optional geography",
+                case.name
+            );
+            product.header = None;
+            assert_eq!(
+                product.extraction_quality(),
+                quality,
+                "{}: PIL fallback",
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn optional_geography_still_counts_formal_and_damaged_ugc() {
+    for pil in ["AFD", "PNS"] {
+        let quality = |ugc| {
+            common::inline(
+                "REPORT.TXT",
+                format!("NOUS43 KJKL 281935\n{pil}JKL\n{ugc}\n$$").as_bytes(),
+            )
+            .extraction_quality()
+        };
+        let parsed = quality("KYZ050-282300-");
+        assert!(parsed.expected_extraction);
+        assert_eq!(parsed.ugc_identifiers, 1);
+        let damaged = quality("KYZ050-289900-");
+        assert!(damaged.expected_extraction);
+        assert_eq!(damaged.outcome, emwin_parser::ExtractionOutcome::Malformed);
+    }
+    let forecast = common::inline("ZFPJKL.TXT", b"FPUS53 KJKL 281935\nZFPJKL\nForecast");
+    assert!(forecast.extraction_quality().expected_extraction);
+}
+
+#[test]
 fn forecast_discussion_keeps_aviation_prose() {
     for line in [
         "METAR observations and area webcams indicate low clouds and fog",
@@ -190,6 +317,66 @@ fn water_temperature_only_tables_keep_missing_readings_distinct_from_zero() {
     assert_eq!(rows[1].sea_f, None);
     assert_eq!(rows[2].sea_f, Some(52));
 }
+#[test]
+fn marine_site_tables_preserve_groups_duplicate_times_and_sparse_columns() {
+    for case in fixture_cases("specialized", "local_observations") {
+        let product = enrich(&case);
+        let table = common::assert_specialized(&product, "local_observations_bulletin", &case, &[])
+            .as_local_observations()
+            .unwrap();
+        assert_eq!(
+            product.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Parsed,
+            "{}",
+            case.name
+        );
+        let mut sites = Vec::new();
+        assert_eq!(table.sections.len(), 3);
+        for (section, (heading, count)) in table.sections.iter().zip([
+            ("Lake Superior/St Marys River", 9),
+            ("Lake Huron", 11),
+            ("Lake Michigan", 13),
+        ]) {
+            let emwin_parser::LocalObservationSection::MarineSites { name, rows } = section else {
+                panic!("{}: expected a marine site section", case.name)
+            };
+            assert_eq!(name, heading);
+            assert_eq!(rows.len(), count, "{}: {heading}", case.name);
+            sites.extend(rows);
+        }
+        assert_eq!(
+            sites[0], sites[1],
+            "{}: the source repeats Grand Marais",
+            case.name
+        );
+        assert_eq!(
+            sites
+                .iter()
+                .map(|row| (&row.site, &row.time))
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            32
+        );
+        assert_eq!(sites[0].site, "GRMM4");
+        assert_eq!(sites[0].time, "291850Z");
+        assert_eq!(sites[0].wind_gust_kt, None);
+        assert_eq!(sites[2].site_name, "Point Iroquois");
+        assert_eq!(
+            (
+                sites[2].wind_direction,
+                sites[2].wind_speed_kt,
+                sites[2].wind_gust_kt
+            ),
+            (Some(330), Some(12), Some(15))
+        );
+        assert_eq!(sites[9].site_name, "DeTour Village");
+        assert_eq!(sites[9].wave_height_ft, None);
+        assert_eq!(sites[9].water_temperature_f, Some(39.74));
+        assert_eq!(sites[12].water_temperature_f, Some(37.57));
+        assert_eq!(sites[32].site, "KLDM");
+    }
+}
+
 #[test]
 fn marine_only_roundup_routes_without_a_title() {
     for afos in ["RWRBOY", "MAROBS"] {

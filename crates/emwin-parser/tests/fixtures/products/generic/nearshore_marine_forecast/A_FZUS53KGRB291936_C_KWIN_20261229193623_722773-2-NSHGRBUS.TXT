@@ -1,0 +1,44 @@
+FZUS53 KGRB 291936
+NSHGRB
+
+Nearshore Marine Forecast
+National Weather Service Green Bay WI
+136 PM CST Tue Dec 29 2026
+
+For waters within five nautical miles of shore on Lake Michigan
+
+LMZ521-522-292300-
+Green Bay south of line from Cedar River to Rock Island Passage
+and north of a line from Oconto WI to Little Sturgeon Bay WI-
+Green Bay south of line from Oconto WI to Little Sturgeon Bay WI-
+136 PM CST Tue Dec 29 2026
+
+.THIS AFTERNOON...N wind 5 to 10 kts. Waves 2 ft or less. Mostly
+cloudy. 
+.TONIGHT...N wind 5 to 10 kts. Waves 2 ft or less. Patchy dense
+fog. 
+.WEDNESDAY...NW wind around 5 kts backing W in the late morning
+and afternoon. Waves 2 ft or less. Patchy dense fog in the
+morning. 
+.WEDNESDAY NIGHT...SW wind 5 to 10 kts. Waves 2 ft or less.
+Partly cloudy in the evening then becoming mostly cloudy.  
+
+$$
+
+LMZ541>543-292300-
+Rock Island Passage to Sturgeon Bay WI-
+Sturgeon Bay to Two Rivers WI-Two Rivers to Sheboygan WI-
+136 PM CST Tue Dec 29 2026
+
+.THIS AFTERNOON...N wind 5 to 10 kts. Waves 2 ft or less. Mostly
+cloudy. 
+.TONIGHT...N wind 5 to 10 kts. Waves 2 ft or less. Mostly cloudy.
+.WEDNESDAY...NW wind around 5 kts backing W in the late morning
+and afternoon. Waves 2 ft or less. Mostly cloudy. 
+.WEDNESDAY NIGHT...SW wind 5 to 10 kts. Waves 2 ft or less.
+Partly cloudy in the evening then becoming mostly cloudy.  
+
+$$
+
+See Lake Michigan Open Lake Forecast for Friday through Sunday.
+

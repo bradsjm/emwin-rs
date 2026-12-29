@@ -1,0 +1,161 @@
+FZUS53 KGRR 291936
+NSHGRR
+
+Nearshore Marine Forecast
+National Weather Service Grand Rapids MI
+236 PM EST Tue Dec 29 2026
+
+For waters within five nautical miles of shore on Lake Michigan
+
+LMZ849-300900-
+Pentwater to Manistee MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves around 1 foot. 
+.TONIGHT...Northeast winds 5 to 15 knots. Mostly cloudy. Waves
+around 1 foot. 
+.WEDNESDAY...Northeast winds around 5 knots backing west in the late
+morning and afternoon. Mostly cloudy. Waves 1 foot or less. 
+.WEDNESDAY NIGHT...Southwest winds 5 to 15 knots. Partly cloudy.
+Waves 1 to 2 feet. 
+.THURSDAY...South winds 15 to 25 knots. Mostly cloudy. Waves 1 to
+3 feet building to 3 to 5 feet in the late morning and afternoon. 
+.THURSDAY NIGHT...Southwest winds 10 to 20 knots. Mostly cloudy.
+Waves 3 to 5 feet subsiding to 1 to 3 feet after midnight. 
+.NEW YEARS DAY...East winds around 10 knots backing northeast early
+in the afternoon. Mostly cloudy. Waves 1 to 2 feet. 
+.SATURDAY...Northeast winds 5 to 15 knots. Mostly cloudy. Waves
+1 foot or less. 
+.SUNDAY...Southeast winds 10 to 20 knots. Partly sunny. Waves around
+1 foot. 
+
+$$
+
+LMZ848-300900-
+Whitehall to Pentwater MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves around 1 foot. 
+.TONIGHT...Northeast winds 5 to 15 knots. Mostly cloudy. Waves
+around 1 foot. 
+.WEDNESDAY...North winds around 5 knots backing west early in the
+afternoon. Mostly cloudy. Waves 1 foot or less. 
+.WEDNESDAY NIGHT...Southwest winds 5 to 15 knots. Partly cloudy.
+Waves 1 to 3 feet. 
+.THURSDAY...South winds 15 to 25 knots. Mostly cloudy. Waves 3 to
+5 feet. 
+.THURSDAY NIGHT...Southwest winds 15 to 25 knots decreasing to 10 to
+15 knots after midnight. Mostly cloudy. Waves 3 to 5 feet subsiding
+to 2 to 4 feet after midnight. 
+.NEW YEARS DAY...Southeast winds 10 to 15 knots backing northeast
+early in the afternoon. Mostly cloudy. Waves 1 to 2 feet. 
+.SATURDAY...Northeast winds 10 to 15 knots. Partly sunny. Waves
+1 foot or less. 
+.SUNDAY...Southeast winds 10 to 20 knots. Partly sunny. Waves 1 to
+2 feet. 
+
+$$
+
+LMZ847-300900-
+Grand Haven to Whitehall MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves 1 foot or less. 
+.TONIGHT...North winds 5 to 15 knots. Mostly cloudy. Waves around
+1 foot. 
+.WEDNESDAY...Northeast winds around 5 knots backing west early in
+the afternoon. Mostly cloudy. Waves less than 1 foot. 
+.WEDNESDAY NIGHT...Southwest winds 5 to 15 knots increasing to 15 to
+20 knots after midnight. Partly cloudy. Waves 1 to 3 feet. 
+.THURSDAY...South winds 15 to 25 knots. Mostly cloudy. Waves 3 to
+5 feet. 
+.THURSDAY NIGHT...Southwest winds 15 to 25 knots. Mostly cloudy.
+Waves 3 to 5 feet subsiding to 2 to 4 feet after midnight. 
+.NEW YEARS DAY...South winds 10 to 15 knots backing northeast early
+in the afternoon. Mostly cloudy. Waves 1 to 3 feet. 
+.SATURDAY...Northeast winds 10 to 15 knots. Mostly cloudy. Waves
+1 foot or less. 
+.SUNDAY...East winds 10 to 20 knots. Partly sunny. Waves 1 to
+2 feet. 
+
+$$
+
+LMZ846-300900-
+Holland to Grand Haven MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves 1 foot or less. 
+.TONIGHT...North winds 5 to 15 knots. Mostly cloudy. Waves around
+1 foot. 
+.WEDNESDAY...Northeast winds around 5 knots backing west early in
+the afternoon. Mostly cloudy. Waves less than 1 foot. 
+.WEDNESDAY NIGHT...South winds 5 to 15 knots increasing to 15 to
+20 knots after midnight. Partly cloudy. Waves 1 to 3 feet. 
+.THURSDAY...South winds 15 to 25 knots. Mostly cloudy. Waves 3 to
+5 feet. 
+.THURSDAY NIGHT...South winds 10 to 20 knots. Mostly cloudy. Waves
+3 to 5 feet subsiding to 2 to 4 feet after midnight. 
+.NEW YEARS DAY...South winds 10 to 15 knots backing northeast early
+in the afternoon. Mostly cloudy. Waves 1 to 3 feet. 
+.SATURDAY...Northeast winds 10 to 15 knots. Mostly cloudy. Waves
+1 foot or less. 
+.SUNDAY...East winds 10 to 20 knots. Partly sunny. Waves 1 to
+2 feet. 
+
+$$
+
+LMZ845-300900-
+South Haven to Holland MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves 1 foot or less. 
+.TONIGHT...North winds 5 to 15 knots. Mostly cloudy. Waves around
+1 foot. 
+.WEDNESDAY...Northeast winds around 5 knots veering east in the late
+morning and early afternoon, then veering southwest early in the
+afternoon. Mostly cloudy. Waves 1 foot or less. 
+.WEDNESDAY NIGHT...South winds 5 to 15 knots. Partly cloudy. Waves
+1 to 2 feet. 
+.THURSDAY...South winds 10 to 20 knots. Mostly cloudy. Waves 1 to
+3 feet building to 2 to 4 feet in the late morning and afternoon. 
+.THURSDAY NIGHT...South winds 10 to 20 knots. Partly cloudy. Waves
+2 to 4 feet. 
+.NEW YEARS DAY...South winds 10 to 15 knots veering northwest early
+in the afternoon. Mostly cloudy. Waves 1 to 2 feet. 
+.SATURDAY...Northeast winds 10 to 15 knots. Mostly cloudy. Waves
+1 foot or less. 
+.SUNDAY...East winds 10 to 20 knots. Partly sunny. Waves around
+1 foot. 
+
+$$
+
+LMZ844-300900-
+St Joseph to South Haven MI-
+236 PM EST Tue Dec 29 2026
+
+.THROUGH EARLY EVENING...North winds 10 to 15 knots. Mostly cloudy.
+Waves around 1 foot. 
+.TONIGHT...Northeast winds 5 to 15 knots. Mostly cloudy. Waves
+around 1 foot. 
+.WEDNESDAY...Northeast winds around 5 knots veering south in the
+late morning and afternoon. Partly sunny. Waves 1 foot or less. 
+.WEDNESDAY NIGHT...South winds 5 to 15 knots. Mostly clear. Waves
+around 1 foot. 
+.THURSDAY...South winds 10 to 20 knots. Mostly cloudy. Waves 1 to
+3 feet. 
+.THURSDAY NIGHT...South winds 10 to 20 knots. Partly cloudy. Waves
+1 to 3 feet. 
+.NEW YEARS DAY...South winds 10 to 15 knots veering northwest early
+in the afternoon. Mostly cloudy. Waves around 1 foot. 
+.SATURDAY...Northeast winds 10 to 15 knots. Partly sunny. Waves
+around 1 foot. 
+.SUNDAY...Southeast winds 10 to 20 knots. Partly sunny. Waves around
+1 foot. 
+
+$$
+

@@ -363,22 +363,28 @@ fn expected_extraction(
     true
 }
 
-/// Returns whether a generic text product's catalog policy expects body extraction.
+/// Determine whether a generic product without output still called for extraction.
 fn generic_text_expects_extraction(enrichment: &ProductEnrichment) -> bool {
-    if let Some(header) = &enrichment.header
-        && let Some(policy) = resolved_text_product_policy(&header.afos)
-    {
-        return !policy.extractors.is_empty();
+    // Use the base catalog only when the full AFOS policy is unavailable.
+    let policy = enrichment
+        .header
+        .as_ref()
+        .and_then(|header| resolved_text_product_policy(&header.afos))
+        .map(|policy| (policy.pil, policy.extractors))
+        .or_else(|| {
+            enrichment
+                .pil
+                .as_deref()
+                .and_then(text_product_catalog_entry)
+                .filter(|entry| entry.body_behavior == TextProductBodyBehavior::Catalog)
+                .map(|entry| (entry.pil, entry.extractors))
+        });
+    match policy {
+        // Discussions and public statements may contain only prose, including zone references.
+        Some(("AFD" | "PNS", [crate::BodyExtractorId::Ugc])) => !enrichment.issues.is_empty(),
+        Some((_, extractors)) => !extractors.is_empty(),
+        None => false,
     }
-    enrichment
-        .pil
-        .as_deref()
-        .and_then(text_product_catalog_entry)
-        .is_some_and(|entry| {
-            // Catalog extraction policy requires an explicit non-empty extractor list.
-            let catalog_expects = entry.body_behavior == TextProductBodyBehavior::Catalog;
-            catalog_expects && !entry.extractors.is_empty()
-        })
 }
 
 /// Returns whether the enrichment represents a recognized unsupported family.

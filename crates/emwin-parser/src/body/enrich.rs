@@ -290,6 +290,18 @@ pub(crate) fn enrich_body_from_plan_with_format(
         return parse_cap_body_with_issues(text, plan);
     }
 
+    // Nearshore forecasts use standalone zones unless an event owns the geography.
+    // Select one plan so damaged event codes keep their diagnostics and UGC is checked once.
+    let plan = if plan.extractors == [BodyExtractorId::VtecEvents, BodyExtractorId::Ugc] {
+        if text.lines().any(super::vtec::has_vtec_candidate) {
+            body_extraction_plan(&[BodyExtractorId::VtecEvents])
+        } else {
+            body_extraction_plan(&[BodyExtractorId::Ugc])
+        }
+    } else {
+        *plan
+    };
+
     let context = BodyExtractionContext {
         text,
         reference_time,
@@ -315,7 +327,7 @@ pub(crate) fn enrich_body_from_plan_with_format(
     };
 
     if let Some(body) = &body {
-        state.issues.extend(validate_body_qc(body, plan));
+        state.issues.extend(validate_body_qc(body, &plan));
     }
 
     BodyExtractionOutcome {

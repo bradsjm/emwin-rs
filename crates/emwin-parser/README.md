@@ -46,7 +46,7 @@ The crate currently supports:
   - SHEF observations in supported `.A`, `.AR`, `.B`, `.E` and `.ER` forms of `RR1` through `RR9`, `RRA`, `RRM` and `RRS`, plus headwater guidance (`FFH`) with `.B`, `.E` or `.ER` tables
   - FTP forecasts with SHEF `.E` or `.ER` statements
   - Regional precipitation summaries (`RRM`) with seven duration columns
-  - Local observation tables in `OSO` and `RRM` bulletins that match verified column and unit signatures
+  - Local observation tables in `OMR`, `OSO`, and `RRM` bulletins that match verified column and unit signatures
   - Tabular state forecasts (`SFT`)
   - TAF verification bulletins (`VFT`)
   - Buoy observations (`BOY`) and coastal water temperatures (`OSO`) in supported marine tables
@@ -229,6 +229,8 @@ generic products now use the `vtec_events` extractor and emit a tagged
 `ProductBody` variant with ordered source segments. Non-VTEC generic products
 emit the `generic` body variant. If `body_behavior` is `never`, the candidate
 remains bodyless.
+
+For `NSH` bulletins with no VTEC candidate, the parser extracts UGC sections into the `generic` body variant. When an `NSH` bulletin contains a VTEC candidate, including a damaged code, the parser keeps the `vtec_events` path.
 
 CAP products remain on generic routing. Their wrapper AFOS/WMO identity stays
 authoritative, while the body pipeline detects CAP XML and projects supported
@@ -535,7 +537,9 @@ The decoder reads `FTP` series that use SHEF `.E` or `.ER` statements. A dated c
 
 Supported `RRM` precipitation tables use the `rainfall` artifact. They keep the seven duration columns separate. Both `M` and `MSG` indicate missing values. A trace differs from a missing value and a measured zero.
 
-The decoder selects `OSO` and `RRM` local observation tables by verified column and unit signatures, not office whitelists. Supported `OSO` layouts keep their printed columns and units: wind in miles per hour with soil temperatures by depth, wind in knots with Hawaii Standard Time, separate station pressure, altimeter setting, and mean sea-level pressure, or water level without a wind reading. In supported `RRM` hourly tables, a missing observation time does not mean the rainfall total is missing.
+The decoder selects `OMR`, `OSO`, and `RRM` local observation tables by verified column and unit signatures, not office whitelists. Supported `OSO` layouts keep their printed columns and units: wind in miles per hour with soil temperatures by depth, wind in knots with Hawaii Standard Time, separate station pressure, altimeter setting, and mean sea-level pressure, or water level without a wind reading. In supported `RRM` hourly tables, a missing observation time does not mean the rainfall total is missing.
+
+Supported `OMR` marine observation tables require the fixed two-line header (`WIND DATA (KTS) WAVES WATER` and `SITE DATE/TIME DIR SPEED GUST (FT) TEMP(F) SITE NAME`) and emit `local_observations` sections with `kind: "marine_sites"`. Each `marine_sites` section preserves named groups, printed site and time tokens, wind in knots with calm reported separately, wave height in feet, water temperature in °F, and repeated rows.
 
 The family `empty_hydrologic_report` identifies any complete `RRM` water-level envelope that begins with a `:SHEF ENCODED ... WATER LEVEL DATA` heading, contains comment lines only, and ends with `$$`. The data source, interval, and vertical datum can vary. Its extraction outcome is `unstructured`, and it has no observation artifact.
 

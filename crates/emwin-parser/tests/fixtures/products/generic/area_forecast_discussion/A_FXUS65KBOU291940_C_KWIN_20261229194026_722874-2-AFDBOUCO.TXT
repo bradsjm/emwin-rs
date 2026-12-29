@@ -1,0 +1,95 @@
+FXUS65 KBOU 291940
+AFDBOU
+
+Area Forecast Discussion
+National Weather Service Denver/Boulder CO
+1240 PM MST Tue Dec 29 2026
+
+.KEY MESSAGES... 
+
+- Dry and mild to round out the year, with well above normal
+  temperatures expected from Wednesday through Saturday.
+
+- Storm system arrives this weekend, but beginning to trend away
+  from impacts across most of the forecast area. 
+
+&&
+
+.DISCUSSION /Through Tuesday/...
+Issued at 1156 AM MST Tue Dec 29 2026
+
+A weak shortwave is moving across the region today, but the only 
+noticeable impact is the increase in mid/high cloud cover across 
+the state. Temperatures will still be mild for the forecast area, 
+with high temperatures again returning to the mid to upper 40s 
+across most of the plains.
+
+Ridging is expected to build over the central CONUS and will 
+remain anchored there from Wednesday through Friday, with a broad 
+area of west-southwesterly flow aloft over the state. This should 
+result in warmer temperatures across the plains as mid-level 
+temperatures warm and the downslope component increases. Forecast 
+high temperatures during the period will likely reach the 50s each
+day, with upper 50s possible for most of the plains Thursday 
+afternoon. One thing of note is that guidance pushes the edge of 
+the low/mid-level moisture plume into northwestern Colorado on 
+Thursday as the nose of a 100kt jet streak impinges on the state. 
+If that trends hold, it could be enough for some light snow 
+accumulation across the Park Range Thursday into Thursday night. 
+Otherwise, dry conditions will prevail.
+
+The main highlight of the forecast period continues to be a
+potential storm system that arrives by the weekend. There are
+still significant differences across today's deterministic suite.
+We have a little more confidence that the mountains will see at
+least modest snow accumulation, while there is considerably less
+confidence in any sort of impacts across the foothills and plains.
+The NBM represents a mean solution fairly well, with chance to
+likely PoPs from west to east across the urban corridor and plains
+from late Saturday night into Sunday night. 
+
+There's still a large range of outcomes to sort through, though 
+in general it does look like the wetter/snowier solutions for the 
+I-25 corridor and adjacent plains are looking less likely. Many 
+of the model discrepancies emerge as a piece of the existing 
+Aleutian low breaks off and the wave pattern amplifies across the 
+northern Pacific from Wednesday through Thursday night. Ensemble 
+cluster analysis from the 00z suite suggested most of the 
+differences in storm track were driven by how far south the 
+shortwave could dig by about Day 3, where the deeper solutions 
+favored a more favorable (wetter) storm track in our CWA. Much of 
+the 12z suite came in with a slightly weaker/further north trough 
+and thus it's not surprising that nearly all of the deterministic 
+and ensemble guidance is drier. It will be worth watching if this 
+is the start of an actual trend or just more noise added to a 
+complicated forecast. I think additional shifts in the storm 
+track are likely until better sampling of this storm can occur.
+
+&&
+
+.AVIATION /18Z TAFS through 18Z Wednesday/...
+Issued at 1039 AM MST Tue Dec 29 2026
+
+VFR conditions prevail through the TAF period with patches of high 
+clouds drifting over the area at times. Winds will remain light (05-
+08KT) this afternoon, shifting to NW/N for a few hours before 
+becoming light and variable around 00Z. Weak SSW drainage winds are 
+expected later tonight through Wednesday morning at KDEN and KAPA, 
+with a more westerly direction at KBJC. Winds on Wednesday should 
+follow a similar pattern to today across the area, gradually 
+becoming WSW/W by late morning, with periods of light and variable 
+sprinkled throughout the day. KBJC will have the better chance of 
+experiencing sporadic 15-20KT gusts late Wednesday morning/early 
+afternoon.
+
+&&
+
+.BOU WATCHES/WARNINGS/ADVISORIES...
+None.
+
+&&
+
+$$
+
+DISCUSSION...Hiris
+AVIATION...AA
