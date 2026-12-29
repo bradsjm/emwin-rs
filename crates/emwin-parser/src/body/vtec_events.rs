@@ -170,6 +170,30 @@ pub(crate) fn parse_vtec_event_body_with_issues(
     text: &str,
     reference_time: Option<DateTime<Utc>>,
 ) -> (Option<VtecEventBody>, Vec<ProductParseIssue>) {
+    parse_segments(text, reference_time, None)
+}
+
+/// Retain only source text that received an accepted segment index.
+pub(crate) fn accepted_segment_texts(
+    text: &str,
+    reference_time: Option<DateTime<Utc>>,
+) -> Vec<(VtecEventSegment, String)> {
+    // Collect in the same order as the structured parser.
+    let mut texts = Vec::new();
+    // Ignore duplicate diagnostics during a read-only archive lookup.
+    let (body, _) = parse_segments(text, reference_time, Some(&mut texts));
+    body.into_iter()
+        .flat_map(|body| body.segments)
+        .zip(texts)
+        .collect()
+}
+
+/// Share all acceptance decisions without retaining prose during normal ingestion.
+fn parse_segments(
+    text: &str,
+    reference_time: Option<DateTime<Utc>>,
+    mut texts: Option<&mut Vec<String>>,
+) -> (Option<VtecEventBody>, Vec<ProductParseIssue>) {
     let mut segments = Vec::new();
     let mut issues = Vec::new();
 
@@ -247,6 +271,9 @@ pub(crate) fn parse_vtec_event_body_with_issues(
         }
 
         warning_evidence(&mut vtec, &raw_segment);
+        if let Some(texts) = texts.as_mut() {
+            texts.push(raw_segment);
+        }
         let segment_index = segments.len();
         let segment = VtecEventSegment {
             segment_index,

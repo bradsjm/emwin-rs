@@ -87,6 +87,50 @@ pub fn enrich_product_at(
     enrich_with_reference(filename, bytes, Some(reference_time))
 }
 
+/// Recover accepted plain-text VTEC evidence without changing the canonical projection.
+/// Unsupported formats and products without event segments return an empty list.
+pub fn vtec_segment_texts_at(
+    filename: &str,
+    bytes: &[u8],
+    reference_time: DateTime<Utc>,
+) -> Vec<(crate::VtecEventSegment, String)> {
+    // Reuse the original framing, header and catalog decisions.
+    let normalized = NormalizedInput::from_input(filename, bytes);
+    // Use the archived source time rather than the worker's wall clock.
+    let envelope = ParsedEnvelope::build_at(normalized, Some(reference_time));
+    // Restrict collection to the same generic body path used during ingestion.
+    let crate::pipeline::ClassificationCandidate::TextGeneric(candidate) = classify(&envelope)
+    else {
+        return Vec::new();
+    };
+    // Exclude XML even when it contains a valid VTEC string.
+    let Some(request) = candidate.body_request.filter(|r| {
+        r.input_format == crate::body::BodyInputFormat::PlainText
+            && r.plan
+                .extractors
+                .contains(&crate::BodyExtractorId::VtecEvents)
+    }) else {
+        return Vec::new();
+    };
+    crate::body::accepted_segment_texts(&request.text, request.reference_time)
+}
+
+#[cfg(test)]
+#[test]
+fn vtec_segment_texts_follow_accepted_indices() {
+    let reference = DateTime::from_timestamp(1740830400, 0).unwrap();
+    let text=b"\x01\r\r\n000\r\r\nWUUS53 KDMX 011200\r\r\nSVRDMX\nIAC001-011300-\n/O.NEW.BAD/\nrejected\n$$\nIAC003-011300-\n/O.NEW.KDMX.SV.W.0001.250301T1200Z-250301T1300Z/\n/O.NEW.KDMX.TO.W.0002.250301T1200Z-250301T1300Z/\nFirst area\nIAC005-011300-\n/O.CON.KDMX.SV.W.0001.250301T1200Z-250301T1300Z/\nSecond area\n$$\n\x03";
+    let pairs = vtec_segment_texts_at("SVRDMX.TXT", text, reference);
+    assert_eq!(pairs.len(), 2);
+    assert_eq!(pairs[0].0.segment_index, 0);
+    assert_eq!(pairs[0].0.vtec.len(), 2);
+    assert!(pairs[0].1.contains("First area"));
+    assert!(!pairs[0].1.contains("rejected") && !pairs[0].1.contains("Second area"));
+    assert_eq!(pairs[1].0.segment_index, 1);
+    assert!(pairs[1].1.contains("Second area"));
+    assert!(vtec_segment_texts_at("CAPDMX.TXT",b"000\nWUUS53 KDMX 011200\nCAPDMX\n<alert><info><description>\n/O.NEW.KDMX.SV.W.0001.250301T1200Z-250301T1300Z/\n</description></info></alert>",reference).is_empty());
+}
+
 /// Keep missing clocks explicit through classification and assembly.
 fn enrich_with_reference(
     filename: &str,

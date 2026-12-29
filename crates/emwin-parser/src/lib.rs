@@ -64,6 +64,7 @@ pub use data::{
 };
 pub use enrichment::{
     ProductArtifact, ProductEnrichment, ProductEnrichmentSource, enrich_product, enrich_product_at,
+    vtec_segment_texts_at,
 };
 pub use geo::{
     GeoBounds, GeoPoint, bounds_contains, distance_miles, point_in_polygon, polygon_bounds,
