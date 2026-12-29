@@ -1,0 +1,29 @@
+[package]
+name = "emwin-enrich"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+emwin-db = { path = "../emwin-db" }
+emwin-service = { path = "../emwin-service" }
+emwin-parser = { path = "../emwin-parser" }
+chrono.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+sqlx.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true

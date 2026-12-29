@@ -1,0 +1,95 @@
+{
+  "fixtures": [
+    {
+      "path": "specialized/lsr/LSR-LSR.txt",
+      "source_index": 5,
+      "text": "BLOCKING PART OF A ROAD",
+      "labels": [
+        "tree_damage",
+        "delayed_report",
+        "power_equipment_damage",
+        "road_obstructed"
+      ],
+      "exclude": [
+        "power_outage",
+        "road_closed"
+      ]
+    },
+    {
+      "path": "specialized/lsr/LSR-LSRDMX.txt",
+      "source_index": 0,
+      "text": "BROKE HIS NOSE",
+      "labels": [
+        "human_harm"
+      ],
+      "exclude": [
+        "estimated_time"
+      ]
+    },
+    {
+      "path": "specialized/lsr/LSRAKQVA.TXT",
+      "source_index": 0,
+      "text": "along Maryland Ave.",
+      "labels": [
+        "tree_damage"
+      ],
+      "exclude": [
+        "road_obstructed"
+      ]
+    },
+    {
+      "path": "specialized/lsr/LSR-LSRCRP.txt",
+      "source_index": 0,
+      "text": "ROAD CLOSURE FM 1944",
+      "labels": [
+        "road_closed"
+      ],
+      "exclude": [
+        "road_water"
+      ]
+    },
+    {
+      "path": "specialized/lsr/LSR-LSRPSR.txt",
+      "source_index": 0,
+      "text": "STREET FLOODING",
+      "labels": [
+        "road_water"
+      ],
+      "exclude": [
+        "road_closed"
+      ]
+    },
+    {
+      "path": "specialized/lsr/LSR-LSRSEW.txt",
+      "source_index": 0,
+      "text": "SLUSH ON ROADWAYS",
+      "labels": [
+        "road_hazardous_surface"
+      ],
+      "exclude": [
+        "road_obstructed"
+      ]
+    }
+  ],
+  "authored": [
+    {
+      "text": "No injuries. Estimated gust 60 mph.",
+      "labels": [],
+      "exclude": [
+        "human_harm",
+        "estimated_time"
+      ]
+    },
+    {
+      "text": "Estimated time based on radar. Poles snapped, 450 customers without power.",
+      "labels": [
+        "estimated_time",
+        "power_equipment_damage",
+        "power_outage"
+      ],
+      "exclude": [
+        "delayed_report"
+      ]
+    }
+  ]
+}

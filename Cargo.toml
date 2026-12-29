@@ -6,6 +6,7 @@ members = [
     "crates/emwin-protocol",
     "crates/emwin-cli",
     "crates/emwin-db",
+    "crates/emwin-enrich",
     "crates/emwin-service",
     "crates/emwin-parser",
 ]

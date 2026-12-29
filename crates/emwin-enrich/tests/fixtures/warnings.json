@@ -1,0 +1,128 @@
+{
+  "history": [
+    {
+      "key": "202507040614-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "higher_ground",
+      "value": "not_mentioned",
+      "text": "Doppler radar indicated"
+    },
+    {
+      "key": "202507040646-KEWX-WGUS74-FFSEWX",
+      "source_index": 0,
+      "topic": "higher_ground",
+      "value": "not_mentioned",
+      "text": "Doppler radar indicated"
+    },
+    {
+      "key": "202507040819-KEWX-WGUS74-FFSEWX",
+      "source_index": 0,
+      "topic": "higher_ground",
+      "value": "affirmed",
+      "text": "Move to higher ground now."
+    },
+    {
+      "key": "202507040835-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "camper_guidance",
+      "value": "affirmed",
+      "text": "Campers and hikers should avoid"
+    },
+    {
+      "key": "202507040903-KEWX-WGUS74-FFSEWX",
+      "source_index": 0,
+      "topic": "flooded_crossings",
+      "value": "affirmed",
+      "text": "Guadalupe River at Hunt are flooding"
+    },
+    {
+      "key": "202507041106-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "rescues",
+      "value": "affirmed",
+      "text": "rescues taking place"
+    },
+    {
+      "key": "202507041404-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "flooded_crossings",
+      "value": "not_mentioned",
+      "text": "heavy rain in Numerous low water crossings",
+      "exclude": [
+        "evacuation_order",
+        "flooded_crossings",
+        "rescues"
+      ],
+      "change": "omitted"
+    },
+    {
+      "key": "202507041628-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "flooded_crossings",
+      "value": "not_mentioned",
+      "text": "heavy rain in Numerous low water crossings",
+      "exclude": [
+        "evacuation_order",
+        "flooded_crossings",
+        "rescues"
+      ]
+    },
+    {
+      "key": "202507041903-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "flooded_crossings",
+      "value": "not_mentioned",
+      "text": "heavy rain in Numerous low water crossings",
+      "exclude": [
+        "evacuation_order",
+        "flooded_crossings",
+        "rescues"
+      ]
+    },
+    {
+      "key": "202507042053-KEWX-WGUS54-FFWEWX",
+      "source_index": 0,
+      "topic": "higher_ground",
+      "value": "not_mentioned",
+      "text": "producing heavy rain in the area"
+    }
+  ],
+  "authored": [
+    {
+      "phenomena": "SV",
+      "topic": "reported_damage",
+      "text": "Roof damage is possible.",
+      "value": "not_mentioned"
+    },
+    {
+      "phenomena": "SV",
+      "topic": "reported_damage",
+      "text": "Police report a roof blown off.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "rescues",
+      "text": "Rescues are underway.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "rescues",
+      "text": "All rescue operations have ended.",
+      "value": "explicitly_ended"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "rescues",
+      "text": "More rescues are underway.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "rescues",
+      "text": "Conflicting reports about possible rescues.",
+      "value": "unknown"
+    }
+  ]
+}
