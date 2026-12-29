@@ -18,6 +18,17 @@ import {
 import { countOf } from './weather.js'
 import { request, timeline } from './api.js'
 
+// Show only affirmative evidence from the requested incident or segment.
+export function Threat({ evidence, phenomena }) {
+  // Multiple counties often repeat the same threat.
+  const tags = new Set()
+  for (const item of [evidence].flat()) {
+    if (item?.emergency) tags.add(phenomena === 'TO' ? 'Tornado emergency' : 'Flash flood emergency')
+    if (item?.damage_threat) tags.add(item.damage_threat[0] + item.damage_threat.slice(1).toLowerCase() + ' damage threat')
+  }
+  return tags.size ? <span class="threats">{[...tags].map(t => <span class={t.endsWith('emergency') ? 'urgent' : ''}>{t}</span>)}</span> : null
+}
+
 // Render the library's SVG nodes without interpreting untrusted markup.
 export function Icon({ icon, size = 17 }) {
   return (

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'preact/hooks'
 import { ArrowLeft, ArrowRight, ChevronRight, Download, TriangleAlert, Search, PanelRightClose } from 'lucide'
 import L from 'leaflet'
 import {
+  Threat,
   DraftSelect,
   useRequest,
   Tool,
@@ -344,6 +345,7 @@ export function Archive({ pages, q, change, box, openProduct, rows, at, end, rev
               <button class="item" onClick={() => change({ incident: identity(i), tab: null, step: null })}>
                 <span class="grow">
                   <strong>{hazard(i)}</strong>
+                  <Threat evidence={i} phenomena={i.phenomena} />
                   <small>
                     {identity(i)} · {i.current_status}
                   </small>
@@ -374,7 +376,7 @@ function Evidence({ weather: w }) {
       ))}
       {w?.motion?.map((m) => (
         <div class="stat">
-          <b>Motion</b> from {m.direction_degrees}° · {m.speed_kt} kt · {utc(m.time_utc)}
+          <b>Motion</b> from {m.direction_degrees}° · {m.speed_kt} kt · {m.points?.map(p => Array.isArray(p) ? p.join(', ') : [p.lat,p.lon].join(', ')).join('; ')} · Source {utc(m.time_utc)}
         </div>
       ))}
     </>
@@ -409,7 +411,7 @@ function Sources({ weather: w, openProduct }) {
   )
 }
 // Show area transitions instead of assigning the last action to every county.
-function Areas({ rows, areas }) {
+function Areas({ rows, areas, phenomena }) {
   return rows?.length ? (
     rows.map((a) => (
       <div class="stat row">
@@ -418,6 +420,7 @@ function Areas({ rows, areas }) {
         </span>
         <b>
           {a.action} {a.source_status}
+          <Threat evidence={a} phenomena={phenomena} />
           <small>{a.end_utc && 'Until ' + utc(a.end_utc)}</small>
         </b>
       </div>
@@ -481,14 +484,14 @@ export function Incident({
     w = mapped?.properties?.weather
   // Source evidence is not the active warning footprint.
   const needSource = !mapped && (!needsLayer || offscreen.data || offscreen.error)
-  // Retrieve a source only for a missing footprint or explicit issue inspection.
-  const source = useRequest(selectedId && (needSource || tab === 'issues') ? 'products/' + selectedId : null)
+  // Do not reuse cached evidence across cutoffs, revisions or step changes.
+  const source = useRequest(selectedId && (q.step ? requested >= 0 && !timeline.error : needSource || tab === 'issues') ? 'products/' + selectedId : null, {}, 0, q.step ? [id,at,rev,q.step].join('/') : 0)
   // Keep sibling products and other VTEC segments out of an incident's source view.
   const segments = useMemo(() => {
     // Apply source geometry only to the matching office and event.
-    const body = source.data?.product.product_json.body
+    const body = !source.error && source.data?.product.product_json.body
     return (body?.segments || []).filter((s) =>
-      s.vtec?.some(
+      (!q.step || current?.area_changes?.some(a => a.segment_index === s.segment_index)) && s.vtec?.some(
         (v) =>
           v.office === office &&
           v.phenomena === phenomena &&
@@ -497,11 +500,12 @@ export function Incident({
           v.status === 'O',
       ),
     )
-  }, [source.data, id])
+  }, [source.data, source.error, id, current, q.step])
+  // Keep source geometry independent from the report search footprint.
+  const sourceShapes = useMemo(() => productShapes({product_json:{body:{segments}}}), [segments])
   // Keep the inset stable across unrelated renders.
   const shapes = useMemo(
-    () => (mapped ? [mapped] : productShapes({ product_json: { body: { segments } } })),
-    [mapped, segments],
+    () => mapped ? [mapped] : sourceShapes, [mapped,sourceShapes],
   )
   // Search the coverage envelope, independently of hidden layers and map filters.
   const envelope = shapes.length ? L.geoJSON(shapes).getBounds() : null
@@ -533,7 +537,15 @@ export function Incident({
     box ? queries(box, end, minutes, 0, 4)['layers/lsr'] : {},
   )
   // Keep source motion and active motion explicitly separate.
-  const motion = mapped ? w?.motion : segments.flatMap((s) => s.time_mot_loc || [])
+  const motion = !q.step && mapped ? w?.motion : segments.flatMap((s) => s.time_mot_loc || [])
+  // Withhold motion during errors and while a selected bulletin is pending.
+  const pending = q.step ? (requested < 0 || timeline.error ? timeline : source.error || !source.data ? source : null) : waiting
+  // Keep the summary and motion tab on the same source.
+  const evidence = pending ? null : <>
+    {q.step && <h3>Bulletin #{selectedId} motion</h3>}
+    <Evidence weather={!q.step && mapped ? w : { motion, measurements: tab === 'timeline' ? segments.flatMap(s=>s.wind_hail || []) : [] }} />
+    {!motion?.length && (q.step ? <p>No motion in bulletin #{selectedId}.</p> : tab === 'motion' && <p>No mapped motion.</p>)}
+  </>
   if (!id)
     return (
       <>
@@ -557,10 +569,11 @@ export function Incident({
               <b class="pill">{incident.current_status}</b>
             </div>
             <h2 class="headline">{hazard(incident)}</h2>
+            <Threat evidence={q.step ? requested >= 0 && !timeline.error && current.area_changes : incident} phenomena={phenomena} />
             {mapped && <small>{locationName(mapped, areas)}</small>}
             {q.step && requested < 0 && timeline.data && (
               <p class="notice">
-                Selected bulletin unavailable at this cutoff. Showing the last available bulletin.
+                Selected bulletin unavailable at this cutoff.
               </p>
             )}
             <div class="times">
@@ -574,18 +587,18 @@ export function Incident({
                 }}
               />
             </div>
-            {!mapped && shapes.length > 0 && (
+            {(q.step ? sourceShapes.length : !mapped && shapes.length) > 0 && (
               <p class="notice">Bulletin #{selectedId} geometry, not current coverage.</p>
             )}
-            {waiting ? (
-              <Pending state={waiting} />
+            {pending ? (
+              (!pending.data || pending.error) && <Pending state={pending} />
             ) : (
-              <Inset features={shapes} atlas={atlas} locate={locate} />
+              <Inset features={q.step ? sourceShapes : shapes} atlas={atlas} locate={locate} />
             )}
             {offscreen.error && <Pending state={offscreen} />}
-            <Sources weather={w} openProduct={openProduct} />
+            {!q.step && <Sources weather={w} openProduct={openProduct} />}
 
-            {source.error && waiting !== source && tab !== 'issues' && <Pending state={source} />}
+            {source.error && pending !== source && tab !== 'issues' && <Pending state={source} />}
             {current?.issue_count > 0 && (
               <button class="warn" onClick={() => change({ tab: 'issues' })}>
                 <Icon icon={TriangleAlert} />
@@ -609,9 +622,7 @@ export function Incident({
           />
           {tab === 'timeline' && (
             <div class="pad">
-              <Evidence
-                weather={mapped ? w : { motion, measurements: segments.flatMap((s) => s.wind_hail || []) }}
-              />
+              {evidence}
             </div>
           )}
           {tab === 'timeline' &&
@@ -644,8 +655,9 @@ export function Incident({
                         {[...new Set((p.area_changes || []).map((a) => a.action))].join(' / ') || 'Update'}
                       </b>{' '}
                       {utc(p.source_timestamp_utc)}
+                      <Threat evidence={p.area_changes} phenomena={phenomena} />
                     </button>
-                    {n === index && <Areas rows={p.area_changes} areas={areas} />}
+                    {n === index && <Areas phenomena={phenomena} rows={p.area_changes} areas={areas} />}
                     <ProductRow product={p} open={openProduct} />
                   </section>
                 ))}
@@ -660,14 +672,10 @@ export function Incident({
                     ? 'Area changes in bulletin #' + selectedId
                     : 'Area changes'}
               </h3>
-              <Areas rows={mapped ? w?.areas : current?.area_changes} areas={areas} />
+              <Areas phenomena={phenomena} rows={mapped ? w?.areas : current?.area_changes} areas={areas} />
             </div>
           )}
-          {tab === 'motion' && !waiting && (
-            <div class="pad">
-              {motion?.length ? <Evidence weather={{ motion }} /> : <p>No mapped motion.</p>}
-            </div>
-          )}
+          {tab === 'motion' && <div class="pad">{evidence}</div>}
           {tab === 'reports' && !waiting && (
             <>
               <p class="pad">
@@ -833,6 +841,7 @@ function Parsed({ data, reportIndex }) {
                 <div class="stat">
                   <strong>
                     {v.action} · {hazard(v)}
+                    <Threat evidence={v} phenomena={v.phenomena} />
                   </strong>
                   <small>
                     {v.office} · {v.etn} · {v.status_description || v.status}

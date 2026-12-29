@@ -165,7 +165,7 @@ function symbol(f, count) {
   return L.divIcon({ html: node, iconSize: [24, 24], className: 'symbol' })
 }
 // Replace weather overlays as a batch without replacing the map or base.
-function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) {
+function overlay(map, features, selected, areas, onSelect, onCluster, hotspots, step) {
   // Separate event geometry, clustered observations and hotspot markers.
   const group = L.layerGroup().addTo(map),
     clusters = []
@@ -230,7 +230,7 @@ function overlay(map, features, selected, areas, onSelect, onCluster, hotspots) 
       }).addTo(group)
       bind(marker, f)
     }
-    if (isActive)
+    if (isActive && !step)
       for (const m of w?.motion || [])
         if (m.path) {
           L.geoJSON(m.path, {
@@ -362,9 +362,9 @@ export function WeatherMap({
         atlas?.areas || {},
         (f) => events.current.open(f),
         (r) => events.current.onCluster(r),
-        hotspots,
+        hotspots, q.step,
       ),
-    [rows, pin, atlas, hotspots, q.view],
+    [rows, pin, atlas, hotspots, q.view, q.step],
   )
   // Search the bundled cities and match coordinates without a network geocoder.
   const results = search.trim()

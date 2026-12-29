@@ -37,7 +37,7 @@ const sampleFeature = {
     office: 'KOUN',
     product_id: 3,
     source_timestamp_utc: 1750000000,
-    weather: { areas: [{ ugc_code: 'OKC027', action: 'NEW' }] },
+    weather: { emergency:true,damage_threat:'CATASTROPHIC',motion:[{direction_degrees:250,speed_kt:18,time_utc:'2025-06-15T15:06:40Z',path:{type:'Point',coordinates:[-97.5,35.2]}}], areas: [{ ugc_code: 'OKC027', action: 'NEW' }] },
   },
 }
 beforeAll(async () => {
@@ -104,11 +104,11 @@ beforeAll(async () => {
           query.get('cursor') === 'opaque+/='
             ? {
                 items: [
-                  { product_id: 3, source_timestamp_utc: 1750000000, filename: 'Second.txt', issue_count: 1 },
+                  { product_id: 3, source_timestamp_utc: 1750000000, filename: 'Second.txt', issue_count: 1,area_changes:[{segment_index:0,action:'CON',emergency:true,damage_threat:'CATASTROPHIC'}] },
                 ],
               }
             : {
-                items: [{ product_id: 2, source_timestamp_utc: 1749999900, filename: 'First.txt' }],
+                items: [{ product_id: 2, source_timestamp_utc: 1749999900, filename: 'First.txt',area_changes:[{segment_index:2,action:'NEW'}] }],
                 next_cursor: 'opaque+/=',
               },
         )
@@ -149,6 +149,7 @@ beforeAll(async () => {
               body: {
                 segments: [
                   {
+                    segment_index:0,
                     vtec: [{ ...key, status: 'O' }],
                     time_mot_loc: [
                       {
@@ -471,6 +472,35 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'Not found')
   await p.close()
 }, 30000)
+test('selected bulletin motion replaces the map motion and never falls back', async()=>{
+  for (const width of [390,1366]) {
+    const p=await open('?incident='+identity(key),width)
+    let mode='ok'
+    await p.route('**/v1/products/2?*',r=>r.fulfill(mode==='failed'?{status:503}:{json:{product:{product_json:{body:{segments:[1,2].map(segment_index=>({segment_index,vtec:[{...key,status:'O'}],time_mot_loc:mode==='empty' ? []:[{direction_degrees:230,speed_kt:segment_index===2?41:91,time_utc:'2025-06-15T15:04:00Z',points:[[35.1,-97.6]]}]}))}}}}}))
+    await see(p,'Tornado emergency')
+    await see(p,'Catastrophic damage threat')
+    await see(p,'18 kt')
+    const first=p.getByRole('button',{name:'Earlier bulletin'})
+    await first.press('Enter')
+    await see(p,'41 kt')
+    await see(p,'35.1, -97.6')
+    await see(p,'15:04 UTC')
+    expect(await p.getByText(/91 kt|18 kt/).count()).toBe(0)
+    expect(await p.locator('.map .motion').count()).toBe(0)
+    await click(p,'Later bulletin')
+    await see(p,'18 kt')
+    await p.goBack()
+    await see(p,'41 kt')
+    for(mode of ['empty','failed']){
+      await click(p,'Later bulletin')
+      await see(p,'18 kt')
+      await first.press('Enter')
+      await see(p,mode==='empty'?'No motion in bulletin #2':'Archive unavailable')
+      expect(await p.getByText(/18 kt/).count()).toBe(0)
+    }
+    await p.close()
+  }
+},30000)
 test('year-qualified timeline cursor, historical cutoff, binary source and keyboard controls', async () => {
   const p = await open('?lead=2&at=9999999999999')
   await see(p, 'Tornado warning')

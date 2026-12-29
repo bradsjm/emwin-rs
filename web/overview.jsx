@@ -10,7 +10,7 @@ import {
   ListFilter,
   RadioTower,
 } from 'lucide'
-import { Facts, Pending, useMonitor, DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
+import { Threat, Facts, Pending, useMonitor, DraftSelect, Tool, Icon, Tabs, badgeIcon, Subhead } from './ui.jsx'
 import L from 'leaflet'
 import { demo } from './api.js'
 import { boundsOf, countOf, hazard, identity, title, layers, utc, color, locationName } from './weather.js'
@@ -293,6 +293,7 @@ export function FeatureRow({ f, areas, open, end }) {
       </span>
       <span class="grow">
         <strong>{title(f)}</strong>
+        <Threat evidence={w} phenomena={p.incident?.phenomena} />
         <small>{locationName(f, areas)}</small>
         <small class="byline">
           {p.incident?.office || p.office}{' '}

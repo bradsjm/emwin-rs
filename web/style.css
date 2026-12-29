@@ -668,6 +668,9 @@ progress {
   accent-color: var(--teal);
 }
 .warning,
+.threats {display:flex; flex-wrap:wrap; gap:4px; margin-block:4px}
+.threats span {background:#fff4df; color:#793f11; font-size:12px; font-weight:bold; padding:2px 5px; border-radius:4px}
+.threats .urgent {color:white; background:#9f1239}
 .notice {
   background: #fff4df;
   color: #793f11;
