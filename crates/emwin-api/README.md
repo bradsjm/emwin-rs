@@ -8,6 +8,7 @@ HTTP/SSE/OpenAPI adapter crate for EMWIN live ingest.
 - OpenAPI generation and Swagger UI
 - HTTP auth, CORS, and response shaping
 - Retained-file downloads backed by `emwin-live`
+- Optional [Jev findings](../../docs/jev-enrichment.md) on product details, LSR features and incident product timelines. The LSR layer accepts one `lsr_label` value.
 - Archive read endpoints backed by the service surface exposed through `emwin-live`
 
 ## What it does not own

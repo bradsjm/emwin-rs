@@ -9,6 +9,8 @@ Parser and enrichment library for EMWIN weather products, WMO/AFOS text bulletin
 1. Parse WMO/AFOS text headers and enrich them with catalog metadata.
 2. Classify whole products and, when supported, decode them into structured bulletin families or parsed body features.
 
+`vtec_segment_texts_at` pairs accepted plain-text VTEC segments with their source text for the [Jev worker](../../docs/jev-enrichment.md). The parser makes no model requests.
+
 The crate is intentionally split between a small public API and an internal staged pipeline.
 
 ## Scope

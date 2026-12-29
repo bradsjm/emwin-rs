@@ -1,0 +1,106 @@
+# Storm report impacts and warning changes
+
+Jev classifies what a bulletin says. A score describes classification confidence, not the probability of a hazard. The worker does not change official warning actions, parsing, alert rules, delivery or live events.
+
+## Start with unpublished results
+
+1. Upgrade the server and archive readers together. The first connection applies migration `0017_jev_enrichment.sql` to a fresh archive or one on `0016`. For earlier schemas, follow the [archive cutover](server-mode.md#incident-identity-and-upgrades).
+2. Verify that `SELECT count(*) FROM enrichment_publications` returns zero on initial deployment. The worker can save results, but the API and Stormscope cannot show them yet.
+3. Get authorization to send the selected archive data to [TypeSafe](https://docs.typesafe.ai/api/system-one). Classification requests can incur charges. Report remarks can contain personal information.
+4. Set `EMWIN_PERSIST_DATABASE_URL` for the intended archive. The worker also accepts `--database-url`. For warnings, give it read access to the retained payload locations.
+5. Set `TYPESAFE_API_KEY` in the worker environment. The CLI also reads a local `.env`. Do not put the key in a command, browser bundle or source control.
+6. Set `SINCE` to the earliest authorized **ingestion** time in RFC 3339 format, for example `2026-12-29T12:00:00Z`. The lower bound is inclusive. It is not the observation or issue time.
+
+Run the two trials separately from the repository root:
+
+```sh
+cargo run -p emwin-cli -- enrich-worker --family lsr --since "$SINCE" --limit 10
+cargo run -p emwin-cli -- enrich-worker --family warning --since "$SINCE" --limit 10
+```
+
+The worker checks authentication once per run. The model list can contain only aliases. Each classification must return `jev-1.16.0`. The worker rejects any other version. Neither the server nor the alert worker starts this process.
+
+**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most ten LSR requests or seventy warning requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
+
+The worker reads committed products with a stored content digest. Older rows without this digest remain ineligible. Do not replay archive writes to fill these gaps. A correction that changes the digest or parsed JSON starts a new generation. Readers immediately ignore results for older generations. Identical deliveries reuse completed work for the same model and question pack.
+
+## What leaves the archive
+
+| Profile | Evidence and context | Requests per attempt |
+| --- | --- | --- |
+| `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with eight questions. |
+| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One selection request and up to six passage checks. |
+| `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One selection request and up to three passage checks. |
+
+Requests also include shared interpretation rules, examples and question definitions. The worker checks warning payload bytes against the stored SHA-256 digest. It verifies segment identity against archived VTEC codes. It skips ambiguous, unsupported or mismatched segments and segments over 128 paragraphs or 16 KiB. It does not truncate text.
+
+LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. A broken power line alone does not establish an outage. A road name alone does not establish an obstruction.
+
+For warnings, Jev selects a paragraph per topic. The worker groups topics by paragraph and sends each selected passage for a separate check. Both scores must reach 0.90 for an assertion or explicit end. The display uses the lower score. Only a confident selection of `none` means `not_mentioned`. Missing results and unsupported, ambiguous or low-confidence answers break comparison continuity.
+
+## Inspect a trial
+
+Check worker diagnostics on stderr for claims, requests, retries, completions, abstentions, failures and token counts. Record elapsed time and compare usage and retry rates by family. Inspect the exact revision and outcomes in the trial archive:
+
+```sql
+SELECT profile, model, returned_model, pack_sha256, state, failure_code,
+       count(*) AS subjects, sum(input_tokens) AS inputs, sum(output_tokens) AS outputs
+FROM enrichment_results
+GROUP BY profile, model, returned_model, pack_sha256, state, failure_code
+ORDER BY profile, state;
+```
+
+Each subject has a 180-second lease and a 150-second processing limit. Each HTTP request has a 10-second timeout. A lost lease or changed source prevents a worker from saving stale results.
+
+- Timeouts, temporary payload failures and HTTP 408, 429 or 5xx responses use delays of 5, 30 and 120 seconds. A longer valid `Retry-After` takes precedence. The fourth transient failure ends retries.
+- Check credentials, account access, quota and model availability if the worker stops on a provider access or version error. Correct the configuration before restarting. Database errors stop the worker. Unfinished leases expire.
+- Inspect `failure_code` for skipped text and permanent failures. A malformed response cannot publish a partial result. The worker stores provider answers, selected passages, usage and request digests, not credentials or complete requests.
+
+## Validate each topic before publication
+
+Use the repository fixtures only for development. Have reviewers label unseen bulletins before they see predictions. Keep all reports from a bulletin and all updates from an incident together. Separate development and evaluation data by storm and issuing office.
+
+For each profile and topic, compare predictions with at least 30 positive and 30 negative cases from at least three offices. Report true positives, false positives, misses, abstentions, precision, recall and passage accuracy. Count abstentions on positive cases as misses. For warnings, also compare selected paragraphs and transitions by office and event.
+
+Require at least 95% precision and 80% recall. Every displayed validation finding must cite the correct evidence. Regression tests must show no cross-area attribution, false explicit endings or conditional advice presented as evacuation orders. Keep a topic unpublished if evidence is sparse or any check fails. Adjust questions or thresholds only on development data. Evaluate a new pack hash on a fresh holdout.
+
+Publish validated LSR topics first, then evaluate each warning profile independently:
+
+| Profile | Topic IDs |
+| --- | --- |
+| `lsr-v1` | `tree_damage`, `building_damage`, `power_equipment_damage`, `power_outage`, `human_harm`, `delayed_report`, `estimated_time`, `road_condition` |
+| `ff-w-v1` | `flooding`, `flooded_crossings`, `rescues`, `higher_ground`, `camper_guidance`, `evacuation_order` |
+| `to-w-v1`, `sv-w-v1` | `reported_damage`, `rescues`, `shelter_now` |
+
+For `road_condition`, validate all four labels before publishing: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
+
+## Publish or withdraw a topic
+
+After validation, set the psql variables `profile`, `topic`, `model` and `pack_sha256` to the reviewed values. The transaction selects one exact revision. It replaces the previous publication for that topic.
+
+```sql
+BEGIN;
+INSERT INTO enrichment_publications (profile, topic, model, pack_sha256)
+VALUES (:'profile', :'topic', :'model', :'pack_sha256')
+ON CONFLICT (profile, topic) DO UPDATE
+SET model = EXCLUDED.model, pack_sha256 = EXCLUDED.pack_sha256;
+COMMIT;
+```
+
+Check these read paths:
+
+- `GET /v1/products/{product_id}` returns `product.lsr_enrichment`. Match each `source_index` to the original remark in `product.product_json.artifact.data.reports`.
+- `GET /v1/situation/layers/lsr?lsr_label=tree_damage` filters before the layer limit. Specify one positive label. Use a road label instead of `road_condition`. Stormscope filters only the visible report list, not the map.
+- `GET /v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products` returns `items[].warning_evolution` when comparisons exist. The API omits empty lists.
+
+The timeline compares warning text in source order within one incident and area. Coverage does not imply that every location experienced the impact. `first_seen` means the first comparable report, not new onset. `introduced` follows absence or withdrawal. `repeated` can follow an omission. `omitted` cites the previous passage and does not establish resolution. Only express cessation or withdrawal supports `explicitly_ended`. A missing predecessor can set `history_incomplete`. The cutoff applies to bulletin time, not classification time. Corrections can change historical comparisons.
+
+To withdraw the reviewed revision, run:
+
+```sql
+DELETE FROM enrichment_publications
+WHERE profile = :'profile' AND topic = :'topic'
+  AND model = :'model' AND pack_sha256 = :'pack_sha256';
+```
+
+Verify that the next read omits those findings. Withdrawal does not stop charges. Stop the worker separately. Keep source products, stored results and the additive schema. Do not downgrade migrations or replay alert events.

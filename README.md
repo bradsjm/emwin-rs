@@ -37,6 +37,7 @@ docker compose up --build
 ## Crates
 
 - `emwin-protocol`: protocol decoding, ingest runtimes, and relay primitives
+- `emwin-enrich`: optional [TypeSafe Jev worker](docs/jev-enrichment.md) for storm report impacts and changes in warning text
 - `emwin-service`: shared service contracts and DTOs for live/archive adapters
 - `emwin-live`: headless live ingest runtime for QBT and Weather Wire
 - `emwin-api`: HTTP/SSE/OpenAPI adapter over `emwin-live`

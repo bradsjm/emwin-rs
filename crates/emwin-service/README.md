@@ -5,6 +5,7 @@ Shared service contracts for the `emwin-rs` workspace.
 ## What it owns
 
 - Live-service DTOs and traits shared across adapters
+- Optional [Jev findings](../../docs/jev-enrichment.md) for individual reports and warning timelines
 - Archive query DTOs, cursors, aggregate models, and service traits
 - Service-layer error types
 - Contract-owned metadata models that cross crate boundaries

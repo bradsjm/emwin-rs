@@ -4,6 +4,8 @@ CLI application for EMWIN live server workflows. Built on `emwin-live`, `emwin-a
 
 ## Commands
 
+- `enrich-worker`
+  - Run [Jev classification](../../docs/jev-enrichment.md) separately from ingest. Set `TYPESAFE_API_KEY` and `EMWIN_PERSIST_DATABASE_URL`. Use `--family lsr` or `--family warning` with `--since` and a positive `--limit` for a bounded run.
 - `query`
   - Archive query command.
   - Connects directly to persisted Postgres metadata and reads archived payloads through stored object-store locations.
@@ -256,4 +258,5 @@ cargo check -p emwin-cli --no-default-features --features query
 cargo check -p emwin-cli --no-default-features --features relay
 cargo check -p emwin-cli --no-default-features --features server
 cargo check -p emwin-cli --no-default-features --features alert-worker
+cargo check -p emwin-cli --no-default-features --features enrich-worker
 ```
