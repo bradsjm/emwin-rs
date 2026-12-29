@@ -89,6 +89,30 @@
   ],
   "authored": [
     {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "Rain has ended. Floodwater remains over several roads.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "Flash flooding is ongoing or expected to begin shortly.",
+      "value": "not_mentioned"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooded_crossings",
+      "text": "Police report water over both low water crossings.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "higher_ground",
+      "text": "If you encounter floodwaters, climb to safety.",
+      "value": "affirmed"
+    },
+    {
       "phenomena": "SV",
       "topic": "reported_damage",
       "text": "Roof damage is possible.",

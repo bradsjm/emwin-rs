@@ -74,6 +74,16 @@
   ],
   "authored": [
     {
+      "text": "Large tree across both lanes. Road fully blocked.",
+      "labels": ["road_obstructed"],
+      "exclude": ["road_closed"]
+    },
+    {
+      "text": "Police closed Route 4 due to debris.",
+      "labels": ["road_closed"],
+      "exclude": ["road_obstructed"]
+    },
+    {
       "text": "No injuries. Estimated gust 60 mph.",
       "labels": [],
       "exclude": [

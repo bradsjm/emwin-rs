@@ -80,10 +80,22 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
     let locate: Value = reqs[2].body_json().unwrap();
     assert_eq!(locate["questions"].as_object().unwrap().len(), 3);
     assert_eq!(a["state"], locate["state"]);
+    assert_ne!(a["state"]["rules"], RULES);
     let b: Value = reqs[3].body_json().unwrap();
     assert!(!a.to_string().contains("Neighbor only"));
     assert_eq!(a["questions"].as_object().unwrap().len(), 6);
     assert_eq!(b["questions"].as_object().unwrap().len(), 3);
+    assert_eq!(a["state"]["rules"], b["state"]["rules"]);
+    for id in ["flooding", "flooded_crossings"] {
+        for request in [&a, &locate, &b] {
+            assert!(
+                request["questions"][id]["instructions"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(topics("ff-w-v1")[id])
+            );
+        }
+    }
     assert_eq!(
         b["state"]["passage"],
         "Flooding continues.\nAll rescues have ended."
