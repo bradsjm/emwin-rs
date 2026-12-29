@@ -102,7 +102,17 @@ async fn situation_routes_require_storage_and_follow_the_openapi_security_settin
                         })
             );
         }
-        for schema in ["SituationCollection", "SituationSummary", "SituationLayer"] {
+        for schema in [
+            "LsrLabel",
+            "LsrEnrichment",
+            "NarrativeTopic",
+            "NarrativeEvidence",
+            "NarrativeChange",
+            "WarningEvolution",
+            "SituationCollection",
+            "SituationSummary",
+            "SituationLayer",
+        ] {
             assert!(
                 spec["components"]["schemas"][schema].is_object(),
                 "{schema}"
@@ -125,6 +135,9 @@ async fn situation_rejects_unknown_layers_invalid_windows_and_partial_bounds() {
         "point?lat=1&lon=NaN",
         "point?lat=0&lon=0&since=2021-12-11T03:00Z&at=2021-12-13T03:00Z",
         "layers/nope",
+        "layers/lsr?lsr_label=location_only",
+        "layers/lsr?lsr_label=road_closed&lsr_label=tree_damage",
+        "layers/warnings?lsr_label=tree_damage",
         "layers/warnings?start=2025-01-01T00:00:00Z",
         "layers/mcd?active_at=2025-01-01T00:00:00Z",
         "layers/ero?start=bad",

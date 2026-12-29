@@ -70,6 +70,8 @@ pub(super) async fn point_handler(
 #[into_params(parameter_in=Query)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LayerParams {
+    /// Required published impact on the LSR layer only.
+    lsr_label: Option<emwin_service::LsrLabel>,
     /// Southern latitude.
     min_lat: Option<f64>,
     /// Northern latitude.
@@ -120,6 +122,7 @@ pub(super) async fn situation_layer_handler(
     }
     let query = SituationLayerQuery::new(layer, now, q.active_at, q.start, q.end, bounds, q.limit)
         .and_then(|query| query.with_valid_at(q.valid_at))
+        .and_then(|query| query.with_lsr_label(q.lsr_label))
         .map_err(map_archive_error)?;
     // Project stored geometry without reloading full products.
     let features = archive_service(&state)?

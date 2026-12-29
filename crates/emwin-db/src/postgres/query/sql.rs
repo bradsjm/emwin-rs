@@ -72,7 +72,13 @@ pub(crate) fn archived_product_summary_select_sql() -> String {
 /// Include storage locations and the document in the SELECT list, before FROM.
 pub(crate) fn archived_product_detail_select_sql() -> String {
     format!(
-        "SELECT {PRODUCT_COLUMNS}, payload_location, metadata_location, product_json FROM products"
+        "SELECT {PRODUCT_COLUMNS}, payload_location, metadata_location, product_json,
+        (SELECT jsonb_agg(jsonb_build_object('source_index',source_index,'label',lsr_label,
+                   'confidence_percent',confidence_percent,'profile',profile,'model',model,
+                   'pack_sha256',pack_sha256,'content_sha256',content_sha256)
+                   ORDER BY source_index,lsr_label)
+            FROM published_enrichment e WHERE e.product_id=products.id AND e.lsr_label IS NOT NULL)
+         AS lsr_enrichment FROM products"
     )
 }
 

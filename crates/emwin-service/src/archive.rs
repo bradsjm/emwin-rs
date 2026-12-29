@@ -6,7 +6,9 @@
 
 /// Optional published evidence remains independent of canonical archive data.
 mod enrichment;
-pub use enrichment::{NarrativeChange, NarrativeEvidence, NarrativeTopic, WarningEvolution};
+pub use enrichment::{
+    LsrEnrichment, LsrLabel, NarrativeChange, NarrativeEvidence, NarrativeTopic, WarningEvolution,
+};
 mod models;
 mod query;
 mod service;

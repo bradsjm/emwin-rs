@@ -524,6 +524,7 @@ mod tests {
 
     fn archived_product_detail() -> ArchivedProductDetail {
         ArchivedProductDetail {
+            lsr_enrichment: Vec::new(),
             summary: ArchivedProductSummary {
                 warning_evolution: Vec::new(),
                 area_changes: vec![],

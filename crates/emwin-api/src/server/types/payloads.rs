@@ -310,6 +310,9 @@ impl IncidentDetailPayload {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct ArchiveProductSummaryPayload {
+    /// Published changes on one incident timeline.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) warning_evolution: Vec<emwin_service::WarningEvolution>,
     /// Changed geographic areas for this incident and source bulletin.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) area_changes: Vec<emwin_service::IncidentAreaChange>,
@@ -363,6 +366,7 @@ impl ArchiveProductSummaryPayload {
         let detail_url = archive_product_url(product.product_id);
         let raw_url = archive_product_raw_url(product.product_id);
         Self {
+            warning_evolution: product.warning_evolution,
             area_changes: product.area_changes,
             product_id: product.product_id,
             filename: product.filename,
@@ -413,6 +417,9 @@ impl ArchiveProductSummaryPayload {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct ArchiveProductDetailPayload {
+    /// Published labels indexed by original report.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) lsr_enrichment: Vec<emwin_service::LsrEnrichment>,
     #[serde(flatten)]
     pub(crate) summary: ArchiveProductSummaryPayload,
     pub(crate) payload_location: Option<String>,
@@ -426,6 +433,7 @@ impl ArchiveProductDetailPayload {
     pub(crate) fn from_product(product: ArchivedProductDetail) -> Self {
         let raw_url = archive_product_raw_url(product.summary.product_id);
         Self {
+            lsr_enrichment: product.lsr_enrichment,
             summary: ArchiveProductSummaryPayload::from_product(product.summary),
             payload_location: product.payload_location,
             metadata_location: product.metadata_location,

@@ -243,3 +243,82 @@ async fn compare_source_pages_and_late_evidence() {
     );
     cleanup_rows(&sink, &names, &[]).await;
 }
+
+#[tokio::test]
+async fn publication_preserves_report_identity_and_filters_before_limit() {
+    use common::utc_timestamp;
+    use emwin_service::{LsrLabel, SituationLayer, SituationLayerQuery, SourceKind};
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let filename = "JEV-LSRDMX.TXT";
+    cleanup_rows(&sink, &[filename], &[]).await;
+    let end = 1374623640;
+    let m = emwin_db::build_completed_file_metadata(
+        filename,
+        end,
+        SourceKind::Qbt,
+        include_bytes!("../../emwin-parser/tests/fixtures/products/specialized/lsr/LSR-LSR.txt"),
+    );
+    let id = persist_metadata(&sink, m).await;
+    let detail = || sink.get_archived_product(id);
+    let raw = detail().await.unwrap().unwrap();
+    let q = SituationLayerQuery::new(
+        SituationLayer::Lsr,
+        utc_timestamp(end),
+        None,
+        Some(utc_timestamp(end - 172800)),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    let all = sink.list_situation_layer(q).await.unwrap();
+    assert!(all.len() > 5);
+    let query = SituationLayerQuery { limit: 1, ..q }
+        .with_lsr_label(Some(LsrLabel::RoadObstructed))
+        .unwrap();
+    let result = json!({"tree_damage":{"value":"affirmed","answer":{"type":"noul","noul":0.99},"score":0.99},
+        "road_condition":{"value":"obstructed","answer":{"type":"choice","choice":"obstructed","confidence":0.91},"score":0.91},
+        "human_harm":{"value":"affirmed","answer":{},"score":"bad"}});
+    sqlx::query("INSERT INTO enrichment_results(product_id,enrichment_generation,content_sha256,profile,source_index,model,pack_sha256,state,attempts,input_sha256,returned_model,input_tokens,output_tokens,completed_at,result_json)
+        SELECT id,enrichment_generation,content_sha256,'lsr-v1',5,'test-model','test-pack','complete',1,'input','test-model',5,3,now(),$2 FROM products WHERE id=$1").bind(id).bind(result).execute(&sink.pool()).await.unwrap();
+    assert_eq!(detail().await.unwrap().unwrap(), raw);
+    assert!(sink.list_situation_layer(query).await.unwrap().is_empty());
+    sqlx::query("INSERT INTO enrichment_publications SELECT 'lsr-v1',topic,'test-model','test-pack' FROM unnest(ARRAY['tree_damage','road_condition','human_harm']) topic").execute(&sink.pool()).await.unwrap();
+    let found = detail().await.unwrap().unwrap();
+    assert_eq!(found.product_json, raw.product_json);
+    assert_eq!(found.lsr_enrichment.len(), 2);
+    assert_eq!(found.lsr_enrichment[0].source_index, 5);
+    let published = sink.list_situation_layer(q).await.unwrap();
+    assert_eq!(published.len(), all.len());
+    assert_eq!(
+        published
+            .iter()
+            .filter(|f| f.weather.get("lsr_labels").is_some())
+            .count(),
+        1
+    );
+    let selected = sink.list_situation_layer(query).await.unwrap();
+    assert_eq!(selected.len(), 1);
+    assert_eq!(selected[0].id, format!("lsr_bulletin:{id}:5"));
+    assert_eq!(
+        selected[0].weather["lsr_labels"],
+        json!(["road_obstructed", "tree_damage"])
+    );
+    sqlx::query(
+        "DELETE FROM enrichment_publications WHERE model='test-model' AND profile='lsr-v1'",
+    )
+    .execute(&sink.pool())
+    .await
+    .unwrap();
+    assert_eq!(detail().await.unwrap().unwrap(), raw);
+    let after = sink.list_situation_layer(q).await.unwrap();
+    assert!(
+        after
+            .iter()
+            .map(|f| (&f.id, &f.weather))
+            .eq(all.iter().map(|f| (&f.id, &f.weather)))
+    );
+    cleanup_rows(&sink, &[filename], &[]).await;
+}

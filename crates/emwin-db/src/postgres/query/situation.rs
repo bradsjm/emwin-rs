@@ -127,9 +127,15 @@ pub(crate) async fn list_situation_layer(
             Some(
                 "SELECT s.source_index AS id,s.product_id,s.point_geom AS geom,
                   (p.product_json#>'{artifact,data,reports}'->s.source_index) ||
-                   jsonb_build_object('observed_at',s.observed_at,'geometry_sources',ARRAY['report']) AS weather
+                   jsonb_build_object('observed_at',s.observed_at,'geometry_sources',ARRAY['report']) ||
+                   CASE WHEN labels IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('lsr_labels',labels) END AS weather
                  FROM product_search_points s JOIN products p ON p.id=s.product_id CROSS JOIN params
-                 WHERE s.source_kind='lsr' AND s.observed_at>starts AND s.observed_at<=ends",
+                 LEFT JOIN (SELECT product_id,source_index,jsonb_agg(lsr_label ORDER BY lsr_label) AS labels
+                    FROM published_enrichment WHERE lsr_label IS NOT NULL
+                    GROUP BY product_id,source_index) published
+                   ON published.product_id=s.product_id AND published.source_index=s.source_index
+                 WHERE s.source_kind='lsr' AND s.observed_at>starts AND s.observed_at<=ends
+                   AND ($8::jsonb IS NULL OR labels @> $8::jsonb)",
             ),
         ),
         layer => (
@@ -191,7 +197,10 @@ pub(crate) async fn list_situation_layer(
     ) {
         request = request.bind(q.valid_at);
     }
-    // Only forecast queries use a validity parameter.
+    if q.layer == SituationLayer::Lsr {
+        request = request.bind(q.lsr_label.map(sqlx::types::Json));
+    }
+    // Apply either optional selector before the ordered layer limit.
     let rows = request.fetch_all(pool).await?;
     Ok(rows
         .into_iter()

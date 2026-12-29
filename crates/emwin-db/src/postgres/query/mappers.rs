@@ -84,6 +84,10 @@ pub(crate) fn archived_product_summary_from_row(row: &PgRow) -> ArchivedProductS
 
 pub(crate) fn archived_product_detail_from_row(row: &PgRow) -> ArchivedProductDetail {
     ArchivedProductDetail {
+        lsr_enrichment: row
+            .get::<Option<SqlxJson<_>>, _>("lsr_enrichment")
+            .map(|v| v.0)
+            .unwrap_or_default(),
         summary: archived_product_summary_from_row(row),
         payload_location: row.get("payload_location"),
         metadata_location: row.get("metadata_location"),

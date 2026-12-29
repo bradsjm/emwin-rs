@@ -42,7 +42,17 @@ CREATE TABLE enrichment_publications (
 -- A missing, superseded or malformed answer never suppresses an official row.
 CREATE VIEW published_enrichment AS
 SELECT r.product_id,r.source_index,r.profile,r.model,r.pack_sha256,r.content_sha256,
-       pub.topic,f.finding,f.finding->>'value' AS decision,
+       pub.topic,f.finding,
+       CASE WHEN r.profile='lsr-v1' THEN CASE
+          WHEN pub.topic='road_condition' AND f.finding->>'value' IN ('closed','obstructed','water','hazardous_surface')
+               AND f.finding#>>'{answer,choice}'=f.finding->>'value'
+               AND f.finding#>'{answer,confidence}'=f.finding->'score'
+               THEN 'road_'||(f.finding->>'value')
+          WHEN pub.topic IN ('tree_damage','building_damage','power_equipment_damage','power_outage',
+                             'human_harm','delayed_report','estimated_time')
+               AND f.finding->>'value'='affirmed' AND f.finding#>'{answer,noul}'=f.finding->'score'
+               THEN pub.topic
+       END END AS lsr_label,
        round((f.finding->'score')::numeric * 100)::integer AS confidence_percent
 FROM enrichment_publications pub
 JOIN enrichment_results r USING(profile,model,pack_sha256)

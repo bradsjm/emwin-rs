@@ -83,3 +83,50 @@ pub struct WarningEvolution {
     /// Last explicit passage in the comparable history.
     pub previous_evidence: Option<NarrativeEvidence>,
 }
+
+/// Positive report findings accepted by the LSR layer selector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum LsrLabel {
+    /// Tree damage.
+    TreeDamage,
+    /// Building damage.
+    BuildingDamage,
+    /// Power equipment damage.
+    PowerEquipmentDamage,
+    /// Power outage.
+    PowerOutage,
+    /// Human harm.
+    HumanHarm,
+    /// Delayed report.
+    DelayedReport,
+    /// Estimated time.
+    EstimatedTime,
+    /// Road closed.
+    RoadClosed,
+    /// Road obstructed.
+    RoadObstructed,
+    /// Road water.
+    RoadWater,
+    /// Road hazardous surface.
+    RoadHazardousSurface,
+}
+
+/// One published impact, keyed to the original report rather than the map order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct LsrEnrichment {
+    /// Original report index in the parsed bulletin.
+    pub source_index: i32,
+    /// Supported finding.
+    pub label: LsrLabel,
+    /// Rounded classification confidence, not event likelihood.
+    pub confidence_percent: u8,
+    /// Versioned question profile.
+    pub profile: String,
+    /// Pinned model name.
+    pub model: String,
+    /// Question pack digest.
+    pub pack_sha256: String,
+    /// Bulletin content digest.
+    pub content_sha256: String,
+}

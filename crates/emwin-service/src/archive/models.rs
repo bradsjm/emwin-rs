@@ -400,6 +400,9 @@ pub struct ArchivedProductSummary {
 /// Archive detail row for one persisted product.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ArchivedProductDetail {
+    /// Optional report-level findings with independent source references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lsr_enrichment: Vec<super::LsrEnrichment>,
     #[serde(flatten)]
     pub summary: ArchivedProductSummary,
     pub payload_location: Option<String>,

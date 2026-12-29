@@ -24,13 +24,14 @@ pub use archive::{
     FeatureListQuery, FirstObservation, IncidentAreaChange, IncidentChange, IncidentChangeAction,
     IncidentChangeTrigger, IncidentCleanupResult, IncidentContext, IncidentCursor, IncidentDetail,
     IncidentKey, IncidentListQuery, IncidentProductsCursor, IncidentProductsQuery, IncidentSummary,
-    MotionLink, NarrativeChange, NarrativeEvidence, NarrativeTopic, PaginatedResponse,
-    PointContext, PointContextQuery, ProductCursor, ProductListQuery, ScopeFacts, SituationBounds,
-    SituationFeature, SituationHotspot, SituationHotspotsQuery, SituationLayer,
-    SituationLayerQuery, SituationSummary, SituationSummaryQuery, TimeseriesAggregateBucket,
-    TimeseriesAggregateQuery, TimeseriesAggregateResult, TimeseriesBucket, TimeseriesMeasure,
-    WarningEvolution, build_cell_aggregate_query, build_facet_aggregate_query,
-    build_feature_list_query, build_timeseries_aggregate_query, parse_archive_bool,
+    LsrEnrichment, LsrLabel, MotionLink, NarrativeChange, NarrativeEvidence, NarrativeTopic,
+    PaginatedResponse, PointContext, PointContextQuery, ProductCursor, ProductListQuery,
+    ScopeFacts, SituationBounds, SituationFeature, SituationHotspot, SituationHotspotsQuery,
+    SituationLayer, SituationLayerQuery, SituationSummary, SituationSummaryQuery,
+    TimeseriesAggregateBucket, TimeseriesAggregateQuery, TimeseriesAggregateResult,
+    TimeseriesBucket, TimeseriesMeasure, WarningEvolution, build_cell_aggregate_query,
+    build_facet_aggregate_query, build_feature_list_query, build_timeseries_aggregate_query,
+    parse_archive_bool,
 };
 pub use error::{ServiceError, ServiceResult};
 pub use filter::{

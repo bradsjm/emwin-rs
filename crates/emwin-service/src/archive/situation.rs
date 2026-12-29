@@ -117,6 +117,8 @@ impl SituationBounds {
 /// Select a single as-of instant or an exclusive-start, inclusive-end interval.
 #[derive(Debug, Clone, Copy)]
 pub struct SituationLayerQuery {
+    /// Restrict the report layer to one published label.
+    pub lsr_label: Option<super::LsrLabel>,
     /// Map source.
     pub layer: SituationLayer,
     /// Exclusive start for bulletin layers only.
@@ -132,6 +134,16 @@ pub struct SituationLayerQuery {
 }
 
 impl SituationLayerQuery {
+    /// Reject a report-only selector on an unrelated layer.
+    pub fn with_lsr_label(mut self, label: Option<super::LsrLabel>) -> ServiceResult<Self> {
+        if label.is_some() && self.layer != SituationLayer::Lsr {
+            return Err(ServiceError::invalid_argument(
+                "Use lsr_label only for storm reports.",
+            ));
+        }
+        self.lsr_label = label;
+        Ok(self)
+    }
     /// Select forecasts valid at one instant, including forecasts for future days.
     pub fn with_valid_at(mut self, instant: Option<DateTime<Utc>>) -> ServiceResult<Self> {
         if instant.is_some()
@@ -196,6 +208,7 @@ impl SituationLayerQuery {
         };
         Ok(Self {
             layer,
+            lsr_label: None,
             valid_at: None,
             start,
             end,
