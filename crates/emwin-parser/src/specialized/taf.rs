@@ -791,11 +791,11 @@ pub(super) fn is_issue_time_token(token: &str) -> bool {
 
 /// Distinguish a damaged validity slot from the start of weather conditions.
 pub(super) fn looks_like_validity(token: &str) -> bool {
-    // One complete DDHH field and a divider identify the range even if the other bound is short.
+    // One complete DDHH field and a divider identify the range even if the other bound is damaged.
     if let Some((start, end)) = token.split_once('/') {
         return (start.len() == 4 && end.len() == 4)
             || (start.len() == 4 && super::ascii_digits(start))
-            || (end.len() == 4 && super::ascii_digits(end) && super::ascii_digits(start));
+            || (end.len() == 4 && super::ascii_digits(end));
     }
     // Missing or substituted dividers leave both four-digit fields intact.
     if let Some((start, tail)) = token.split_at_checked(4)
@@ -843,6 +843,7 @@ mod tests {
             "020X12",
             "0201X0212",
             "201/0212",
+            "02X01/0212",
             "02010212",
         ] {
             let text = format!("TAF KDEN 020000Z {token} 01030KT 1SM SN BKN010=");

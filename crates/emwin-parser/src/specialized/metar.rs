@@ -149,15 +149,11 @@ pub(crate) fn explicit_header(line: &str) -> Option<(MetarReportKind, &str, &str
     } else {
         suffix
     };
-    // Require the same station and clock slots as in a bare collective report.
-    let (station, time) = station_clock(std::iter::once(first).chain(words))?;
-    Some((kind, station, time))
-}
-
-/// Recognize report boundaries independently of the clock's calendar validity.
-fn station_clock<'a>(words: impl Iterator<Item = &'a str>) -> Option<(&'a str, &'a str)> {
+    // Recognize a boundary before validating the observation.
     // COR can precede or follow the station.
-    let mut fields = words.filter(|word| *word != "COR");
+    let mut fields = std::iter::once(first)
+        .chain(words)
+        .filter(|word| *word != "COR");
     // Do not classify free text as a dropped collective observation.
     let station = fields.next()?;
     // Keep attached fields outside the clock slot.
@@ -168,19 +164,13 @@ fn station_clock<'a>(words: impl Iterator<Item = &'a str>) -> Option<(&'a str, &
         .filter(|time| time.ends_with('Z'))
         .unwrap_or(clock);
     // One intact slot is enough evidence to diagnose the other, not to decode it.
-    ((is_metar_station(station) && looks_like_clock(clock))
-        || ((3..=5).contains(&station.len()) && is_observation_time(clock)))
-    .then_some((station, clock))
+    ((is_metar_station(station) && looks_like_clock(clock)) || is_observation_time(clock))
+        .then_some((kind, station, clock))
 }
 
-/// Recognize the numeric footprint of a DDHHMM slot without accepting its value.
+/// A UTC suffix or a largely numeric clock slot is boundary evidence, not a decoded time.
 fn looks_like_clock(token: &str) -> bool {
-    // A trailing Z identifies the slot even if the digits are damaged.
-    if let Some(clock) = token.strip_suffix('Z') {
-        return (5..=6).contains(&clock.len());
-    }
-    // Without Z, require six digits so wind groups do not identify reports.
-    (6..=7).contains(&token.len()) && token.bytes().take(6).all(|b| b.is_ascii_digit())
+    token.ends_with('Z') || token.bytes().filter(u8::is_ascii_digit).count() >= 5
 }
 
 /// Parser family selected for one source fragment inside a bulletin.
@@ -384,9 +374,10 @@ pub(crate) fn parse_metar_with_header(
                     reports.push(parsed.into_owned(normalized.clone()));
                     continue;
                 }
-                if inherited_marker.is_some()
-                    || (collective_kind.is_some()
-                        && station_clock(normalized.split_ascii_whitespace()).is_some())
+                // Each remaining nonempty collective segment failed all applicable decoders.
+                // An SA marker also identifies a failed first report before a collective is known.
+                if collective_kind.is_some()
+                    || normalized.split_ascii_whitespace().nth(1) == Some("SA")
                     || normalized
                         .split_whitespace()
                         .take_while(|token| !starts_remarks(token))
@@ -1152,6 +1143,10 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
         for header in [
             "TAF KDEN 322300Z 0201/0212",
             "KDEN 020000Z 0201/0299",
+            "KDEN 02X000 0201/0212",
+            "KDEN 0200000Z 0201/0212",
+            "KDEN 020X000Z 0201/0212",
+            "KDEN 020000Z 02X01/0212",
             "KDEN 020000Z 02X1/0212",
             "KDEN 020000Z 020199",
             "KDENN 020000Z 0201/0212",
@@ -1199,13 +1194,17 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             if ch == ' ' {
                 continue;
             }
-            for replacement in ["X", ""] {
+            for replacement in ["X", "", "insert"] {
                 // TAF permits omission of Z.
                 if ch == 'Z' && replacement.is_empty() {
                     continue;
                 }
                 let mut slots = header.to_owned();
-                slots.replace_range(index..=index, replacement);
+                if replacement == "insert" {
+                    slots.insert(index, 'X');
+                } else {
+                    slots.replace_range(index..=index, replacement);
+                }
                 let text = format!("{observation}\nKDEN {slots} 01030KT 1SM SN BKN010=");
                 let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
                 assert_eq!(bulletin.reports[0].raw, observation, "{slots}");
@@ -1252,6 +1251,8 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             "MHRO 092500Z",
             "MHRO 09150Z",
             "MHRO 091500",
+            "MHRO 0200000Z",
+            "MHRO 02X000",
             "MHR 091500Z",
             "MHRRO 091500Z",
         ] {
@@ -1260,6 +1261,20 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
             assert_eq!(bulletin.reports.len(), 2);
             assert_eq!(bulletin.reports[1].station, "KSEA");
             assert_eq!(issues.len(), 1, "{header}");
+            assert_eq!(issues[0].code, "invalid_metar_report");
+        }
+    }
+
+    #[test]
+    fn reject_bad_sa_clock_before_or_after_a_valid_sibling() {
+        for text in [
+            "WXL SA 1400 AUTO8=WZR SA 2460 AUTO8=",
+            "WZR SA 2460 AUTO8=WXL SA 1400 AUTO8=",
+        ] {
+            let (bulletin, issues) = parse_metar_bulletin(text).unwrap();
+            assert_eq!(bulletin.reports.len(), 1);
+            assert_eq!(bulletin.reports[0].station, "WXL");
+            assert_eq!(issues.len(), 1);
             assert_eq!(issues[0].code, "invalid_metar_report");
         }
     }
