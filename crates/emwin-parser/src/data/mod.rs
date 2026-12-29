@@ -190,6 +190,8 @@ pub(crate) fn retired_zone_name(state: &str, number: u16) -> Option<&'static str
         ("NC", 95) => "Carteret",
         ("NC", 98) => "Onslow",
         ("NC", 103) => "Outer Banks Dare",
+        // Los Angeles/Oxnard: NWS SCN 22-119.
+        ("CA", 364) => "Los Angeles County Beaches",
         _ => return None,
     })
 }
@@ -653,7 +655,7 @@ mod tests {
 
     #[test]
     fn northeast_forecast_points_match_nwps() {
-        assert_eq!(super::nwslid::catalog().len(), 4173);
+        assert_eq!(super::nwslid::catalog().len(), 4174);
         for (id, state, stream, proximity, place, lat, lon) in [
             (
                 "MHDC3",
@@ -690,6 +692,15 @@ mod tests {
                 "Wood River Junction",
                 41.44510024,
                 -71.68089828,
+            ),
+            (
+                "EDFM2",
+                "MD",
+                "Potomac River",
+                "at",
+                "Edwards Ferry",
+                39.098611111111,
+                -77.471111111111,
             ),
             (
                 "AHLV2",

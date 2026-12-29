@@ -644,6 +644,7 @@ mod tests {
             ("NC", 95, "Carteret"),
             ("NC", 98, "Onslow"),
             ("NC", 103, "Outer Banks Dare"),
+            ("CA", 364, "Los Angeles County Beaches"),
         ] {
             let header = format!("{state}Z{id:03}-051200-");
             let area = &parse_ugc_sections(&header, test_valid_time())[0].zones[state][0];

@@ -8999,6 +8999,14 @@
     "latitude": 37.8169,
     "longitude": -96.8392
   },
+  "EDFM2": {
+    "state_code": "MD",
+    "stream_name": "Potomac River",
+    "proximity": "at",
+    "place_name": "Edwards Ferry",
+    "latitude": 39.098611111111,
+    "longitude": -77.471111111111
+  },
   "EDGS2": {
     "state_code": "SD",
     "stream_name": "Cheyenne River",
