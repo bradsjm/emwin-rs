@@ -7,6 +7,7 @@
       "labels": [
         "tree_damage",
         "delayed_report",
+        "power_equipment_affected",
         "power_equipment_damage",
         "road_obstructed"
       ],
@@ -81,9 +82,25 @@
       ]
     },
     {
+      "text": "Tree resting on power lines. No damage and power is still on.",
+      "labels": ["tree_damage", "power_equipment_affected"],
+      "exclude": ["power_equipment_damage", "power_outage"]
+    },
+    {
+      "text": "Transformer destroyed. Service maintained.",
+      "labels": ["power_equipment_affected", "power_equipment_damage"],
+      "exclude": ["power_outage"]
+    },
+    {
+      "text": "Electric service interrupted across town.",
+      "labels": ["power_outage"],
+      "exclude": ["power_equipment_affected", "power_equipment_damage"]
+    },
+    {
       "text": "Estimated time based on radar. Poles snapped, 450 customers without power.",
       "labels": [
         "estimated_time",
+        "power_equipment_affected",
         "power_equipment_damage",
         "power_outage"
       ],

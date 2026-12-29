@@ -28,15 +28,25 @@ The worker reads committed products with a stored content digest. Older rows wit
 
 | Profile | Evidence and context | Requests per attempt |
 | --- | --- | --- |
-| `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with eight questions. |
-| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One selection request and up to six passage checks. |
-| `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One selection request and up to three passage checks. |
+| `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with nine questions. |
+| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to one paragraph search and up to six passage checks. |
+| `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One assessment, up to one paragraph search and up to three passage checks. |
 
 Requests also include shared interpretation rules, examples and question definitions. The worker checks warning payload bytes against the stored SHA-256 digest. It verifies segment identity against archived VTEC codes. It skips ambiguous, unsupported or mismatched segments and segments over 128 paragraphs or 16 KiB. It does not truncate text.
 
-LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. A broken power line alone does not establish an outage. A road name alone does not establish an obstruction.
+LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. A road name alone does not establish an obstruction.
 
-For warnings, Jev selects a paragraph per topic. The worker groups topics by paragraph and sends each selected passage for a separate check. Both scores must reach 0.90 for an assertion or explicit end. The display uses the lower score. Only a confident selection of `none` means `not_mentioned`. Missing results and unsupported, ambiguous or low-confidence answers break comparison continuity.
+The second-generation question sets keep the existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. Reusing an earlier `--since` time can incur new charges for previously classified products.
+
+The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
+
+The warning worker checks each topic in three stages:
+
+1. Jev assesses the whole segment. Only `none` at confidence 0.90 or higher establishes `not_mentioned`.
+2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
+3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
+
+The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation yields `unknown`, not an omission. Missing and unknown results break comparison continuity. The end of rain alone does not establish the end of flooding.
 
 ## Inspect a trial
 

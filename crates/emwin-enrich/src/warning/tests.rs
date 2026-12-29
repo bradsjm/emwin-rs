@@ -1,3 +1,5 @@
+//! Protect the semantic gate from split locator scores and unsupported transitions.
+//! Only these HTTP tests exercise routing and agreement on real segment boundaries.
 use super::*;
 use crate::client::tests::{reply, server};
 use flate2::read::GzDecoder;
@@ -14,32 +16,39 @@ fn selected(q: &Value, id: &str, confidence: f64) -> Value {
 }
 
 #[tokio::test]
-async fn two_pass_scope_and_grouping() {
+async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence() {
     let s = server().await;
     let client = JevClient::local(&s).await;
     Mock::given(method("POST"))
         .respond_with(|req: &Request| {
             let body: Value = req.body_json().unwrap();
-            let first = body["state"]["paragraphs"].is_object();
             let mut answers = json!({});
             for (topic, q) in body["questions"].as_object().unwrap() {
-                let (id, score) = match (first, topic.as_str()) {
-                    (true, "rescues" | "flooding" | "flooded_crossings") => ("p002", 0.91),
-                    (true, "evacuation_order") => ("none", 0.899),
-                    (true, _) => ("none", 0.97),
-                    (false, "flooded_crossings") => ("unsupported", 0.99),
-                    (false, "rescues") => ("explicitly_ended", 0.98),
-                    _ => ("affirmed", 0.99),
+                let (id, score) = if q["criteria"].get("p001").is_some() {
+                    ("p002", 0.53)
+                } else if body["state"]["passage"].is_string() {
+                    match topic.as_str() {
+                        "flooded_crossings" => ("unsupported", 0.99),
+                        "rescues" => ("explicitly_ended", 0.90),
+                        _ => ("affirmed", 0.99),
+                    }
+                } else {
+                    match topic.as_str() {
+                        "rescues" => ("explicitly_ended", 0.98),
+                        "flooding" | "flooded_crossings" => ("affirmed", 0.91),
+                        "evacuation_order" => ("none", 0.899),
+                        _ => ("none", 0.90),
+                    }
                 };
                 answers[topic] = selected(q, id, score);
             }
             ResponseTemplate::new(200).set_body_json(reply(answers))
         })
-        .expect(2)
+        .expect(3)
         .mount(&s)
         .await;
     let mut requests = Requests::default();
-    let raw=b"000\nWGUS54 KEWX 041106\nFFWEWX\nTXC265-041500-\n/O.EXT.KEWX.FF.W.0038.000000T0000Z-250704T1500Z/\n\nFlooding continues.\nAll rescues have ended.\n$$\nTXC267-041500-\n/O.NEW.KEWX.FF.W.0039.250704T1106Z-250704T1500Z/\n\nNeighbor only.\n$$";
+    let raw=b"000\nWGUS54 KEWX 041106\nFFWEWX\nTXC265-041500-\n/O.EXT.KEWX.FF.W.0038.000000T0000Z-250704T1500Z/\n\nFlooding continues.\nAll rescues have ended.\n\nFlooding continues.\n$$\nTXC267-041500-\n/O.NEW.KEWX.FF.W.0039.250704T1106Z-250704T1500Z/\n\nNeighbor only.\n$$";
     let segments = emwin_parser::vtec_segment_texts_at(
         "FFWEWX.txt",
         raw,
@@ -61,10 +70,17 @@ async fn two_pass_scope_and_grouping() {
     assert_eq!(r["evacuation_order"]["value"], "unknown");
     assert_eq!(r["camper_guidance"]["value"], "not_mentioned");
     let reqs = s.received_requests().await.unwrap();
-    assert_eq!(requests.count, 2);
-    assert_eq!(requests.usage.input_tokens, 40);
+    assert_eq!(requests.count, 3);
+    assert_eq!(requests.usage.input_tokens, 60);
+    assert_eq!(r["rescues"]["score"], 0.90);
+    assert_eq!(r["flooding"]["value"], "affirmed");
+    assert_eq!(r["flooding"]["evidence"]["selection_score"], 0.53);
+    assert_eq!(r["flooding"]["evidence"]["paragraph_id"], "p002");
     let a: Value = reqs[1].body_json().unwrap();
-    let b: Value = reqs[2].body_json().unwrap();
+    let locate: Value = reqs[2].body_json().unwrap();
+    assert_eq!(locate["questions"].as_object().unwrap().len(), 3);
+    assert_eq!(a["state"], locate["state"]);
+    let b: Value = reqs[3].body_json().unwrap();
     assert!(!a.to_string().contains("Neighbor only"));
     assert_eq!(a["questions"].as_object().unwrap().len(), 6);
     assert_eq!(b["questions"].as_object().unwrap().len(), 3);
@@ -79,6 +95,62 @@ async fn two_pass_scope_and_grouping() {
             Err(EnrichmentError::Skip(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn disputed_polarity_or_missing_citation_never_becomes_a_change() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &Request| {
+            let body: Value = req.body_json().unwrap();
+            let mut answers = json!({});
+            for (id, q) in body["questions"].as_object().unwrap() {
+                let (choice, confidence) = if q["criteria"].get("p001").is_some() {
+                    match id.as_str() {
+                        "higher_ground" => ("none", 0.99),
+                        "camper_guidance" => {
+                            panic!("Low-confidence assessment triggered attribution")
+                        }
+                        _ => ("p001", 0.99),
+                    }
+                } else if body["state"]["passage"].is_string() {
+                    match id.as_str() {
+                        "rescues" => ("explicitly_ended", 0.99),
+                        "flooded_crossings" => ("affirmed", 0.899),
+                        "higher_ground" => panic!("Missing citation triggered verification"),
+                        _ => ("affirmed", 0.99),
+                    }
+                } else {
+                    match id.as_str() {
+                        "flooding" => ("explicitly_ended", 0.99),
+                        "camper_guidance" => ("affirmed", 0.899),
+                        "evacuation_order" => ("unclear", 0.98),
+                        _ => ("affirmed", 0.99),
+                    }
+                };
+                answers[id] = selected(q, choice, confidence);
+            }
+            ResponseTemplate::new(200).set_body_json(reply(answers))
+        })
+        .expect(3)
+        .mount(&s)
+        .await;
+    let result = classify_segment(
+        &client,
+        "ff-w-v1",
+        &json!({}),
+        "Flooding continues. All rescues ended.",
+        &mut Requests::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.as_object().unwrap().len(), 6);
+    for (id, answer) in result.as_object().unwrap() {
+        assert_eq!(answer["value"], "unknown", "{id}");
+    }
+    assert!(result["higher_ground"].get("evidence").is_none());
+    assert!(result["camper_guidance"].get("selection").is_none());
 }
 
 #[tokio::test]
@@ -98,11 +170,10 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
             Mock::given(method("POST"))
                 .respond_with(move |req: &Request| {
                     let body: Value = req.body_json().unwrap();
-                    let first = body["state"]["paragraphs"].is_object();
                     let mut answers = json!({});
                     for (topic, q) in body["questions"].as_object().unwrap() {
                         let id = match (
-                            first,
+                            q["criteria"].get("p001").is_some(),
                             topic == &case["topic"],
                             case["value"].as_str().unwrap(),
                         ) {
@@ -155,7 +226,7 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
                 "affirmed" | "explicitly_ended"
             ) {
                 assert_eq!(answer["evidence"]["text"], c["text"]);
-                assert_eq!(calls.count, 2);
+                assert_eq!(calls.count, 3);
             } else {
                 assert_eq!(calls.count, 1);
             }
@@ -206,23 +277,23 @@ async fn kerr_evidence_replay_with_controlled_answers() {
                 let mut answers = json!({});
                 for (id, q) in body["questions"].as_object().unwrap() {
                     let selected_id = if case["topic"] == *id && case["value"] == "affirmed" {
-                        body["state"]["paragraphs"]
-                            .as_object()
-                            .map(|ps| {
-                                ps.iter()
-                                    .find(|(_, p)| {
-                                        p.as_str()
-                                            .unwrap()
-                                            .split_whitespace()
-                                            .collect::<Vec<_>>()
-                                            .join(" ")
-                                            .contains(case["text"].as_str().unwrap())
-                                    })
-                                    .unwrap()
-                                    .0
-                                    .as_str()
-                            })
-                            .unwrap_or("affirmed")
+                        if q["criteria"].get("p001").is_some() {
+                            let ps = body["state"]["paragraphs"].as_object().unwrap();
+                            ps.iter()
+                                .find(|(_, p)| {
+                                    p.as_str()
+                                        .unwrap()
+                                        .split_whitespace()
+                                        .collect::<Vec<_>>()
+                                        .join(" ")
+                                        .contains(case["text"].as_str().unwrap())
+                                })
+                                .unwrap()
+                                .0
+                                .as_str()
+                        } else {
+                            "affirmed"
+                        }
                     } else {
                         "none"
                     };
