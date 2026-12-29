@@ -646,9 +646,11 @@ test('operations distinguishes feed stalls, losses, health failures and worker i
       await p.close()
     }
   }
+  const beforeBlocked = reads.length
   for (const path of ['alerting/deliveries', 'alerting/rules', 'alerting/status/1'])
     expect((await fetch(origin + 'v1/' + path)).status).toBe(404)
   expect((await fetch(origin + 'v1/alerting/status', {method: 'POST'})).status).toBe(405)
+  expect(reads.slice(beforeBlocked).filter(url => url.pathname.startsWith('/v1/alerting/'))).toEqual([])
 }, 30000)
 
 async function waitForLive(p) {
