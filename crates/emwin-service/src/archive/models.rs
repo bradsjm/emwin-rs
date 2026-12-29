@@ -193,6 +193,47 @@ pub struct IncidentChange {
     pub incident: IncidentSummary,
 }
 
+/// Context known by the requested instant.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct IncidentContext {
+    /// Verified membership only.
+    pub cyclone: Option<CycloneIdentity>,
+    /// Newest entries in chronological order.
+    pub timeline: Vec<ContextEntry>,
+    /// One-hop suggestions, not storm identity.
+    pub possible_links: Vec<MotionLink>,
+    /// At least one list exceeded its cap.
+    pub truncated: bool,
+}
+
+/// One operational bulletin per child incident.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct ContextEntry {
+    /// Archive product key.
+    pub product_id: i64,
+    /// Issue time in Unix seconds.
+    pub source_timestamp_utc: i64,
+    /// Independent official identity.
+    pub incident: super::IncidentKey,
+    /// Rollup at publication.
+    pub status: String,
+    /// Source VTEC action.
+    pub action: String,
+}
+
+/// Reported motion consistent with another warning.
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MotionLink {
+    /// Suggested warning, never a merged identity.
+    pub incident: super::IncidentKey,
+    /// Selected warning report.
+    pub source_utc: DateTime<Utc>,
+    /// Other warning report.
+    pub target_utc: DateTime<Utc>,
+    /// Projected position error in metres.
+    pub separation_m: f64,
+}
+
 /// Verified cyclone from a local warning statement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CycloneIdentity {

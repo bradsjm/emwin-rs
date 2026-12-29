@@ -518,6 +518,21 @@ impl ArchiveQueryService for TrackedArchiveQueryService {
         })
     }
 
+    /// Read official history and separate possible motion links at the cutoff.
+    fn get_incident_context<'a>(
+        &'a self,
+        key: &'a IncidentKey,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> emwin_service::archive::BoxFuture<'a, ServiceResult<Option<emwin_service::IncidentContext>>>
+    {
+        Box::pin(async move {
+            record_archive_result(
+                &self.state,
+                self.archive.get_incident_context(key, at).await,
+            )
+        })
+    }
+
     fn get_incident<'a>(
         &'a self,
         key: &'a IncidentKey,

@@ -4,7 +4,7 @@ const api = process.env.EMWIN_API ? new URL(process.env.EMWIN_API) : null
 const assets = new Set(Array.from(new Bun.Glob('*').scanSync('dist')))
 // A fixed origin and restricted path prevent arbitrary forwarding through the local server.
 const reads =
-  /^\/v1\/(?:health|metrics|alerting\/status|streams\/(?:products|incidents)|situation\/(?:hotspots|summary|layers\/[a-z_]+)|incidents(?:\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Z]\/[0-9]+\/[0-9]+(?:\/products)?)?|products(?:\/[0-9]+(?:\/raw)?)?)$/
+  /^\/v1\/(?:health|metrics|alerting\/status|streams\/(?:products|incidents)|situation\/(?:hotspots|summary|layers\/[a-z_]+)|incidents(?:\/[A-Z0-9]+\/[A-Z0-9]+\/[A-Z]\/[0-9]+\/[0-9]+(?:\/(?:products|context))?)?|products(?:\/[0-9]+(?:\/raw)?)?)$/
 // Never inject credentials into a preview session.
 const server = Bun.serve({
   hostname: '127.0.0.1',

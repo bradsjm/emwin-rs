@@ -196,3 +196,95 @@ async fn situation_uses_matching_segments_at_the_cutoff_and_counts_activity_once
     );
     cleanup_rows(&sink, &names, &[]).await;
 }
+
+#[tokio::test]
+async fn context_requires_verified_ids_or_compatible_independent_motion() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let names = [
+        "CTX-A.TXT",
+        "CTX-B.TXT",
+        "CTX-C.TXT",
+        "CTX-D.TXT",
+        "CTX-E.TXT",
+        "CTX-F.TXT",
+        "CTX-G.TXT",
+        "CTX-H.TXT",
+        "CTX-I.TXT",
+    ];
+    cleanup_rows(&sink, &names, &[]).await;
+    let time = 1741179600;
+    let key = |ph: &str, etn| emwin_service::IncidentKey {
+        office: "KOAX".into(),
+        phenomena: ph.into(),
+        significance: "W".into(),
+        etn,
+        event_year: 2025,
+    };
+    for (i, name) in names.iter().enumerate() {
+        let office = if i == 1 { "KDMX" } else { "KOAX" };
+        let ph = if i < 6 { "TO" } else { "HU" };
+        let v = vtec_line('O', "NEW", 8710 + i as i64, "250305T1200Z", "250305T1800Z")
+            .replace("KOAX.FF", &format!("{office}.{ph}"));
+        let t = time + if i == 0 { 0 } else { 600 };
+        let id =
+            persist_metadata(&sink, build_vtec_metadata(name, t, "NEC001-051800-", &[v])).await;
+        if i >= 6 {
+            sqlx::query("UPDATE incident_area_history SET cyclone_id=$1,cyclone_name='Alpha' WHERE product_id=$2")
+               .bind(if i==8 {"AL022025"}else{"AL012025"}).bind(id).execute(&sink.pool()).await.unwrap();
+            continue;
+        }
+        sqlx::query("INSERT INTO product_polygons(product_id,segment_index,polygon_index,polygon_wkt,polygon_geom)
+            SELECT product_id,segment_index,0,'test',ST_MakeEnvelope(-97,40,-95,42,4326) FROM product_vtec WHERE product_id=$1")
+            .bind(id).execute(&sink.pool()).await.unwrap();
+        if i == 5 {
+            continue;
+        }
+        sqlx::query("INSERT INTO product_time_mot_loc(product_id,segment_index,entry_index,time_utc,direction_degrees,speed_kt,path_wkt,path_geom)
+            SELECT product_id,segment_index,0,$2,$3,40,'test',ST_SetSRID(ST_Point($4,41),4326) FROM product_vtec WHERE product_id=$1")
+            .bind(id).bind(utc_timestamp(t)).bind(if i==3 {90}else{270}).bind(match i{0=>-96.5,4=>-95.7,_=>-96.35}).execute(&sink.pool()).await.unwrap();
+    }
+    let k = key("TO", 8710);
+    assert!(
+        sink.get_incident_context(&k, utc_timestamp(time - 1))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        sink.get_incident_context(&k, utc_timestamp(time))
+            .await
+            .unwrap()
+            .unwrap()
+            .possible_links
+            .is_empty()
+    );
+    let ctx = sink
+        .get_incident_context(&k, utc_timestamp(time + 600))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ctx.possible_links
+            .iter()
+            .map(|l| l.incident.etn)
+            .collect::<Vec<_>>(),
+        vec![8711, 8712]
+    );
+    assert_eq!(ctx.possible_links[0].incident.office, "KDMX");
+    assert_eq!(ctx.timeline.len(), 1);
+    let ctx = sink
+        .get_incident_context(&key("HU", 8716), utc_timestamp(time + 600))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        ctx.timeline
+            .iter()
+            .map(|t| t.incident.etn)
+            .collect::<Vec<_>>(),
+        vec![8716, 8717]
+    );
+    cleanup_rows(&sink, &names, &[]).await;
+}

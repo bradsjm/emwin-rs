@@ -314,6 +314,16 @@ export function FeatureRow({ f, areas, open, end }) {
 export function Rows({ rows, open, areas, end, unavailable }) {
   // Keep keyboard focus on the paging controls across updates.
   const [index, set] = useState(0)
+  // Keep first-seen order and put verified siblings together before paging.
+  const groups = new Map()
+  for (const row of rows) {
+    // Independent warnings without official IDs must stay independent.
+    const key = row.properties.weather?.cyclone?.id || row
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(row)
+  }
+  // Count children, not groups, against the display limit.
+  const sorted = [...groups.values()].flat()
   // Clamp when the visible viewport loses features.
   const offset = Math.max(0, Math.min(index, Math.floor((rows.length - 1) / 30) * 30))
   if (!rows.length)
@@ -324,9 +334,15 @@ export function Rows({ rows, open, areas, end, unavailable }) {
     )
   return (
     <>
-      {rows.slice(offset, offset + 30).map((f) => (
-        <FeatureRow key={f.layer + f.id} {...{ f, areas, open, end }} />
-      ))}
+      {sorted.slice(offset, offset + 30).map((f, i, page) => {
+        // Repeat the name on a page break.
+        const storm = f.properties.weather?.cyclone
+        return <>
+          {storm && page[i-1]?.properties.weather?.cyclone?.id !== storm.id &&
+            <h3 class="pad">{storm.name} ({storm.id})</h3>}
+          <FeatureRow key={f.layer + f.id} {...{ f, areas, open, end }} />
+        </>
+      })}
       {rows.length > 30 && (
         <div class="pager">
           <button disabled={!offset} onClick={() => set(offset - 30)}>

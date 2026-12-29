@@ -17,10 +17,10 @@ pub use situation::{
 pub use models::{
     AggregateCompleteness, ArchivedFeature, ArchivedIssue, ArchivedPayload, ArchivedProductDetail,
     ArchivedProductSummary, CellAggregateBucket, CellAggregateResult, ChangeFacts, ChangeReason,
-    CycloneIdentity, FacetAggregateBucket, FacetAggregateResult, IncidentAreaChange,
+    ContextEntry, CycloneIdentity, FacetAggregateBucket, FacetAggregateResult, IncidentAreaChange,
     IncidentChange, IncidentChangeAction, IncidentChangeTrigger, IncidentCleanupResult,
-    IncidentDetail, IncidentSummary, PaginatedResponse, ScopeFacts, TimeseriesAggregateBucket,
-    TimeseriesAggregateResult,
+    IncidentContext, IncidentDetail, IncidentSummary, MotionLink, PaginatedResponse, ScopeFacts,
+    TimeseriesAggregateBucket, TimeseriesAggregateResult,
 };
 pub use query::{
     ArchiveFilterInput, ArchivedIssueCursor, ArchivedIssueListQuery, CellAggregateQuery,

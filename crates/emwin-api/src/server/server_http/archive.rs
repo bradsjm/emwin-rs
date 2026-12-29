@@ -383,6 +383,59 @@ pub(super) async fn incident_handler(
     }))
 }
 
+/// Optional instant for archived incident context.
+#[derive(serde::Deserialize)]
+pub(super) struct ContextCutoff {
+    /// Default to the current UTC instant.
+    at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// Return context only if the incident existed by this instant.
+#[utoipa::path(
+    get,
+    path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/context",
+    tag = "incidents",
+    security(("bearer_auth" = [])),
+    params(("at"=Option<String>,Query,description="UTC cutoff (RFC 3339)"),
+        ("office" = String, Path, description = "NWS office code"),
+        ("phenomena" = String, Path, description = "VTEC phenomena code"),
+        ("significance" = String, Path, description = "VTEC significance code"),
+        ("etn" = i64, Path, description = "Event tracking number"),
+        ("event_year" = i32, Path, description = "UTC event year derived from the source issue time")
+    ),
+    responses(
+        (status = 401, description = "Missing or invalid bearer token.", body = String),
+        (status = 400, description = "Incident selector validation failed.", body = String),
+        (status = 200, description = "Read incident context at the cutoff.", body = emwin_service::IncidentContext),
+        (status = 404, description = "Incident was not found.", body = String),
+        (status = 503, description = "Archive metadata persistence is not configured.", body = String)
+    )
+)]
+pub(super) async fn incident_context_handler(
+    Query(cutoff): Query<ContextCutoff>,
+    State(state): State<Arc<AppState>>,
+    Path((office, phenomena, significance, etn, event_year)): Path<(
+        String,
+        String,
+        String,
+        i64,
+        i32,
+    )>,
+) -> Result<Json<emwin_service::IncidentContext>, (StatusCode, String)> {
+    // Validate the selector year before opening the archive lookup.
+    let key = normalize_incident_key(office, phenomena, significance, etn, event_year)?;
+    // Use the authenticated archive adapter.
+    let archive = archive_service(&state)?;
+    // A missing cutoff match is not an empty group.
+    let incident = archive
+        .get_incident_context(&key, cutoff.at.unwrap_or_else(chrono::Utc::now))
+        .await
+        .map_err(map_archive_error)?
+        .ok_or((StatusCode::NOT_FOUND, "incident not found".to_string()))?;
+
+    Ok(Json(incident))
+}
+
 #[utoipa::path(
     get,
     path = "/v1/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products",

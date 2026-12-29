@@ -98,6 +98,9 @@ beforeAll(async () => {
       })
       const endpoint = '/v1/incidents/' + identity(key)
       const incident = { ...key, current_status: 'active', latest_product_id: 3 }
+      if (route === endpoint + '/context') return Response.json({
+        cyclone:null,timeline:[],possible_links:[{incident:{...key,office:'KOUN',etn:86},source_utc:'2025-06-15T15:00Z',target_utc:'2025-06-15T15:10Z',separation_m:1200}]
+      })
       if (route === endpoint) return Response.json({ incident })
       if (route === endpoint + '/products')
         return Response.json(
@@ -477,6 +480,8 @@ test('selected bulletin motion replaces the map motion and never falls back', as
     const p=await open('?incident='+identity(key),width)
     let mode='ok'
     await p.route('**/v1/products/2?*',r=>r.fulfill(mode==='failed'?{status:503}:{json:{product:{product_json:{body:{segments:[1,2].map(segment_index=>({segment_index,vtec:[{...key,status:'O'}],time_mot_loc:mode==='empty' ? []:[{direction_degrees:230,speed_kt:segment_index===2?41:91,time_utc:'2025-06-15T15:04:00Z',points:[[35.1,-97.6]]}]}))}}}}}))
+    await see(p,'Possibly related warnings')
+    await see(p,'1.2 km separation')
     await see(p,'Tornado emergency')
     await see(p,'Catastrophic damage threat')
     await see(p,'18 kt')

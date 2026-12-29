@@ -147,7 +147,9 @@ impl ArchiveFilterInput {
 }
 
 /// Stable incident identity used across archive endpoints.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, utoipa::ToSchema,
+)]
 pub struct IncidentKey {
     /// UTC issue year of the originating event.
     pub event_year: i32,

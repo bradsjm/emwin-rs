@@ -429,6 +429,31 @@ function Areas({ rows, areas, phenomena }) {
     <p class="empty">No area codes supplied.</p>
   )
 }
+// Keep verified membership separate from uncertain motion matches.
+function Related({ state, change }) {
+  if (state.error || !state.data) return <Pending state={state} />
+  // Do not restate the selected warning's own ungrouped history.
+  const { cyclone, timeline, possible_links, truncated } = state.data
+  if (!cyclone && !possible_links.length && !truncated) return null
+  return <section class="pad">
+    {cyclone && <>
+      <h3>{cyclone.name} ({cyclone.id})</h3>
+      {timeline.map(t => <button class="item" onClick={() => change({incident:identity(t.incident),step:t.product_id})}>
+        <span>{hazard(t.incident)} · {t.incident.office} · {t.action} · {t.status}<small>{utc(t.source_timestamp_utc)}</small></span>
+      </button>)}
+    </>}
+    {possible_links.length > 0 && <>
+      <h3>Possibly related warnings</h3>
+      <p>Matched by polygon overlap and reported motion. Not confirmed as the same storm.</p>
+      {possible_links.map(l => <button class="item" onClick={() => change({incident:identity(l.incident),step:null})}>
+        <span>{hazard(l.incident)} · {identity(l.incident)}
+          <small>{utc(l.source_utc)} to {utc(l.target_utc)} · {(l.separation_m/1000).toFixed(1)} km separation</small>
+        </span>
+      </button>)}
+    </>}
+    {truncated && <p class="notice">Results are incomplete.</p>}
+  </section>
+}
 // Preserve the matching event identity even if many events share a product.
 export function Incident({
   q,
@@ -471,6 +496,10 @@ export function Incident({
   // Use the timeline summary for issue counts without downloading full products.
   const tab = q.tab || 'timeline',
     selectedId = current?.product_id
+  // Preserve the displayed clock and avoid asking the sample archive for context.
+  const related = !demo && id && tab === 'timeline' && (['HU','TR','SS'].includes(phenomena) || (significance==='W' && ['TO','SV'].includes(phenomena)))
+  // A changed cutoff invalidates older context immediately.
+  const context = useRequest(related ? 'incidents/'+id+'/context' : null, {at:new Date(end).toISOString()}, rev)
   // Look up an active footprint even when selection came from an off-screen search.
   const needsLayer = !focus && incident?.current_status === 'active' && ['A', 'W'].includes(significance)
   // Inactive and advisory incidents use their bulletin rather than a current layer.
@@ -560,7 +589,11 @@ export function Incident({
       {!detail.data ? (
         <Pending state={detail} />
       ) : !incident ? (
-        <p class="notice">Not active at this cutoff.</p>
+        <>
+          <p class="notice">Not active at this cutoff.</p>
+          {items.map(p => <ProductRow product={p} open={openProduct} />)}
+          {related && <Related state={context} change={change} />}
+        </>
       ) : (
         <>
           <div class="pad">
@@ -663,6 +696,7 @@ export function Incident({
                 ))}
               </>
             ))}
+          {related && <Related state={context} change={change} />}
           {tab === 'areas' && (!waiting || current) && (
             <div class="pad">
               <h3>

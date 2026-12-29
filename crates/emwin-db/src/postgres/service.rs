@@ -32,6 +32,19 @@ impl ArchiveQueryService for PostgresMetadataSink {
         })
     }
 
+    /// Read official history and separate possible motion links at the cutoff.
+    fn get_incident_context<'a>(
+        &'a self,
+        key: &'a IncidentKey,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, ServiceResult<Option<emwin_service::IncidentContext>>> {
+        Box::pin(async move {
+            PostgresMetadataSink::get_incident_context(self, key, at)
+                .await
+                .map_err(map_service_error)
+        })
+    }
+
     fn get_incident<'a>(
         &'a self,
         key: &'a IncidentKey,

@@ -20,6 +20,12 @@ pub trait ArchiveQueryService: Send + Sync {
         &self,
         query: IncidentListQuery,
     ) -> BoxFuture<'_, ServiceResult<PaginatedResponse<IncidentSummary>>>;
+    /// Read official history and separate possible motion links at the cutoff.
+    fn get_incident_context<'a>(
+        &'a self,
+        key: &'a IncidentKey,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> BoxFuture<'a, ServiceResult<Option<super::IncidentContext>>>;
     fn get_incident<'a>(
         &'a self,
         key: &'a IncidentKey,

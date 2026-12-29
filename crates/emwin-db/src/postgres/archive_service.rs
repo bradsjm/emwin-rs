@@ -120,6 +120,23 @@ impl PostgresMetadataSink {
         }
     }
 
+    /// Retrieve one cutoff-consistent history and motion suggestions.
+    pub async fn get_incident_context(
+        &self,
+        key: &IncidentKey,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> PersistResult<Option<emwin_service::IncidentContext>> {
+        let pool = self.ensure_pool().await?;
+        let result = query::get_incident_context(&pool, key, at).await;
+        match result {
+            Ok(response) => Ok(response),
+            Err(err) => {
+                self.handle_runtime_error(&err).await;
+                Err(err)
+            }
+        }
+    }
+
     pub async fn list_incident_products(
         &self,
         key: &IncidentKey,

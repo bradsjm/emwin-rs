@@ -25,7 +25,9 @@ pub(super) use archive::{
     list_archived_products_query, list_cell_aggregate_query, list_facet_aggregate_query,
     list_timeseries_aggregate_query,
 };
-pub(super) use incidents::{list_incident_products_query, list_incidents_query};
+pub(super) use incidents::{
+    get_incident_context, list_incident_products_query, list_incidents_query,
+};
 pub(super) use mappers::{archived_product_detail_from_row, incident_summary_from_row};
 pub(super) use sql::{
     archived_feature_select_sql, archived_issue_select_sql, archived_product_detail_select_sql,

@@ -112,6 +112,22 @@ impl emwin_service::ArchiveQueryService for NotConfiguredArchiveService {
         })
     }
 
+    /// Read official history and separate possible motion links at the cutoff.
+    fn get_incident_context<'a>(
+        &'a self,
+        _key: &'a emwin_service::IncidentKey,
+        _at: chrono::DateTime<chrono::Utc>,
+    ) -> emwin_service::archive::BoxFuture<
+        'a,
+        emwin_service::ServiceResult<Option<emwin_service::IncidentContext>>,
+    > {
+        Box::pin(async {
+            Err(emwin_service::ServiceError::NotConfigured(
+                "archive database is not configured".to_string(),
+            ))
+        })
+    }
+
     fn get_incident<'a>(
         &'a self,
         _key: &'a emwin_service::IncidentKey,

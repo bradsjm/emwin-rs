@@ -58,6 +58,10 @@ pub(super) fn build_router(state: Arc<AppState>, cors: tower_http::cors::CorsLay
             get(archive::incident_handler),
         )
         .route(
+            "/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/context",
+            get(archive::incident_context_handler),
+        )
+        .route(
             "/incidents/{office}/{phenomena}/{significance}/{etn}/{event_year}/products",
             get(archive::incident_products_handler),
         )

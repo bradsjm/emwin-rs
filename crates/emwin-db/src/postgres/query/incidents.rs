@@ -9,6 +9,39 @@ use super::{
 use emwin_service::ArchivedProductSummary;
 use sqlx::{PgPool, Postgres, QueryBuilder, Row};
 
+/// Resolve group membership and one-hop links in one PostgreSQL snapshot.
+pub(crate) async fn get_incident_context(
+    pool: &PgPool,
+    key: &IncidentKey,
+    at: chrono::DateTime<chrono::Utc>,
+) -> PersistResult<Option<emwin_service::IncidentContext>> {
+    // Missing anchors represent incidents not yet issued at this cutoff.
+    let Some(row) = sqlx::query(include_str!("incident_context.sql"))
+        .bind(&key.office)
+        .bind(&key.phenomena)
+        .bind(&key.significance)
+        .bind(key.etn)
+        .bind(key.event_year)
+        .bind(at)
+        .fetch_optional(pool)
+        .await?
+    else {
+        return Ok(None);
+    };
+    // Fetch one extra entry from each capped list.
+    let timeline: Vec<sqlx::types::Json<emwin_service::ContextEntry>> = row.try_get("timeline")?;
+    // Suggestions arrive closest first.
+    let links: Vec<sqlx::types::Json<emwin_service::MotionLink>> = row.try_get("links")?;
+    Ok(Some(emwin_service::IncidentContext {
+        cyclone: row
+            .try_get::<Option<sqlx::types::Json<_>>, _>("cyclone")?
+            .map(|v| v.0),
+        truncated: timeline.len() > 500 || links.len() > 10,
+        timeline: timeline.into_iter().take(500).rev().map(|v| v.0).collect(),
+        possible_links: links.into_iter().take(10).map(|v| v.0).collect(),
+    }))
+}
+
 pub(crate) async fn list_incidents_query(
     pool: &PgPool,
     query: IncidentListQuery,
