@@ -80,6 +80,8 @@ impl From<AlertRuleTargetPayload> for AlertRuleTarget {
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct AlertRulePayload {
+    /// Start of the current activation.
+    pub(crate) activated_at: chrono::DateTime<chrono::Utc>,
     pub(crate) id: i64,
     pub(crate) name: String,
     pub(crate) enabled: bool,
@@ -98,6 +100,7 @@ impl AlertRulePayload {
     pub(crate) fn from_rule(rule: AlertRule) -> serde_json::Result<Self> {
         Ok(Self {
             id: rule.id,
+            activated_at: rule.activated_at,
             name: rule.name,
             enabled: rule.enabled,
             criteria: serde_json::to_value(rule.criteria)?,

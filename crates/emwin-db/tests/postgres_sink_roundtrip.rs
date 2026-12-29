@@ -332,6 +332,9 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
             .expect("source event finalization should succeed")
     );
 
+    let mut input = incident_rule("source-lease", 0);
+    input.enabled = true;
+    let mut rule = sink.create_alert_rule(input).await.expect("create rule");
     let stale_token_id = insert_alert_source_event(&sink, "source-lease-token", None).await;
     let claimed_token_event = sink
         .claim_pending_alert_source_events(10, chrono::Duration::minutes(5))
@@ -355,10 +358,6 @@ async fn alert_source_event_claims_are_recoverable_after_lease_expiry() {
         .pop()
         .expect("recovered row");
     assert_eq!(current.id, stale_token_id);
-    let mut rule = sink
-        .create_alert_rule(incident_rule("source-lease", 0))
-        .await
-        .expect("create rule");
     let stale_completion = sink
         .complete_alert_rules(stale_token_id, stale_claimed_at, &[rule.id])
         .await

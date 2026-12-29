@@ -65,6 +65,19 @@ pub struct AlertTriggerPolicy {
     pub severity: Option<String>,
 }
 
+impl AlertTriggerPolicy {
+    /// Accept sources at or after activation and strictly before their expiry.
+    pub fn is_current(
+        &self,
+        activated_at: DateTime<Utc>,
+        source_time: DateTime<Utc>,
+        now: DateTime<Utc>,
+    ) -> bool {
+        source_time >= activated_at
+            && now - source_time < chrono::Duration::seconds(self.max_age_secs.into())
+    }
+}
+
 /// Stored title/body templates rendered by the worker.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlertTemplate {
@@ -160,6 +173,8 @@ pub struct AlertRuleTarget {
 /// Persisted alert rule returned by alerting APIs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AlertRule {
+    /// Database time when the current activation began.
+    pub activated_at: DateTime<Utc>,
     pub id: i64,
     pub name: String,
     pub enabled: bool,

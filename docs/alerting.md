@@ -36,7 +36,7 @@ This proposal assumes:
 - `emwin-api` owns CRUD, simulation, and audit-read APIs.
 - If AI-assisted configuration is added, MCP should be an AI-facing control-plane surface over the same alerting domain logic, not a separate rule engine.
 - A new alert worker owns rule evaluation, queue claiming, rendering, delivery, and retries.
-- `reqwest` plus `reqwest-middleware` and `reqwest-retry` is the outbound HTTP stack.
+- `reqwest` plus `reqwest-middleware` is the outbound HTTP stack; queued deliveries disable automatic HTTP retries and redirects, while `reqwest-retry` applies only to contact-point test sends.
 - Apprise is the default delivery gateway for chat, push, and email-style integrations.
 - First-party webhook delivery remains native to `emwin-rs` so the payload contract stays under our control.
 - Delivery semantics are at-least-once with stable per-event delivery keys.
@@ -156,6 +156,16 @@ Responsibilities:
 
 ### Process Topology
 
+#### Migration 0015 upgrade
+
+Migration `0015` adds `alerting.rules.activated_at` (backfilled from `updated_at`) and `alerting.worker_status`. Backfilling from `updated_at` can suppress earlier source events after a recent rule edit.
+
+1. Stop all old alert workers and writers before the new server starts.
+2. Start the new server to run SQLx migrations.
+3. Verify the `activated_at` backfill and test a rule read/write round-trip before starting new alert workers.
+4. If migration fails, keep all alert workers stopped and verify that PostgreSQL rolled back the transaction.
+5. After migration succeeds, fix forward with alert workers stopped. Do not start an older alert worker against the migrated schema, because it can send expired alerts.
+
 Recommended production topology:
 
 - `emwin-cli server`
@@ -171,7 +181,7 @@ Older binaries reject migrations they do not include. To roll back other changes
 Multiple workers can share the queues. Each queue orders eligible rows by the last claim time or, for unclaimed rows, the retry or creation time. A failed row moves behind work that was waiting when the worker claimed it.
 Workers use the PostgreSQL clock to check silences, schedule retries and expire leases for source events and delivery attempts. Use the same source lease on all workers so they agree on when to reclaim a row.
 Each worker claims one delivery at a time, up to `delivery_batch_size` per poll. An `in_progress` attempt becomes claimable again when its lease expires. Configure the same delivery lease on all workers.
-The worker checks the claim before sending and uses the claim token to finalize the attempt. The lease limits the wait for response headers, including HTTP retries. Set it longer than the expected dispatch time, including any webhook `timeout_secs` override.
+The worker rechecks claim ownership, lease expiry, rule enabled state, `activated_at`, and `max_age_secs` before each send, and uses the claim token to finalize the attempt. Queued sends do not perform automatic HTTP retries or follow redirects. Set the delivery lease longer than the expected dispatch time, including any webhook `timeout_secs` override.
 
 If MCP is added, it should not run inside the alert worker.
 It belongs on the control plane, not the delivery plane.
@@ -191,9 +201,9 @@ The alert worker consumes these rows.
 
 ### 2. Rule Evaluation
 
-The worker loads enabled rules for each claimed source kind. It skips rule IDs already completed on this source, even if the rules have changed. If no rules remain, it completes the source without reading product data or silences.
+The worker loads enabled rules for each claimed source kind. It skips rule IDs already completed on this source, even if the rules have changed. It also skips rules that fail the timing check at claim time, using `source_time = LEAST(source_timestamp, created_at)` against PostgreSQL time: `source_time >= activated_at` and `now - source_time < max_age_secs` (`max_age_secs` defaults to `900` seconds and must be positive). `activated_at` defaults to `statement_timestamp()` on rule creation and resets only when a rule changes from disabled to enabled. Skipped rules are marked completed without creating an event, consuming cooldown, or attempting delivery. If no rules remain, the worker completes the source without reading product data or silences.
 
-The worker records nonmatches, silences, cooldown suppressions and firings on the source. A firing, its delivery attempts and its completion record commit together. If a rule fails, the worker continues with other rules, sources and due deliveries. After the lease expires, a worker retries only unfinished rules. A worker that loses its claim cannot record further decisions. Finalization clears the completed rule IDs.
+For claimed matches, the worker locks the rule row in the write transaction even when `cooldown_secs` is `0`, then rechecks enabled state, `activated_at`, trigger policy, and `updated_at` using database time. If the rule is disabled or ineligible, it records progress only. If `updated_at` changed since the rule was loaded, it rolls back and defers evaluation until lease recovery. A firing, its delivery attempts, and its completion record commit together. If a rule fails, the worker continues with other rules, sources, and due deliveries. After the lease expires, a worker retries only unfinished rules. A worker that loses its claim cannot record further decisions. Finalization clears the completed rule IDs.
 
 ### 3. Silence and Dedupe
 
@@ -225,14 +235,18 @@ For each target contact point attached to the rule, the system creates a deliver
 
 ### 6. Delivery Execution
 
-The worker claims pending delivery attempts and sends them through:
+The worker claims pending delivery attempts and rechecks ownership, lease expiry, rule enabled state, `activated_at`, and `max_age_secs` before sending. If the rule is disabled or the source is no longer eligible, the worker sets `status = 'suppressed'`, clears `claimed_at` and `next_retry_at`, preserves `attempt_no`, and records `rule_disabled`, `before_activation`, or `expired` in `response_excerpt`.
+
+Eligible attempts send through:
 
 - Apprise for generalized notification targets
 - direct webhook delivery for first-party webhook targets
 
+Queued sends disable automatic HTTP retries and redirects. Configure direct endpoint URLs that do not rely on HTTP redirects.
+
 ### 7. Retry and Finalization
 
-Transient failures are retried with bounded exponential backoff and jitter.
+Transient failures retry only on the database retry schedule (`max_delivery_attempts` and `backoff_seconds`), removing up to three hidden HTTP retries per dispatch. Each queued retry repeats the eligibility check before sending.
 
 The worker stores the HTTP status and up to 256 response characters for audit. It reads at most 1,024 bytes into the excerpt buffer and replaces NUL characters with `�`. After the headers arrive, the worker waits at most half the remaining lease for the excerpt. If the body stalls, the worker uses the received status and omits the excerpt. Logs exclude the response content.
 
@@ -561,18 +575,10 @@ Webhook delivery should be native to `emwin-rs`.
 
 ### HTTP Stack
 
-Use:
+Use `reqwest` and `reqwest-middleware`.
 
-- `reqwest`
-- `reqwest-middleware`
-- `reqwest-retry`
-
-These libraries give the worker:
-
-- connection pooling
-- explicit timeout control
-- middleware composition
-- bounded retry with exponential backoff and jitter
+- Queued alert deliveries disable automatic HTTP retries and redirects so every retry runs through the PostgreSQL retry schedule and repeats eligibility checks. Direct endpoint URLs are required.
+- Contact-point test sends (`POST /v1/alerting/contact-points/{id}/test`) use a separate client with `reqwest-retry` enabled.
 
 ### Retry Classification
 

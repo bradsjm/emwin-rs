@@ -476,6 +476,7 @@ fn stats_snapshot_reports_live_queue_state() {
                     failed_total: 1,
                     retry_exhausted_total: 0,
                     stale_dropped_total: 0,
+                    ..Default::default()
                 },
             }),
             available: Semaphore::new(0),
@@ -494,6 +495,7 @@ fn stats_snapshot_reports_live_queue_state() {
             failed_total: 1,
             retry_exhausted_total: 0,
             stale_dropped_total: 0,
+            ..Default::default()
         }
     );
 }

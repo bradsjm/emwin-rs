@@ -150,7 +150,7 @@ impl PostgresMetadataSink {
     pub async fn list_alert_rules(&self) -> PersistResult<Vec<AlertRule>> {
         let pool = self.ensure_pool().await?;
         let rows = sqlx::query(
-            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, created_at, updated_at
+            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, activated_at, created_at, updated_at
              FROM alerting.rules
              ORDER BY id",
         )
@@ -169,7 +169,7 @@ impl PostgresMetadataSink {
     ) -> PersistResult<Vec<AlertRule>> {
         let pool = self.ensure_pool().await?;
         let rows = sqlx::query(
-            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, created_at, updated_at
+            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, activated_at, created_at, updated_at
              FROM alerting.rules
              WHERE enabled = TRUE AND source_kind = $1
              ORDER BY id",
@@ -187,7 +187,7 @@ impl PostgresMetadataSink {
     pub async fn get_alert_rule(&self, id: i64) -> PersistResult<Option<AlertRule>> {
         let pool = self.ensure_pool().await?;
         let row = sqlx::query(
-            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, created_at, updated_at
+            "SELECT id, name, enabled, criteria_json, trigger_policy_json, template_json, activated_at, created_at, updated_at
              FROM alerting.rules
              WHERE id = $1",
         )
@@ -213,7 +213,7 @@ impl PostgresMetadataSink {
             "INSERT INTO alerting.rules (
                 name, source_kind, enabled, criteria_json, trigger_policy_json, template_json
              ) VALUES ($1, $2, $3, $4, $5, $6)
-             RETURNING id, name, enabled, criteria_json, trigger_policy_json, template_json, created_at, updated_at",
+             RETURNING id, name, enabled, criteria_json, trigger_policy_json, template_json, activated_at, created_at, updated_at",
         )
         .bind(&input.name)
         .bind(serde_label(source_kind)?)
@@ -252,7 +252,8 @@ impl PostgresMetadataSink {
                  criteria_json = $5,
                  trigger_policy_json = $6,
                  template_json = $7,
-                 updated_at = now()
+                 activated_at = CASE WHEN NOT enabled AND $4 THEN statement_timestamp() ELSE activated_at END,
+                 updated_at = clock_timestamp()
              WHERE id = $1
              RETURNING id",
         )
@@ -539,15 +540,38 @@ impl PostgresMetadataSink {
             tx.rollback().await?;
             return Ok(None);
         }
+        if claimed_at.is_some() || rule.trigger_policy.cooldown_secs > 0 {
+            // Serialize decisions with edits and competing firings, even without cooldown.
+            let current=sqlx::query("SELECT enabled,activated_at,trigger_policy_json,updated_at FROM alerting.rules WHERE id=$1 FOR NO KEY UPDATE")
+                .bind(rule.id).fetch_one(&mut *tx).await?;
+            if claimed_at.is_some() {
+                // Take the time after any lock wait, using the stored source.
+                let (source,now)=sqlx::query_as("SELECT LEAST(source_timestamp,created_at),statement_timestamp() FROM alerting.source_events WHERE id=$1")
+                    .bind(source_event_id).fetch_one(&mut *tx).await?;
+                // Evaluate against the locked rule before rendering a cached template.
+                let policy: emwin_service::AlertTriggerPolicy =
+                    decode_json(&current, "trigger_policy_json")?;
+                if !current.get::<bool, _>("enabled")
+                    || !policy.is_current(current.get("activated_at"), source, now)
+                {
+                    tx.commit().await?;
+                    return Ok(Some(AlertRuleDecision {
+                        event: None,
+                        cooldown_suppressed: false,
+                    }));
+                }
+                if current.get::<chrono::DateTime<chrono::Utc>, _>("updated_at") != rule.updated_at
+                {
+                    tx.rollback().await?;
+                    return Err(PersistError::InvalidRequest(
+                        "rule changed during evaluation".into(),
+                    ));
+                }
+            }
+        }
         if rule.trigger_policy.cooldown_secs > 0 {
             // Legacy rows may predate validation on rule writes.
             let cooldown = checked_cooldown(rule.trigger_policy.cooldown_secs)?;
-            // A separate statement gives the subsequent check a fresh READ COMMITTED
-            // snapshot after any worker holding this rule has committed.
-            sqlx::query("SELECT id FROM alerting.rules WHERE id = $1 FOR NO KEY UPDATE")
-                .bind(rule.id)
-                .fetch_one(&mut *tx)
-                .await?;
             // Resolve the durable source identity, not the event-specific delivery key.
             let recent: bool = sqlx::query_scalar(
                 "SELECT EXISTS (
@@ -698,28 +722,61 @@ impl PostgresMetadataSink {
         rows.into_iter().map(map_alert_delivery_attempt).collect()
     }
 
-    /// Confirm that this worker still owns an unexpired claim before it sends.
-    pub async fn delivery_claim_is_current(
+    /// Check ownership and timing before dispatch, suppressing obsolete work.
+    pub async fn prepare_alert_delivery(
         &self,
         id: i64,
         claimed_at: chrono::DateTime<chrono::Utc>,
         claim_lease: chrono::Duration,
     ) -> PersistResult<bool> {
-        // Use the same database clock and expiry boundary as reclamation.
+        // Read the current rule and source only while this claim is valid.
         let pool = self.ensure_pool().await?;
-        sqlx::query_scalar(
-            "SELECT EXISTS (
-                SELECT 1 FROM alerting.delivery_attempts
-                WHERE id = $1 AND status = 'in_progress'
-                  AND claimed_at = $2 AND claimed_at > now() - $3::interval
-             )",
-        )
-        .bind(id)
-        .bind(claimed_at)
-        .bind(claim_lease)
-        .fetch_one(&pool)
-        .await
-        .map_err(Into::into)
+        // Obtain all timing inputs from the same database snapshot.
+        let row=sqlx::query("SELECT r.enabled,r.activated_at,r.trigger_policy_json,
+            LEAST(s.source_timestamp,s.created_at) AS source_time,statement_timestamp() AS checked_at
+            FROM alerting.delivery_attempts d JOIN alerting.events e ON e.id=d.alert_event_id
+            JOIN alerting.rules r ON r.id=e.rule_id JOIN alerting.source_events s ON s.id=e.source_event_id
+            WHERE d.id=$1 AND d.status='in_progress' AND d.claimed_at=$2 AND d.claimed_at>statement_timestamp()-$3::interval")
+            .bind(id).bind(claimed_at).bind(claim_lease).fetch_optional(&pool).await?;
+        if let Some(row) = row {
+            // Classify suppressions without exposing the notification or destination.
+            let policy: emwin_service::AlertTriggerPolicy =
+                decode_json(&row, "trigger_policy_json")?;
+            // A future-dated bulletin cannot bypass activation.
+            let source = row.get("source_time");
+            // A re-enabled rule starts a new activation window.
+            let activation = row.get("activated_at");
+            // Preserve the reason without counting a request that was never sent.
+            let reason = if !row.get::<bool, _>("enabled") {
+                "rule_disabled"
+            } else if policy.is_current(activation, source, row.get("checked_at")) {
+                return Ok(true);
+            } else if source < activation {
+                "before_activation"
+            } else {
+                "expired"
+            };
+            // Recheck ownership after acquiring the row lock, including any wait.
+            let done=sqlx::query("WITH owned AS MATERIALIZED (
+                 SELECT id FROM alerting.delivery_attempts WHERE id=$1 AND status='in_progress' AND claimed_at=$2 FOR UPDATE
+                ) UPDATE alerting.delivery_attempts d SET status='suppressed',claimed_at=NULL,next_retry_at=NULL,
+                response_excerpt=$4,updated_at=clock_timestamp() FROM owned
+                WHERE d.id=owned.id AND d.claimed_at>clock_timestamp()-$3::interval")
+                .bind(id).bind(claimed_at).bind(claim_lease).bind(reason).execute(&pool).await?;
+            if done.rows_affected() == 1 {
+                tracing::info!(
+                    delivery_attempt_id = id,
+                    reason,
+                    "suppressed alert delivery"
+                );
+                return Ok(false);
+            }
+        }
+        tracing::warn!(
+            delivery_attempt_id = id,
+            "delivery claim expired or changed; skipping dispatch for lease recovery"
+        );
+        Ok(false)
     }
 
     /// Record a successful delivery while the claim is current.
@@ -939,6 +996,7 @@ impl PostgresMetadataSink {
         .fetch_all(&pool)
         .await?;
         Ok(AlertRule {
+            activated_at: row.get("activated_at"),
             id,
             name: row.get("name"),
             enabled: row.get("enabled"),

@@ -197,6 +197,7 @@ async fn delayed_product_evaluation_uses_event_facts_after_overwrite_and_absent_
         ))
         .await
         .expect("replay rule");
+    mark_product_fresh(&sink, filename).await;
     let facts_rows: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM alerting.source_events
          WHERE source_kind = 'product_available' AND source_id = $1
@@ -251,9 +252,20 @@ async fn malformed_product_facts_fail_closed_for_worker_and_simulation() {
         return;
     };
     let filename = "WORKER-TEST-MALFORMED.BIN";
-    let timestamp = chrono::DateTime::parse_from_rfc3339("2037-01-01T00:00:00Z")
-        .expect("timestamp")
-        .with_timezone(&chrono::Utc);
+    let rule = sink
+        .create_alert_rule(product_rule(
+            "worker-test-malformed",
+            FileFilterInput {
+                filename: Some(filename.into()),
+                ..Default::default()
+            },
+        ))
+        .await
+        .expect("malformed rule");
+    let timestamp: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
+        .fetch_one(&sink.pool())
+        .await
+        .unwrap();
     let source_event_id: i64 = sqlx::query_scalar(
         "INSERT INTO alerting.source_events (source_kind, source_id, payload_json, source_timestamp)
          VALUES ('product_available', 'worker-test-malformed', $1, $2) RETURNING id",
@@ -267,16 +279,6 @@ async fn malformed_product_facts_fail_closed_for_worker_and_simulation() {
     .fetch_one(&sink.pool())
     .await
     .expect("insert malformed source");
-    let rule = sink
-        .create_alert_rule(product_rule(
-            "worker-test-malformed",
-            FileFilterInput {
-                filename: Some(filename.into()),
-                ..Default::default()
-            },
-        ))
-        .await
-        .expect("malformed rule");
     let stats = AlertWorkerStats::default();
     process_source_events(&sink, &AlertWorkerConfig::default(), &stats)
         .await
@@ -339,6 +341,13 @@ async fn enqueue(sink: &PostgresMetadataSink, office: &str, url: String) -> i64 
         .expect("enqueue")
         .expect("new event")
         .id
+}
+
+// Retain the historical product keys and payloads for these live evaluation tests.
+async fn mark_product_fresh(sink: &PostgresMetadataSink, filename: &str) {
+    sqlx::query("UPDATE alerting.source_events SET source_timestamp=statement_timestamp(),created_at=statement_timestamp()
+     WHERE source_kind='product_available' AND payload_json->>'filename'=$1")
+     .bind(filename).execute(&sink.pool()).await.unwrap();
 }
 
 async fn cleanup(sink: &PostgresMetadataSink) {
@@ -537,6 +546,143 @@ async fn slow_send_does_not_reserve_or_resend_the_next_workers_delivery() {
 }
 
 #[tokio::test]
+async fn activation_expiry_and_reclaimed_dispatch() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let event_id = enqueue(&sink, "KNEW", server.uri()).await;
+    let event = sink.get_alert_event(event_id).await.unwrap().unwrap();
+    let id = event.rule_id;
+    let mut input = rule("KNEW");
+    let original = sink.get_alert_rule(id).await.unwrap().unwrap();
+    let at = original.activated_at;
+    assert!(
+        original
+            .trigger_policy
+            .is_current(at, at, at + chrono::Duration::seconds(899))
+    );
+    assert!(
+        !original
+            .trigger_policy
+            .is_current(at, at, at + chrono::Duration::seconds(900))
+    );
+    input.trigger_policy.max_age_secs = 1200;
+    let edited = sink
+        .update_alert_rule(id, input.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(at, edited.activated_at);
+    assert!(
+        edited
+            .trigger_policy
+            .is_current(at, at, at + chrono::Duration::seconds(900))
+    );
+    input.enabled = false;
+    sink.update_alert_rule(id, input.clone()).await.unwrap();
+    input.enabled = true;
+    let active = sink.update_alert_rule(id, input).await.unwrap().unwrap();
+    assert!(active.activated_at > at);
+    let lease = chrono::Duration::minutes(1);
+    let first = sink
+        .claim_due_delivery_attempts(1, lease)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let token = first.claimed_at.unwrap();
+    assert!(
+        !sink
+            .prepare_alert_delivery(first.id, token, chrono::Duration::zero())
+            .await
+            .unwrap()
+    );
+    let second = sink
+        .claim_due_delivery_attempts(1, chrono::Duration::zero())
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(
+        !sink
+            .prepare_alert_delivery(first.id, token, lease)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !sink
+            .prepare_alert_delivery(second.id, second.claimed_at.unwrap(), lease)
+            .await
+            .unwrap()
+    );
+    let row = sink
+        .list_alert_deliveries()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.id == first.id)
+        .unwrap();
+    assert_eq!(row.status, AlertDeliveryStatus::Suppressed);
+    assert_eq!(row.response_excerpt.as_deref(), Some("before_activation"));
+    assert_eq!(row.attempt_no, 0);
+    assert!(server.received_requests().await.unwrap().is_empty());
+    cleanup(&sink).await;
+}
+
+#[tokio::test]
+async fn locked_rule_changes_do_not_fire_cached_matches() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let saved = sink.create_alert_rule(rule("KOMA")).await.unwrap();
+    let id = source(&sink, "KOMA", false).await;
+    let claimed = sink
+        .claim_pending_alert_source_events(1, chrono::Duration::minutes(1))
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert_eq!(claimed.id, id);
+    for disabled in [false, true] {
+        let mut tx = sink.pool().begin().await.unwrap();
+        sqlx::query(
+            "UPDATE alerting.rules SET enabled=NOT $2,updated_at=clock_timestamp() WHERE id=$1",
+        )
+        .bind(saved.id)
+        .bind(disabled)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let fire = sink
+            .fire_claimed_alert_rule(&saved, &claimed, "test-lock", || panic!("must not render"));
+        tokio::pin!(fire);
+        tokio::select! {
+            res=&mut fire=>panic!("did not wait: {:?}",res.is_ok()),
+            wait=tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                loop {
+                    let blocked:bool=sqlx::query_scalar("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))").fetch_one(&mut *tx).await.unwrap();
+                    if blocked {break}
+                    tokio::task::yield_now().await;
+                }
+            })=>wait.expect("rule lock wait")
+        }
+        tx.commit().await.unwrap();
+        if disabled {
+            assert!(fire.await.unwrap().unwrap().event.is_none())
+        } else {
+            assert!(matches!(
+                fire.await,
+                Err(emwin_db::PersistError::InvalidRequest(_))
+            ))
+        }
+    }
+    cleanup(&sink).await;
+}
+
+#[tokio::test]
 async fn retry_delay_begins_at_database_finalization() {
     let _queue = QUEUE.lock().await;
     let Some((sink, _guard)) = connect().await else {
@@ -544,7 +690,7 @@ async fn retry_delay_begins_at_database_finalization() {
     };
     let server = MockServer::start().await;
     Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(425))
+        .respond_with(ResponseTemplate::new(503))
         .mount(&server)
         .await;
     let id = enqueue(&sink, "KDMX", server.uri()).await;
@@ -558,6 +704,29 @@ async fn retry_delay_begins_at_database_finalization() {
         .await
         .expect("retryable response");
     let deliveries = sink.list_alert_deliveries().await.expect("results");
+    sqlx::query(
+        "UPDATE alerting.delivery_attempts SET next_retry_at=now() WHERE alert_event_id=$1",
+    )
+    .bind(id)
+    .execute(&sink.pool())
+    .await
+    .unwrap();
+    sqlx::query("UPDATE alerting.rules SET activated_at=now()-interval '1 hour' WHERE name='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
+    sqlx::query("UPDATE alerting.source_events SET source_timestamp=now()-interval '16 minutes' WHERE source_id='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
+    process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
+        .await
+        .unwrap();
+    let suppressed = sink
+        .list_alert_deliveries()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|a| a.alert_event_id == id)
+        .unwrap();
+    assert_eq!(suppressed.status, AlertDeliveryStatus::Suppressed);
+    assert_eq!(suppressed.response_excerpt.as_deref(), Some("expired"));
+    assert_eq!(suppressed.attempt_no, 1);
+    assert_eq!(server.received_requests().await.unwrap().len(), 1);
     cleanup(&sink).await;
     let row = deliveries
         .iter()
@@ -609,6 +778,7 @@ async fn repaired_filter_does_not_replay_an_expired_silence() {
         .create_alert_rule(healthy.clone())
         .await
         .expect("matching filter");
+    mark_product_fresh(&sink, filename).await;
     // A worker with a fast or slow local clock must still honor the database window.
     let now: chrono::DateTime<chrono::Utc> = sqlx::query_scalar("SELECT now()")
         .fetch_one(&sink.pool())

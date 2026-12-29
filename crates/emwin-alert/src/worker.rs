@@ -255,7 +255,7 @@ pub async fn send_test_notification(
     config: &AlertDispatchConfig,
     notification: &TestAlertNotification,
 ) -> AlertResult<AlertDispatchOutcome> {
-    let client = build_client(config.http_timeout)?;
+    let client = build_test_client(config.http_timeout)?;
     deliver_test_notification(&client, config, contact_point, notification).await
 }
 
@@ -342,8 +342,29 @@ async fn process_source_event(
         Some(rules) => rules,
         None => cache.insert(sink.list_enabled_alert_rules(event.source_kind).await?),
     };
-    // A decision persists by rule ID even if its template or filters have changed.
-    if rules.iter().any(|rule| !completed.contains(&rule.id)) {
+    // Bound future source times by admission and avoid decoding unused facts.
+    let source_time = event.source_timestamp.min(event.created_at);
+    // Preserve completed decisions and record expired IDs before loading facts.
+    let (eligible, expired): (Vec<_>, Vec<_>) = rules
+        .iter()
+        .filter(|r| !completed.contains(&r.id))
+        .partition(|r| {
+            r.trigger_policy
+                .is_current(r.activated_at, source_time, claimed_at)
+        });
+    if !expired.is_empty()
+        && !sink
+            .complete_alert_rules(
+                event.id,
+                claimed_at,
+                &expired.iter().map(|r| r.id).collect::<Vec<_>>(),
+            )
+            .await?
+    {
+        log_source_claim_loss(event, stats);
+        return Ok(());
+    }
+    if !eligible.is_empty() {
         // Product rules match the immutable facts stored with the event, not archive blobs.
         let facts = if event.source_kind == AlertSourceKind::ProductAvailable {
             Some(sink.product_filter_facts(event)?)
@@ -356,10 +377,7 @@ async fn process_source_event(
         let mut failed = false;
         // Batch the rules that do not need a firing transaction.
         let mut skipped = Vec::new();
-        for rule in rules {
-            if completed.contains(&rule.id) {
-                continue;
-            }
+        for rule in eligible {
             match evaluate_rule(sink, event, rule, facts.as_ref(), &silences, env, stats).await {
                 Ok(Evaluation::Skipped) => skipped.push(rule.id),
                 Ok(Evaluation::Committed) => (),
@@ -612,10 +630,12 @@ async fn process_delivery_attempts(
 
         // Slow metadata reads can outlive the claim or allow another owner to take it.
         if !sink
-            .delivery_claim_is_current(attempt.id, claimed_at, lease)
+            .prepare_alert_delivery(attempt.id, claimed_at, lease)
             .await?
-            || started.elapsed() >= config.delivery_claim_lease
         {
+            continue;
+        }
+        if started.elapsed() >= config.delivery_claim_lease {
             tracing::warn!(
                 delivery_attempt_id = attempt.id,
                 attempt_no = attempt.attempt_no + 1,
@@ -1189,7 +1209,7 @@ async fn deliver_attempt(
                 }))
         }
     };
-    // Include middleware retries and per-target timeout overrides in the lease.
+    // Include per-target timeout overrides in the lease.
     let response = tokio::select! {
         biased;
         _ = tokio::time::sleep_until(deadline) => {
@@ -1303,7 +1323,19 @@ async fn deliver_test_notification(
     }
 }
 
+/// Let the durable queue authorize each network attempt.
 fn build_client(timeout: Duration) -> AlertResult<ClientWithMiddleware> {
+    // Prevent transparent retries or redirects from bypassing eligibility checks.
+    let client = reqwest::Client::builder()
+        .timeout(timeout)
+        .retry(reqwest::retry::never())
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?;
+    Ok(ClientBuilder::new(client).build())
+}
+
+/// Preserve transient retries for interactive test notifications.
+fn build_test_client(timeout: Duration) -> AlertResult<ClientWithMiddleware> {
     let retry_policy = ExponentialBackoff::builder().build_with_max_retries(3);
     Ok(
         ClientBuilder::new(reqwest::Client::builder().timeout(timeout).build()?)
@@ -1840,6 +1872,7 @@ mod tests {
         let now = Utc::now();
         AlertRule {
             id,
+            activated_at: now,
             name: "test rule".to_string(),
             enabled: true,
             criteria: AlertMatchCriteria::ProductAvailable(Box::<FileFilterInput>::default()),
