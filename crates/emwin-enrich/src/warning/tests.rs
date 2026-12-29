@@ -169,6 +169,8 @@ async fn disputed_polarity_or_missing_citation_never_becomes_a_change() {
 async fn controlled_warning_cases_use_only_the_hazard_topics() {
     let cases: Value =
         serde_json::from_str(include_str!("../../tests/fixtures/warnings.json")).unwrap();
+    let s = server().await;
+    let client = JevClient::local(&s).await;
     for c in cases["authored"].as_array().unwrap() {
         let profiles: &[&str] = if c["phenomena"] == "SV" {
             &["sv-w-v1", "to-w-v1"]
@@ -176,10 +178,8 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
             &["ff-w-v1"]
         };
         for &profile in profiles {
-            let s = server().await;
-            let client = JevClient::local(&s).await;
             let case = c.clone();
-            Mock::given(method("POST"))
+            let _case_response = Mock::given(method("POST"))
                 .respond_with(move |req: &Request| {
                     let body: Value = req.body_json().unwrap();
                     if profile != "ff-w-v1" {
@@ -201,7 +201,7 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
                     }
                     ResponseTemplate::new(200).set_body_json(reply(answers))
                 })
-                .mount(&s)
+                .mount_as_scoped(&s)
                 .await;
             let mut calls = Requests::default();
             let result = classify_segment(
