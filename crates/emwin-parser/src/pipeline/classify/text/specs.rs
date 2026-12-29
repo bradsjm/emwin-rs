@@ -134,8 +134,8 @@ pub(crate) const DSM_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     issue_kind: "dsm_parse",
     invalid_code: "invalid_dsm_bulletin",
     invalid_message: "recognized DSM bulletin, but structured parsing failed",
-    missing_reference_code: None,
-    missing_reference_message: None,
+    missing_reference_code: Some("missing_reference_time"),
+    missing_reference_message: Some("Daily summary date requires a UTC reference time."),
     malformed_pil: None,
 };
 
@@ -234,7 +234,7 @@ pub(crate) const SHEF_TEXT_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     issue_kind: "shef_parse",
     invalid_code: "invalid_shef_bulletin",
     invalid_message: "recognized SHEF observation bulletin, but structured parsing failed",
-    missing_reference_code: None,
-    missing_reference_message: None,
+    missing_reference_code: Some("missing_reference_time"),
+    missing_reference_message: Some("SHEF observation dates require a UTC reference time."),
     malformed_pil: None,
 };

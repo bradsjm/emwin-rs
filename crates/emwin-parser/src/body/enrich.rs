@@ -399,7 +399,7 @@ fn apply_time_mot_loc_extractor(
             }
             state.issues.extend(issues);
         }
-        None if !context.text.lines().any(super::vtec_events::line_has_time_mot_loc)=>{},
+        None if !super::time_mot_loc::has_marker(context.text) => {}
         None => state.issues.push(ProductParseIssue::new(
             "time_mot_loc_parse",
             "missing_reference_time",

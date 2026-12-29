@@ -108,7 +108,7 @@ pub(crate) fn parse_vtec_event_body_with_issues(
                 parsed
             }
             None => {
-                if raw_segment.lines().any(line_has_time_mot_loc) {
+                if super::time_mot_loc::has_marker(&raw_segment) {
                     qc_context.time_mot_loc_blocked_by_missing_reference_time = true;
                     segment_issues.push(ProductParseIssue::new(
                         "time_mot_loc_parse",
@@ -221,12 +221,6 @@ fn line_has_vtec(line: &str) -> bool {
 fn line_has_geography(line: &str) -> bool {
     let upper = line.trim_start().to_ascii_uppercase();
     upper.starts_with("LAT...LON") || upper.starts_with("TIME...MOT...LOC")
-}
-
-pub(super) fn line_has_time_mot_loc(line: &str) -> bool {
-    line.trim_start()
-        .to_ascii_uppercase()
-        .starts_with("TIME...MOT...LOC")
 }
 
 fn line_has_wind_hail(line: &str) -> bool {

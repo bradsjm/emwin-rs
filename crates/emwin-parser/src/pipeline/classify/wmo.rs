@@ -101,16 +101,10 @@ const TAF_WMO_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     malformed_pil: None,
 };
 
+/// Use the same clock and failure rules for daily summaries without an AFOS identifier.
 const DSM_WMO_SPEC: SupportedFamilySpec = SupportedFamilySpec {
     source: ProductEnrichmentSource::WmoBulletin,
-    family: "dsm_bulletin",
-    title: "Daily summary message",
-    issue_kind: "dsm_parse",
-    invalid_code: "invalid_dsm_bulletin",
-    invalid_message: "recognized DSM bulletin, but structured parsing failed",
-    missing_reference_code: None,
-    missing_reference_message: None,
-    malformed_pil: None,
+    ..super::text::DSM_TEXT_SPEC
 };
 
 const PIREP_WMO_SPEC: SupportedFamilySpec = SupportedFamilySpec {

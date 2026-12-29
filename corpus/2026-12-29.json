@@ -1,5 +1,6 @@
 {
   "archives": {
+    "before_revision": "50f486f",
     "count": 115,
     "pack_sha256": "64b277818caa53dd95c495ed8011e87d5f918514a016224d2ec46b17781b1b2c",
     "manifest_sha256": "6cbe3a2e1500c91b89d7aaf64cd307293a1542330f91e82350fe4a7296609620",
@@ -27,6 +28,7 @@
     "after_sha256": "458acdc6ee69afb12ebde49dbc9b5fe24b278c10a6b2e2cececd5c8722b423c3"
   },
   "txthrs03": {
+    "before_revision": "50f486f",
     "count": 3055,
     "pack_sha256": "729486aac2dc301e425ddcf4834cce84fa94aa6a278398a85be61564e25bf079",
     "manifest_sha256": "9c6aaa31a81a861c829d43bcdf414019a1a044308e2df359ba67395788b4f6b7",
@@ -39,6 +41,7 @@
     "after_sha256": "36595516718558f6241d7e55fc2b5d60bb1dc71eb773ad3c595f8b2635692ed4"
   },
   "txtmin02": {
+    "before_revision": "50f486f",
     "count": 50,
     "pack_sha256": "39204d191054299b026b9cd42498523966c34db0da5d7ae1b3e261e556f2b9cd",
     "manifest_sha256": "7af3b4b3829db92bb7d9536691eadcd16a0013a72f8800801ebf95b04593af7d",
@@ -51,6 +54,7 @@
     "after_sha256": "1613defa066dee07e322a2c4e18659667d06142fd5e6c2e42651a8dba39ce43b"
   },
   "txtmin20": {
+    "before_revision": "50f486f",
     "count": 469,
     "pack_sha256": "aa2ed95e615ba4a742d25690acca624b51271af5106e48be10d234794a7022ed",
     "manifest_sha256": "57d5c9a3a76a0f86392efda7fe5fd83efc3c5b27dce38f1d4535ef7e8eb9bea1",
@@ -63,6 +67,7 @@
     "after_sha256": "f048adfc29dbbad697711405319c48c8d5bb4d5d54c13ef36f25b4b7cb9f772e"
   },
   "weather-wire": {
+    "before_revision": "50f486f",
     "count": 51,
     "pack_sha256": "70db822fc35e6bdd321ba528af88a8bd6713701e83a7484628543effebaaa531",
     "manifest_sha256": "ff9c28f6156c2d49b46a1ccb9e9890524eb1db16728911b2eb382300dcd0e0f8",

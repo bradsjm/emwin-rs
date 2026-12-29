@@ -157,9 +157,9 @@ pub(crate) fn explicit_header(line: &str) -> Option<(MetarReportKind, &str, &str
     if time == "COR" {
         time = words.next()?;
     }
-    // Require the six digits and Z suffix, independently of optional attached fields.
+    // A recognizable clock slot separates reports even if its value fails validation.
     let time = time.get(..7)?;
-    (is_metar_station(station) && is_observation_time(time)).then_some((kind, station, time))
+    (is_metar_station(station) && time.ends_with('Z')).then_some((kind, station, time))
 }
 
 /// Parser family selected for one source fragment inside a bulletin.
@@ -179,40 +179,32 @@ struct ReportSegment<'a> {
     kind: ReportSegmentKind,
 }
 
-/// Recognize a station-led forecast header embedded in a mixed bulletin.
+/// Split on the forecast header shape before validating the forecast itself.
 fn starts_embedded_taf(line: &str) -> bool {
-    // Read header tokens without changing the surrounding report text.
-    let mut tokens = line.split_ascii_whitespace().peekable();
-    // Repeated TAF prefixes and modifiers can precede the station token.
-    let mut station = match tokens.next() {
-        Some(token) => token,
-        None => return false,
+    // A marker is conclusive even when the next field is damaged.
+    let mut tokens = line.split_ascii_whitespace();
+    // Station-led forecasts need both a clock slot and a validity slot.
+    let Some(station) = tokens.next() else {
+        return false;
     };
-    while station == "TAF" {
-        if matches!(tokens.peek().copied(), Some("AMD" | "COR")) {
-            tokens.next();
-        }
-        station = match tokens.next() {
-            Some(token) => token,
-            None => return false,
-        };
+    if station == "TAF" {
+        return true;
     }
-    // Match the station shape accepted by the TAF report parser.
     if !super::taf::is_station_token(station) {
         return false;
     }
-    // Station-level amendments or corrections can precede the issue time.
-    while matches!(tokens.peek().copied(), Some("AMD" | "COR")) {
-        tokens.next();
-    }
-    // Require the issue clock and published validity range that mark a TAF.
-    let Some(issue_time) = tokens.next() else {
+    // Ignore modifiers between the station and the issue time.
+    let Some(clock) = tokens.find(|word| !matches!(*word, "AMD" | "COR")) else {
         return false;
     };
-    super::taf::is_issue_time_token(issue_time)
+    // With no explicit TAF marker a compact range must be numeric. A damaged
+    // wind group also occupies six columns but does not establish a forecast.
+    let digits = clock.strip_suffix('Z').unwrap_or(clock);
+    digits.len() == 6
+        && digits.bytes().all(|b| b.is_ascii_digit())
         && tokens.next().is_some_and(|token| {
-            super::taf::parse_validity_range(token).is_some()
-                || super::taf::parse_compact_validity_range(token).is_some()
+            (token.contains('/') || token.bytes().all(|b| b.is_ascii_digit()))
+                && super::taf::looks_like_validity(token)
         })
 }
 
@@ -229,6 +221,15 @@ fn report_segments(segment: &str) -> Vec<ReportSegment<'_>> {
         let kind = if explicit_header(line).is_some() {
             Some(ReportSegmentKind::Metar)
         } else if starts_embedded_taf(line) {
+            // A wrapped station completes the preceding forecast preamble.
+            if let Some((start, ReportSegmentKind::EmbeddedForecast, None)) = current
+                && segment[start..offset]
+                    .split_ascii_whitespace()
+                    .all(|word| matches!(word, "TAF" | "AMD" | "COR"))
+            {
+                offset += line.len();
+                continue;
+            }
             Some(ReportSegmentKind::EmbeddedForecast)
         } else {
             None
@@ -1104,6 +1105,34 @@ METAR KDEN 280453Z AUTO VRB03KT 10SM SKC 01/M05 A3020";
         );
         assert!(super::parse_wind("12005G9999MPS").is_none());
         assert!(super::parse_wind("99005KT").is_none());
+    }
+
+    #[test]
+    fn retain_wrapped_embedded_forecast_preamble() {
+        let text = "METAR LFBD 020100Z 26006KT 9999 SCT050\nTAF AMD\nKDEN 020000Z 0201/0212 01030KT 1SM SN BKN010=";
+        let (bulletin, issues) = parse_metar_bulletin(text).unwrap();
+        assert!(issues.is_empty(), "{issues:?}");
+        assert!(bulletin.embedded_forecasts[0].amendment);
+    }
+
+    #[test]
+    fn damaged_forecast_is_a_boundary_not_observed_weather() {
+        let observation = "METAR LFBD 020100Z 26006KT 9999 SCT050";
+        for header in [
+            "TAF KDEN 322300Z 0201/0212",
+            "KDEN 020000Z 0201/0299",
+            "KDEN 020000Z 02X1/0212",
+            "KDEN 020000Z 020199",
+        ] {
+            let text = format!(
+                "{observation}\n{header} 01030KT 1SM SN BKN010=\nMETAR KSEA 020105Z 18008KT 10SM CLR="
+            );
+            let (bulletin, issues) = parse_metar_bulletin(&text).unwrap();
+            assert_eq!(bulletin.reports.len(), 2);
+            assert_eq!(bulletin.reports[0].raw, observation);
+            assert!(bulletin.embedded_forecasts.is_empty());
+            assert_eq!(issues[0].code, "invalid_taf_report");
+        }
     }
 
     #[test]

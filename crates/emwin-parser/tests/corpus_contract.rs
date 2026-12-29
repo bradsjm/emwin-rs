@@ -106,6 +106,49 @@ fn damaged_geometry_does_not_move_to_another_warning_segment() {
 }
 
 #[test]
+fn missing_clock_is_distinct_from_invalid_summary_or_observation_syntax() {
+    let station = "KCQC DS 2100 10/03 631553/ 400627// 63/ 40//9671608/T/00/00/00/T/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/00/-/-/-/-/28282059/29431531";
+    for (family, bulletin) in [
+        (
+            "dsm_bulletin",
+            format!("CXUS45 KABQ 110415\nDSMCQC\n{station}"),
+        ),
+        ("dsm_bulletin", format!("CXUS45 KABQ 110415\n{station}")),
+        (
+            "shef_bulletin",
+            "SRUS44 KTUA 280553\nRRMTUA\n.A THCO2 1228 Z DH06/HG 1".to_owned(),
+        ),
+    ] {
+        let result = enrich_product("undated.txt", bulletin.as_bytes());
+        assert_eq!(result.family, Some(family));
+        assert!(result.parsed.is_none());
+        assert!(
+            result
+                .issues
+                .iter()
+                .any(|i| i.code == "missing_reference_time"),
+            "{:?}",
+            result.issues
+        );
+    }
+}
+
+#[test]
+fn embedded_motion_needs_a_clock_even_when_not_line_aligned() {
+    let text =
+        b"WWUS83 KOAX 262218\nSPSOAX\nBULLETIN Time...Mot...Loc 2217Z 200DEG 39KT 4128 9568\n";
+    let result = enrich_product("SPSOAX.txt", text);
+    assert!(
+        result
+            .issues
+            .iter()
+            .any(|i| i.code == "missing_reference_time" && i.kind == "time_mot_loc_parse"),
+        "{:?}",
+        result.issues
+    );
+}
+
+#[test]
 fn unknown_clock_never_invents_a_warning_date() {
     let result = enrich_product("TOROAX.txt", OAX.as_bytes());
     assert!(
@@ -165,6 +208,23 @@ fn delivered_reports_preserve_local_variants_and_reject_packet_damage() {
         let observation = reports.iter().find(|r| r.station == station).unwrap();
         assert_eq!(observation.visibility.as_deref(), Some(visibility));
     }
+}
+
+#[test]
+fn damaged_surface_wind_does_not_turn_an_observation_into_a_forecast() {
+    let parsed = enrich_product_at(
+        "SAHOURLY.TXT",
+        include_bytes!("fixtures/products/wmo/metar_collective/SAHOURLY-1506.TXT"),
+        "2026-12-29T15:06:03Z".parse().unwrap(),
+    );
+    let metar = parsed.parsed.as_ref().unwrap().as_metar().unwrap();
+    assert_eq!(metar.reports.len(), 6);
+    let report = &metar.reports[3];
+    assert_eq!(report.station, "MHRO");
+    assert!(report.wind.is_none());
+    assert_eq!(report.visibility.as_deref(), Some("1500"));
+    assert_eq!(report.temperature_c, Some(23));
+    assert!(metar.embedded_forecasts.is_empty());
 }
 
 #[test]

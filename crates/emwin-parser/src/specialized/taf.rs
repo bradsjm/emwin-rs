@@ -292,10 +292,7 @@ fn parse_taf_report(
             } else if let Some((from, to)) = parse_compact_validity_range(candidate) {
                 input = rest;
                 (Some(from), Some(to))
-            } else if candidate.as_bytes().get(4) == Some(&b'/')
-                && candidate[..4].bytes().all(|b| b.is_ascii_digit())
-                || (candidate.len() == 6 && candidate.bytes().all(|b| b.is_ascii_digit()))
-            {
+            } else if looks_like_validity(candidate) {
                 // A damaged validity field is not a missing field or weather condition.
                 return None;
             } else {
@@ -785,15 +782,25 @@ pub(super) fn is_station_token(token: &str) -> bool {
 }
 
 /// Recognize an issue time before a forecast validity range.
-pub(super) fn is_issue_time_token(token: &str) -> bool {
+fn is_issue_time_token(token: &str) -> bool {
     // The optional UTC suffix must be the only trailing character.
     let digits = token.strip_suffix('Z').unwrap_or(token);
     // Coded issue times use valid day, hour and minute bounds.
     (token.len() == 6 || token.len() == 7) && super::parse_day_hour_minute(digits, false).is_some()
 }
 
+/// Distinguish a damaged validity slot from the start of weather conditions.
+pub(super) fn looks_like_validity(token: &str) -> bool {
+    // The modern divider separates two DDHH fields, not a wind shear or visibility group.
+    if let Some((start, end)) = token.split_once('/') {
+        return start.len() == 4 && (end.len() == 4 || start.bytes().all(|b| b.is_ascii_digit()));
+    }
+    // A single corrupted digit still leaves five digits in a compact DDHHhh field.
+    token.len() == 6 && token.bytes().filter(u8::is_ascii_digit).count() >= 5
+}
+
 /// Split the day and hour bounds of a modern forecast.
-pub(super) fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
+fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
     // Both bounds must contain a slash-separated day and hour.
     let (valid_from, valid_to) = token.split_once('/')?;
     // The start bound rejects hour 24 while the end bound accepts it.
@@ -803,7 +810,7 @@ pub(super) fn parse_validity_range(token: &str) -> Option<(&str, &str)> {
 }
 
 /// Parses the legacy six-digit `DDHHhh` validity token into `DDHH/DDHH` bounds.
-pub(super) fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
+fn parse_compact_validity_range(token: &str) -> Option<(String, String)> {
     if token.len() != 6 || !token.is_ascii() {
         return None;
     }
@@ -817,6 +824,14 @@ pub(super) fn parse_compact_validity_range(token: &str) -> Option<(String, Strin
 #[cfg(test)]
 mod tests {
     use super::{TafForecastGroupKind, parse_taf_bulletin};
+
+    #[test]
+    fn damaged_validity_is_not_an_omitted_range() {
+        for token in ["02X1/0212", "0201/02X2", "020X12"] {
+            let text = format!("TAF KDEN 020000Z {token} 01030KT 1SM SN BKN010=");
+            assert!(super::parse_taf_bulletin(&text).is_none(), "{token}");
+        }
+    }
 
     #[test]
     fn parses_amended_taf_bulletin() {

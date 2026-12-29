@@ -70,6 +70,9 @@ python3 scripts/bulletin_corpus.py candidate <candidate.jsonl.gz> [--pack <pack.
 # Replay and fail on any unapproved semantic difference
 python3 scripts/bulletin_corpus.py check crates/emwin-parser/tests/fixtures/approved.jsonl.gz
 python3 scripts/bulletin_corpus.py check <baseline.jsonl.gz> --pack <pack.zip>
+
+# Verify local packs and before-and-after snapshots against the tracked index
+python3 scripts/bulletin_corpus.py verify corpus/2026-12-29.json
 ```
 
 ## Naming Rules
@@ -121,4 +124,6 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test -p emwin-parser
 cargo test --workspace
+cargo build --locked -p emwin-parser --example bulletin_replay
+python3 scripts/bulletin_corpus.py check crates/emwin-parser/tests/fixtures/approved.jsonl.gz
 ```

@@ -114,6 +114,11 @@ pub(crate) fn parse_time_mot_loc_entries_for_office_with_issues(
     (entries, issues)
 }
 
+/// Detect even embedded markers when a missing clock blocks decoding.
+pub(super) fn has_marker(text: &str) -> bool {
+    ascii_find_case_insensitive(text, MARKER).is_some()
+}
+
 fn count_markers(text: &str) -> usize {
     text.lines()
         .map(|line| {

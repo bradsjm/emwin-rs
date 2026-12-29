@@ -73,7 +73,7 @@ pub(crate) async fn connect_test_sink() -> Option<TestSink> {
 pub(crate) fn sample_case() -> SampleCase {
     let sample_id = NEXT_SAMPLE_ID.fetch_add(1, Ordering::Relaxed);
     let filename = format!("FFWOAXNE-{sample_id}.TXT");
-    let etn = 10_000 + i64::try_from(sample_id).expect("sample id should fit in i64");
+    let etn = 9_000 + i64::try_from(sample_id).expect("sample id should fit in i64");
     let bulletin = format!(
         "000\nWUUS53 KOAX 051200\nFFWOAX\n\nFlash Flood Warning\nNational Weather Service Omaha/Valley NE\n1200 PM CST Wed Mar 5 2025\n\nNEC001>003-051300-\n/O.NEW.KOAX.FF.W.{etn:04}.250305T1200Z-250305T1800Z/\n/MSRM1.3.ER.250305T1200Z.250305T1800Z.250306T0000Z.NO/\n\nLAT...LON 4143 9613 4145 9610 4140 9608 4138 9612\nTIME...MOT...LOC 1200Z 300DEG 25KT 4143 9613 4140 9608\nMAXHAILSIZE...1.00 IN\nMAXWINDGUST...60 MPH\n"
     );

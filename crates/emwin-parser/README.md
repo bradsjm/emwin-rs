@@ -308,11 +308,6 @@ The core entrypoints are:
 - `enrich_product(filename, bytes) -> ProductEnrichment` resolves partial dates only when the filename contains a timestamp. When no clock is available, it omits unresolvable timestamps instead of falling back to the Unix epoch.
 - `ProductEnrichment::extraction_quality()` derives an `ExtractionOutcome` (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, or `unknown`) and counts parse issues, source contradictions, missing required geometry, unknown UGC identifiers, and unresolved stations.
 - `ProductEnrichment::extraction_quality_with_source(bytes)` adds source-header checks for missing METAR/SPECI reports in `metar_collective`.
-
-The parser validates the smallest unambiguous unit before constructing typed
-output. It selects format variants by structure rather than issuing office and
-rejects malformed `TIME...MOT...LOC` motion blocks and fused numeric fields
-instead of guessing.
 - body parsers such as:
   - `parse_ugc_sections`
   - `parse_vtec_codes`
@@ -320,6 +315,11 @@ instead of guessing.
   - `parse_latlon_polygons`
   - `parse_time_mot_loc_entries`
   - `parse_wind_hail_entries`
+
+The parser validates the smallest unambiguous unit before constructing typed
+output. It selects format variants by structure rather than issuing office and
+rejects malformed `TIME...MOT...LOC` motion blocks and fused numeric fields
+instead of guessing.
 
 `ProductEnrichment.parsed` exposes `ProductArtifact` variants for:
 
