@@ -35,7 +35,7 @@ pub use filter::{
     hvtec_record_name, hvtec_severity_name, parse_filter_etns, transmission_class,
 };
 pub use live::{
-    IncidentBroadcastEvent, LiveBroadcastEvent, LiveEventKind, LiveStatsSnapshot, LiveTelemetry,
-    PersistenceStats, ProcessingStats, ReceiverFrame, RetainedFile, SourceKind,
+    FeedFreshness, IncidentBroadcastEvent, LiveBroadcastEvent, LiveEventKind, LiveStatsSnapshot,
+    LiveTelemetry, PersistenceStats, ProcessingStats, ReceiverFrame, RetainedFile, SourceKind,
 };
 pub use metadata::CompletedFileMetadata;

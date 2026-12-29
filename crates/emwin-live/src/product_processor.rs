@@ -48,6 +48,8 @@ struct SharedProductQueue {
 #[derive(Debug)]
 struct ProductQueueState {
     pending: VecDeque<ProductWorkItem>,
+    /// Last successful completion, never an admission.
+    last_processed_at: Option<std::time::Instant>,
     closed: bool,
 }
 
@@ -112,6 +114,7 @@ impl ProductProcessorProducer {
                 state: Mutex::new(ProductQueueState {
                     pending: VecDeque::with_capacity(capacity.max(1)),
                     closed: false,
+                    last_processed_at: None,
                 }),
                 available: Semaphore::new(0),
                 capacity: capacity.max(1),
@@ -188,7 +191,14 @@ impl ProductProcessorProducer {
         guard.closed && guard.pending.is_empty()
     }
 
+    /// Read progress without exposing monotonic time over the wire.
+    pub(crate) fn last_processed_at(&self) -> Option<std::time::Instant> {
+        lock_unpoisoned(&self.shared.state).last_processed_at
+    }
+
+    /// Record successful processing.
     fn note_completed(&self) {
+        lock_unpoisoned(&self.shared.state).last_processed_at = Some(std::time::Instant::now());
         self.shared.completed_total.fetch_add(1, Ordering::Relaxed);
     }
 

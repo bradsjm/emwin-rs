@@ -153,6 +153,7 @@ impl Modify for ArchiveFilterParamsFixup {
             AlertTestResponse,
             ArchiveStatus,
             HealthResponse,
+            emwin_service::FeedFreshness,
             SseEventEnvelope,
         )
     ),
@@ -271,6 +272,7 @@ pub(crate) struct SecureApiDoc;
             AlertTestResponse,
             ArchiveStatus,
             HealthResponse,
+            emwin_service::FeedFreshness,
             SseEventEnvelope,
         )
     ),

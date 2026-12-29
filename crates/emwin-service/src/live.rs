@@ -107,8 +107,26 @@ pub struct ProcessingStats {
     pub failed_total: u64,
 }
 
+/// Progress on the current receiver connection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct FeedFreshness {
+    /// Slowest required stage in the current session.
+    pub state: String,
+    /// Seconds since receipt of an assembled product.
+    pub received_ago_secs: Option<u64>,
+    /// Seconds since successful processing.
+    pub processed_ago_secs: Option<u64>,
+    /// Seconds since confirmed persistence.
+    pub persisted_ago_secs: Option<u64>,
+    /// Distinguishes disabled storage from a missing write.
+    pub persistence_enabled: bool,
+}
+
+/// Runtime counters and current progress.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct LiveStatsSnapshot {
+    /// Progress since the latest connection.
+    pub freshness: FeedFreshness,
     pub uptime_secs: u64,
     pub data_blocks_total: u64,
     pub active_servers: usize,

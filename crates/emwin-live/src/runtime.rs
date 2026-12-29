@@ -260,28 +260,36 @@ impl LiveRuntime {
     /// Returns a live runtime snapshot for `/metrics` and diagnostics.
     pub fn stats_snapshot(&self) -> LiveStatsSnapshot {
         let state = &self.inner.state;
-        let upstream_endpoint = lock_unpoisoned(&state.upstream_endpoint).clone();
+        // Snapshot each stage without nesting queue locks.
+        let upstream = lock_unpoisoned(&state.upstream).clone();
+        // Capture progress and counters together.
+        let persistence = state
+            .persistence
+            .as_ref()
+            .map(crate::persistence::FilePersistenceProducer::stats_snapshot);
 
         LiveStatsSnapshot {
             uptime_secs: state.started_at.elapsed().as_secs(),
             data_blocks_total: state.data_blocks_total.load(Ordering::Relaxed),
             active_servers: state.active_servers.load(Ordering::Relaxed),
             retained_files: lock_unpoisoned(&state.retained_files).len(),
-            upstream_endpoint,
-            persistence: state
-                .persistence
-                .as_ref()
-                .map(crate::persistence::FilePersistenceProducer::stats_snapshot)
-                .map(|stats| PersistenceStats {
-                    queue_len: stats.queue_len,
-                    queue_capacity: stats.queue_capacity,
-                    enqueued_total: stats.enqueued_total,
-                    evicted_total: stats.evicted_total,
-                    persisted_total: stats.persisted_total,
-                    failed_total: stats.failed_total,
-                    retry_exhausted_total: stats.retry_exhausted_total,
-                    stale_dropped_total: stats.stale_dropped_total,
-                }),
+            freshness: feed_freshness(
+                upstream.as_ref(),
+                state.product_processor.last_processed_at(),
+                persistence.as_ref(),
+                std::time::Instant::now(),
+            ),
+            upstream_endpoint: upstream.map(|session| session.endpoint),
+            persistence: persistence.map(|stats| PersistenceStats {
+                queue_len: stats.queue_len,
+                queue_capacity: stats.queue_capacity,
+                enqueued_total: stats.enqueued_total,
+                evicted_total: stats.evicted_total,
+                persisted_total: stats.persisted_total,
+                failed_total: stats.failed_total,
+                retry_exhausted_total: stats.retry_exhausted_total,
+                stale_dropped_total: stats.stale_dropped_total,
+            }),
             processing: state.product_processor.stats_snapshot(),
             extraction: lock_unpoisoned(&state.extraction_metrics).clone(),
         }
@@ -410,8 +418,12 @@ impl LiveRuntime {
             *guard = telemetry;
         }
         {
-            let mut guard = lock_unpoisoned(&state.upstream_endpoint);
-            *guard = upstream_endpoint;
+            *lock_unpoisoned(&state.upstream) =
+                upstream_endpoint.map(|endpoint| crate::types::Upstream {
+                    endpoint,
+                    connected_at: std::time::Instant::now(),
+                    received_at: None,
+                });
         }
         let (archive_last_error, archive_errors_total, archive_pool_timeouts_total) =
             match archive_status {
@@ -679,11 +691,104 @@ async fn await_task(task: JoinHandle<LiveResult<()>>, name: &str) -> LiveResult<
         .map_err(|err| LiveError::runtime(format!("{name} task join failed: {err}")))?
 }
 
+/// Compute stage ages on one clock, ignoring completions from earlier connections.
+fn feed_freshness(
+    session: Option<&crate::types::Upstream>,
+    processed: Option<std::time::Instant>,
+    persistence: Option<&emwin_db::PersistenceStats>,
+    now: std::time::Instant,
+) -> emwin_service::FeedFreshness {
+    // Null marks a stage with no observation in this session.
+    let age = |time: Option<std::time::Instant>| {
+        time.filter(|t| session.is_some_and(|s| *t >= s.connected_at))
+            .map(|t| now.saturating_duration_since(t).as_secs())
+    };
+    // Missing stages contribute connection age until they make progress.
+    let mut result = emwin_service::FeedFreshness {
+        state: "disconnected".into(),
+        received_ago_secs: age(session.and_then(|s| s.received_at)),
+        processed_ago_secs: age(processed),
+        persisted_ago_secs: age(persistence.and_then(|p| p.last_persisted_at)),
+        persistence_enabled: persistence.is_some(),
+    };
+    if let Some(s) = session {
+        // Treat disabled persistence as a stage with no delay.
+        let stages = [
+            result.received_ago_secs,
+            result.processed_ago_secs,
+            if persistence.is_some() {
+                result.persisted_ago_secs
+            } else {
+                Some(0)
+            },
+        ];
+        // Compare whole seconds at the specified boundaries.
+        let elapsed = now.saturating_duration_since(s.connected_at).as_secs();
+        result.state = match stages.map(|t| t.unwrap_or(elapsed)).into_iter().max() {
+            Some(300..) => "stale",
+            Some(90..) => "delayed",
+            _ if stages.contains(&None) => "waiting",
+            _ => "receiving",
+        }
+        .into();
+    }
+    result
+}
+
 // Config helpers and isolated queue tests miss workers started before validation
 // and queued products lost when a failed ingest task short-circuits shutdown.
 // Ingest-only shutdown cannot expose a blocked or detached persistence worker.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn feed_stages_expire_independently() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut session = crate::types::Upstream {
+            endpoint: String::new(),
+            connected_at: start,
+            received_at: None,
+        };
+        let at = |s| start + Duration::from_secs(s);
+        assert_eq!(
+            super::feed_freshness(None, None, None, start).state,
+            "disconnected"
+        );
+        assert_eq!(
+            super::feed_freshness(Some(&session), None, None, start).state,
+            "waiting"
+        );
+        for (seconds, expected) in [
+            (89, "receiving"),
+            (90, "delayed"),
+            (299, "delayed"),
+            (300, "stale"),
+        ] {
+            let now = at(seconds);
+            for i in 0..3 {
+                let mut times = [Some(now); 3];
+                times[i] = Some(start);
+                session.received_at = times[0];
+                let stats = emwin_db::PersistenceStats {
+                    last_persisted_at: times[2],
+                    ..Default::default()
+                };
+                assert_eq!(
+                    super::feed_freshness(Some(&session), times[1], Some(&stats), now).state,
+                    expected
+                );
+            }
+        }
+        session.connected_at = at(301);
+        let reset = super::feed_freshness(Some(&session), Some(start), None, at(601));
+        assert_eq!(reset.state, "stale");
+        assert_eq!(reset.processed_ago_secs, None);
+        session.received_at = Some(at(602));
+        assert_eq!(
+            super::feed_freshness(Some(&session), Some(at(602)), None, at(602)).state,
+            "receiving"
+        );
+    }
     use super::{
         AppState, LiveError, LiveOptions, LiveRuntime, LiveRuntimeInner, ProductProcessorProducer,
         ProductProcessorRuntime, ReceiverKind, RuntimeMode, RuntimeTasks,

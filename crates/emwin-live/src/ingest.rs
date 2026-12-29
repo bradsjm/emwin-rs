@@ -13,12 +13,23 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tokio::sync::watch;
 
+// Clear the connection even on early returns or task cancellation.
+struct Session<'a>(&'a AppState);
+impl Drop for Session<'_> {
+    /// Discard progress when the receiver stops.
+    fn drop(&mut self) {
+        *lock_unpoisoned(&self.0.upstream) = None;
+    }
+}
+
 /// Starts the validated receiver and forwards events until shutdown.
 pub(crate) async fn run_ingest_loop(
     mut ingest: IngestReceiver,
     state: Arc<AppState>,
     mut shutdown_rx: watch::Receiver<bool>,
 ) -> LiveResult<()> {
+    // Hold the guard across receiver setup and teardown.
+    let _session = Session(&state);
     ingest.start()?;
 
     let mut events = ingest.events()?;
@@ -70,16 +81,18 @@ fn handle_ingest_event(
 ) -> LiveResult<()> {
     match item {
         Ok(IngestEvent::Connected { endpoint }) => {
-            let mut guard = lock_unpoisoned(&state.upstream_endpoint);
-            *guard = Some(endpoint.clone());
+            *lock_unpoisoned(&state.upstream) = Some(crate::types::Upstream {
+                endpoint: endpoint.clone(),
+                connected_at: std::time::Instant::now(),
+                received_at: None,
+            });
             if !state.quiet {
                 tracing::info!("upstream connected endpoint={endpoint}");
             }
             publish(state, LiveEventKind::Connected { endpoint });
         }
         Ok(IngestEvent::Disconnected) => {
-            let mut guard = lock_unpoisoned(&state.upstream_endpoint);
-            *guard = None;
+            *lock_unpoisoned(&state.upstream) = None;
             if !state.quiet {
                 tracing::info!("upstream disconnected");
             }
@@ -103,6 +116,9 @@ fn handle_ingest_event(
             publish(state, LiveEventKind::Telemetry(telemetry));
         }
         Ok(IngestEvent::Product(product)) => {
+            if let Some(session) = lock_unpoisoned(&state.upstream).as_mut() {
+                session.received_at = Some(std::time::Instant::now());
+            }
             if matches!(product.origin, ProductOrigin::Qbt) {
                 state.data_blocks_total.fetch_add(1, Ordering::Relaxed);
             }
@@ -217,20 +233,55 @@ mod tests {
 
     #[test]
     fn completed_product_is_queued_for_processing() {
-        let state = test_state();
-        let event = Ok(IngestEvent::Product(
+        let event = IngestEvent::Product(
             QbtCompletedFile {
                 filename: "AFDBOX.TXT".to_string(),
                 data: Bytes::from_static(b"000 \nFXUS61 KBOX 022101\nAFDBOX\nBody\n"),
                 timestamp_utc: SystemTime::UNIX_EPOCH + Duration::from_secs(1704070800),
             }
             .into(),
-        ));
+        );
+        let IngestEvent::Product(mut product) = event else {
+            unreachable!()
+        };
+        for origin in [
+            super::ProductOrigin::Qbt,
+            super::ProductOrigin::WxWire {
+                message_id: "id".into(),
+                subject: String::new(),
+                delay_stamp_utc: None,
+            },
+        ] {
+            let state = test_state();
+            handle_ingest_event(
+                Ok(IngestEvent::Connected {
+                    endpoint: "test".into(),
+                }),
+                &state,
+            )
+            .unwrap();
+            product.origin = origin;
+            handle_ingest_event(Ok(IngestEvent::Product(product.clone())), &state).unwrap();
+            assert!(
+                state
+                    .upstream
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .unwrap()
+                    .received_at
+                    .is_some()
+            );
+            if matches!(product.origin, super::ProductOrigin::Qbt) {
+                handle_ingest_event(Ok(IngestEvent::Disconnected), &state).unwrap();
+            } else {
+                drop(super::Session(&state));
+            }
+            assert!(state.upstream.lock().unwrap().is_none());
 
-        handle_ingest_event(event, &state).expect("event should succeed");
-
-        let stats = state.product_processor.stats_snapshot();
-        assert_eq!(stats.queue_len, 1);
-        assert_eq!(stats.enqueued_total, 1);
+            let stats = state.product_processor.stats_snapshot();
+            assert_eq!(stats.queue_len, 1);
+            assert_eq!(stats.enqueued_total, 1);
+        }
     }
 }

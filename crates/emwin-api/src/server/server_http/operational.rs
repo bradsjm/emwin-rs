@@ -71,7 +71,12 @@ pub(super) async fn health_handler(State(state): State<Arc<AppState>>) -> Json<H
     let archive = archive_status(&state);
 
     Json(HealthResponse {
-        status: if archive.healthy { "ok" } else { "degraded" },
+        status: if archive.healthy && snapshot.freshness.state == "receiving" {
+            "ok"
+        } else {
+            "degraded"
+        },
+        freshness: snapshot.freshness,
         archive,
         connected_clients,
         retained_files: snapshot.retained_files,

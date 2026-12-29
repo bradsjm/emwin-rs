@@ -341,6 +341,26 @@ async fn metrics_endpoint_exposes_bounded_extraction_family_counters() {
 }
 
 #[tokio::test]
+async fn healthy_archive_does_not_mask_missing_feed() {
+    let app = build_router(super::test_state(10), None).unwrap();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/v1/health")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let value: serde_json::Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    assert_eq!(value["archive"]["healthy"], true);
+    assert_eq!(value["freshness"]["state"], "disconnected");
+    assert_eq!(value["status"], "degraded");
+}
+
+#[tokio::test]
 async fn health_endpoint_reports_archive_degraded_when_archive_error_present() {
     let state = build_state(
         10,

@@ -128,6 +128,8 @@ impl<M: Send + 'static> MetadataSink<M> for NoopMetadataSink {
 /// Snapshot of the runtime queue and outcome counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PersistenceStats {
+    /// Last confirmed write on this process clock.
+    pub last_persisted_at: Option<std::time::Instant>,
     /// Number of requests currently waiting in the queue.
     pub queue_len: usize,
     /// Maximum number of requests the queue can hold before eviction starts.

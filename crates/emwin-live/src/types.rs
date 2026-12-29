@@ -40,6 +40,17 @@ pub struct LiveOptions {
     pub max_retained_files: usize,
 }
 
+/// Progress scoped to one receiver connection.
+#[derive(Debug, Clone)]
+pub(crate) struct Upstream {
+    /// Active receiver endpoint.
+    pub endpoint: String,
+    /// Lower bound for downstream progress.
+    pub connected_at: Instant,
+    /// Latest assembled product, independent of queue admission.
+    pub received_at: Option<Instant>,
+}
+
 #[derive(Debug)]
 pub(crate) struct AppState {
     pub(crate) event_tx: broadcast::Sender<LiveBroadcastEvent>,
@@ -58,7 +69,8 @@ pub(crate) struct AppState {
     pub(crate) extraction_metrics: Mutex<ExtractionMetrics>,
     pub(crate) active_servers: AtomicUsize,
     pub(crate) started_at: Instant,
-    pub(crate) upstream_endpoint: Mutex<Option<String>>,
+    /// Current receiver session, if connected.
+    pub(crate) upstream: Mutex<Option<Upstream>>,
     pub(crate) archive_last_error: Mutex<Option<String>>,
     pub(crate) quiet: bool,
 }
@@ -91,7 +103,7 @@ impl AppState {
             extraction_metrics: Mutex::new(ExtractionMetrics::default()),
             active_servers: AtomicUsize::new(0),
             started_at: Instant::now(),
-            upstream_endpoint: Mutex::new(None),
+            upstream: Mutex::new(None),
             archive_last_error: Mutex::new(None),
             quiet,
         })

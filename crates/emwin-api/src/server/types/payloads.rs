@@ -609,6 +609,8 @@ pub(crate) struct ArchiveIssueResponse {
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct HealthResponse {
+    /// Feed progress for the current connection.
+    pub(crate) freshness: emwin_service::FeedFreshness,
     pub(crate) status: &'static str,
     pub(crate) archive: ArchiveStatus,
     pub(crate) connected_clients: usize,

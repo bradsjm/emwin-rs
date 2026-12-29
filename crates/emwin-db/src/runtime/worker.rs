@@ -54,6 +54,7 @@ where
         {
             PersistOutcome::Persisted(request_key) => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
+                guard.stats.last_persisted_at = Some(std::time::Instant::now());
                 guard.stats.persisted_total = guard.stats.persisted_total.saturating_add(1);
                 info!(request_key = %request_key, "save complete");
             }

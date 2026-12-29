@@ -80,7 +80,24 @@ Contract rules:
 - Archive-backed routes return `503` when Postgres-backed archive metadata is not configured.
 - `/v1/files/*` serves only the in-memory retained payload cache.
 - Persisted S3 or filesystem blobs remain archive storage and are not proxied through `/v1/files/*`.
-- `/v1/health` returns `status: "degraded"` and includes archive health details when archive persistence is configured but archive access is failing.
+- `/v1/health` returns HTTP `200` with `status: "ok"` only when `freshness.state` is `"receiving"` and `archive.healthy` is `true`. Otherwise it returns `status: "degraded"` with `freshness` and `archive` details.
+
+### Health and feed freshness
+
+`GET /v1/health` reports live ingest progress in `freshness` without querying PostgreSQL.
+
+- `freshness` contains `state`, `received_ago_secs`, `processed_ago_secs`, `persisted_ago_secs`, and `persistence_enabled`.
+- Stage ages are whole seconds or `null` when no success has occurred on the current connection.
+- Required stages are receipt, processing, and persistence when `persistence_enabled` is `true`. Reconnecting resets progress until a new receipt and required downstream successes complete.
+- The server uses the greatest age across required stages. For a required stage without progress, it measures elapsed time since connection and keeps that age `null` in JSON.
+- `freshness.state` uses the first matching condition:
+  - `disconnected`: no active upstream connection.
+  - `stale`: greatest required stage age is at least 300 seconds.
+  - `delayed`: greatest required stage age is at least 90 seconds.
+  - `waiting`: connected, with at least one required stage still `null`.
+  - `receiving`: connected, with all required stages below 90 seconds.
+
+The 90-second and 300-second thresholds distinguish a quiet interval from a prolonged stall. They do not measure individual warning validity. An archive read does not clear a feed stall.
 
 ## Incident identity and upgrades
 
