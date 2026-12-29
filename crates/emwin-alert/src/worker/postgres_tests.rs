@@ -725,12 +725,55 @@ async fn blocked_by(tx: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
+                "SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))"
             ).fetch_one(&mut **tx).await.unwrap();
             if blocked { break; }
             tokio::task::yield_now().await;
         }
-    }).await.expect("rule lock wait")
+    }).await.expect("row lock wait")
+}
+
+#[tokio::test]
+async fn delivery_wait_uses_the_latest_age_limit() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let server = MockServer::start().await;
+    let id = enqueue(&sink, "KOMA", server.uri()).await;
+    let event = sink.get_alert_event(id).await.unwrap().unwrap();
+    sqlx::query("UPDATE alerting.rules SET activated_at=now()-interval '1 hour' WHERE id=$1")
+        .bind(event.rule_id)
+        .execute(&sink.pool())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE alerting.source_events SET source_timestamp=now()-interval '16 minutes' WHERE id=$1")
+        .bind(event.source_event_id).execute(&sink.pool()).await.unwrap();
+    let lease = chrono::Duration::minutes(1);
+    let attempt = sink
+        .claim_due_delivery_attempts(1, lease)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap();
+    let mut tx = sink.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM alerting.delivery_attempts WHERE id=$1 FOR UPDATE")
+        .bind(attempt.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let prepare = sink.prepare_alert_delivery(attempt.id, attempt.claimed_at.unwrap(), lease);
+    tokio::pin!(prepare);
+    tokio::select! {
+        _ = &mut prepare => panic!("delivery did not wait"),
+        _ = blocked_by(&mut tx) => (),
+    }
+    let mut input = rule("KOMA");
+    input.trigger_policy.max_age_secs = 1200;
+    sink.update_alert_rule(event.rule_id, input).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(prepare.await.unwrap());
+    cleanup(&sink).await;
 }
 
 #[tokio::test]
@@ -854,58 +897,60 @@ async fn retry_delay_begins_at_database_finalization() {
     let Some((sink, _guard)) = connect().await else {
         return;
     };
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(503))
-        .mount(&server)
-        .await;
-    let id = enqueue(&sink, "KDMX", server.uri()).await;
-    let config = AlertWorkerConfig {
-        delivery_batch_size: 2,
-        max_delivery_attempts: 2,
-        ..Default::default()
-    };
-    let client = build_client(config.http_timeout).expect("client");
-    process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
-        .await
-        .expect("retryable response");
-    let deliveries = sink.list_alert_deliveries().await.expect("results");
-    sqlx::query(
-        "UPDATE alerting.delivery_attempts SET next_retry_at=now() WHERE alert_event_id=$1",
-    )
-    .bind(id)
-    .execute(&sink.pool())
-    .await
-    .unwrap();
-    sqlx::query("UPDATE alerting.rules SET activated_at=now()-interval '1 hour' WHERE name='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
-    sqlx::query("UPDATE alerting.source_events SET source_timestamp=now()-interval '16 minutes' WHERE source_id='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
-    process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
+    for status in [425, 503] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(status))
+            .mount(&server)
+            .await;
+        let id = enqueue(&sink, "KDMX", server.uri()).await;
+        let config = AlertWorkerConfig {
+            delivery_batch_size: 2,
+            max_delivery_attempts: 2,
+            ..Default::default()
+        };
+        let client = build_client(config.http_timeout).expect("client");
+        process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
+            .await
+            .expect("retryable response");
+        let deliveries = sink.list_alert_deliveries().await.expect("results");
+        sqlx::query(
+            "UPDATE alerting.delivery_attempts SET next_retry_at=now() WHERE alert_event_id=$1",
+        )
+        .bind(id)
+        .execute(&sink.pool())
         .await
         .unwrap();
-    let suppressed = sink
-        .list_alert_deliveries()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|a| a.alert_event_id == id)
-        .unwrap();
-    assert_eq!(suppressed.status, AlertDeliveryStatus::Suppressed);
-    assert_eq!(suppressed.response_excerpt.as_deref(), Some("expired"));
-    assert_eq!(suppressed.attempt_no, 1);
-    assert_eq!(server.received_requests().await.unwrap().len(), 1);
-    cleanup(&sink).await;
-    let row = deliveries
-        .iter()
-        .find(|a| a.alert_event_id == id)
-        .expect("retry");
-    assert_eq!(
-        (row.status, row.attempt_no),
-        (AlertDeliveryStatus::RetryPending, 1)
-    );
-    assert_eq!(
-        row.next_retry_at.expect("retry time") - row.updated_at,
-        chrono::Duration::seconds(5)
-    );
+        sqlx::query("UPDATE alerting.rules SET activated_at=now()-interval '1 hour' WHERE name='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
+        sqlx::query("UPDATE alerting.source_events SET source_timestamp=now()-interval '16 minutes' WHERE source_id='worker-test-KDMX'").execute(&sink.pool()).await.unwrap();
+        process_delivery_attempts(&sink, &config, &client, &AlertWorkerStats::default())
+            .await
+            .unwrap();
+        let suppressed = sink
+            .list_alert_deliveries()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|a| a.alert_event_id == id)
+            .unwrap();
+        assert_eq!(suppressed.status, AlertDeliveryStatus::Suppressed);
+        assert_eq!(suppressed.response_excerpt.as_deref(), Some("expired"));
+        assert_eq!(suppressed.attempt_no, 1);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+        cleanup(&sink).await;
+        let row = deliveries
+            .iter()
+            .find(|a| a.alert_event_id == id)
+            .expect("retry");
+        assert_eq!(
+            (row.status, row.attempt_no),
+            (AlertDeliveryStatus::RetryPending, 1)
+        );
+        assert_eq!(
+            row.next_retry_at.expect("retry time") - row.updated_at,
+            chrono::Duration::seconds(5)
+        );
+    }
 }
 
 #[tokio::test]

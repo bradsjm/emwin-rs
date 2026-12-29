@@ -828,15 +828,37 @@ impl PostgresMetadataSink {
         claimed_at: chrono::DateTime<chrono::Utc>,
         claim_lease: chrono::Duration,
     ) -> PersistResult<bool> {
-        // Read the current rule and source only while this claim is valid.
+        // Serialize the decision with claim changes before sampling the rule and database clock.
         let pool = self.ensure_pool().await?;
-        // Obtain all timing inputs from the same database snapshot.
-        let row=sqlx::query("SELECT r.enabled,r.activated_at,r.trigger_policy_json,
-            LEAST(s.source_timestamp,s.created_at) AS source_time,statement_timestamp() AS checked_at
-            FROM alerting.delivery_attempts d JOIN alerting.events e ON e.id=d.alert_event_id
-            JOIN alerting.rules r ON r.id=e.rule_id JOIN alerting.source_events s ON s.id=e.source_event_id
-            WHERE d.id=$1 AND d.status='in_progress' AND d.claimed_at=$2 AND d.claimed_at>statement_timestamp()-$3::interval")
-            .bind(id).bind(claimed_at).bind(claim_lease).fetch_optional(&pool).await?;
+        // A separate read-committed statement sees edits committed during the lock wait.
+        let mut tx = pool
+            .begin_with("BEGIN ISOLATION LEVEL READ COMMITTED")
+            .await?;
+        sqlx::query(
+            "SELECT id FROM alerting.delivery_attempts
+             WHERE id = $1 AND status = 'in_progress' AND claimed_at = $2 FOR UPDATE",
+        )
+        .bind(id)
+        .bind(claimed_at)
+        .execute(&mut *tx)
+        .await?;
+        // Take one consistent snapshot of eligibility while holding the attempt lock.
+        let row = sqlx::query(
+            "SELECT r.enabled, r.activated_at, r.trigger_policy_json,
+                    LEAST(s.source_timestamp, s.created_at) AS source_time,
+                    statement_timestamp() AS checked_at
+             FROM alerting.delivery_attempts d
+             JOIN alerting.events e ON e.id = d.alert_event_id
+             JOIN alerting.rules r ON r.id = e.rule_id
+             JOIN alerting.source_events s ON s.id = e.source_event_id
+             WHERE d.id = $1 AND d.status = 'in_progress' AND d.claimed_at = $2
+               AND d.claimed_at > statement_timestamp() - $3::interval",
+        )
+        .bind(id)
+        .bind(claimed_at)
+        .bind(claim_lease)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(row) = row {
             // Classify suppressions without exposing the notification or destination.
             let policy: emwin_service::AlertTriggerPolicy =
@@ -849,20 +871,29 @@ impl PostgresMetadataSink {
             let reason = if !row.get::<bool, _>("enabled") {
                 "rule_disabled"
             } else if policy.is_current(activation, source, row.get("checked_at")) {
+                tx.commit().await?;
                 return Ok(true);
             } else if source < activation {
                 "before_activation"
             } else {
                 "expired"
             };
-            // Recheck ownership after acquiring the row lock, including any wait.
-            let done=sqlx::query("WITH owned AS MATERIALIZED (
-                 SELECT id FROM alerting.delivery_attempts WHERE id=$1 AND status='in_progress' AND claimed_at=$2 FOR UPDATE
-                ) UPDATE alerting.delivery_attempts d SET status='suppressed',claimed_at=NULL,next_retry_at=NULL,
-                response_excerpt=$4,updated_at=clock_timestamp() FROM owned
-                WHERE d.id=owned.id AND d.claimed_at>clock_timestamp()-$3::interval")
-                .bind(id).bind(claimed_at).bind(claim_lease).bind(reason).execute(&pool).await?;
+            // Do not finalize a suppression if the lease has since expired.
+            let done = sqlx::query(
+                "UPDATE alerting.delivery_attempts
+                 SET status = 'suppressed', claimed_at = NULL, next_retry_at = NULL,
+                     response_excerpt = $4, updated_at = clock_timestamp()
+                 WHERE id = $1 AND status = 'in_progress' AND claimed_at = $2
+                   AND claimed_at > clock_timestamp() - $3::interval",
+            )
+            .bind(id)
+            .bind(claimed_at)
+            .bind(claim_lease)
+            .bind(reason)
+            .execute(&mut *tx)
+            .await?;
             if done.rows_affected() == 1 {
+                tx.commit().await?;
                 tracing::info!(
                     delivery_attempt_id = id,
                     reason,
@@ -871,6 +902,7 @@ impl PostgresMetadataSink {
                 return Ok(false);
             }
         }
+        tx.rollback().await?;
         tracing::warn!(
             delivery_attempt_id = id,
             "delivery claim expired or changed; skipping dispatch for lease recovery"
