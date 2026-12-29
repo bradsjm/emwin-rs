@@ -52,7 +52,8 @@ impl Serialize for ProductBody {
                 map.end()
             }
             ProductBody::Generic(body) => {
-                let mut len = 1;
+                // Include the optional rainfall series in the serialized field count.
+                let mut len = 1 + usize::from(body.record_rainfall.is_some());
                 if body.ugc.is_some() {
                     len += 1;
                 }
@@ -72,6 +73,9 @@ impl Serialize for ProductBody {
                 map.serialize_entry("kind", "generic")?;
                 if let Some(ugc) = &body.ugc {
                     map.serialize_entry("ugc", ugc)?;
+                }
+                if let Some(records) = &body.record_rainfall {
+                    map.serialize_entry("record_rainfall", records)?;
                 }
                 if let Some(latlon) = &body.latlon {
                     map.serialize_entry("latlon", latlon)?;
@@ -130,6 +134,9 @@ impl ProductBody {
 pub struct GenericBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ugc: Option<Vec<UgcSection>>,
+    /// Rainfall comparisons from complete record event statements.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record_rainfall: Option<Vec<super::RecordRainfall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub latlon: Option<Vec<LatLonPolygon>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -191,6 +198,8 @@ pub enum BodyExtractorId {
     LatLon,
     TimeMotLoc,
     WindHail,
+    /// Match rainfall records only in catalog-authorized reports.
+    RecordRainfall,
 }
 
 /// Stable identifier for post-parse body QC checks.
@@ -298,7 +307,7 @@ pub(crate) fn enrich_body_from_plan_with_format(
         return parse_cap_body_with_issues(text, plan);
     }
 
-    // Nearshore forecasts use standalone zones unless an event owns the geography.
+    // Marine forecasts use standalone zones unless an event owns the geography.
     // Select one plan so damaged event codes keep their diagnostics and UGC is checked once.
     let plan = if plan.extractors == [BodyExtractorId::VtecEvents, BodyExtractorId::Ugc] {
         if text.lines().any(super::vtec::has_vtec_candidate) {
@@ -323,6 +332,14 @@ pub(crate) fn enrich_body_from_plan_with_format(
             BodyExtractorId::LatLon => apply_latlon_extractor(&mut state, &context),
             BodyExtractorId::TimeMotLoc => apply_time_mot_loc_extractor(&mut state, &context),
             BodyExtractorId::WindHail => apply_wind_hail_extractor(&mut state, &context),
+            BodyExtractorId::RecordRainfall => {
+                // Keep valid records even when another comparison is incomplete.
+                let records = super::record_rainfall::parse(text, &mut state.issues);
+                if !records.is_empty() {
+                    state.generic_body.record_rainfall = Some(records);
+                    state.has_generic_content = true;
+                }
+            }
         }
     }
 

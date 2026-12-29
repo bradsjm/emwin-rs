@@ -67,26 +67,226 @@ fn nearshore_forecasts_preserve_standalone_marine_sections() {
 }
 
 #[test]
-fn nearshore_events_keep_segment_ownership_and_diagnostics() {
-    let source = "FZUS53 KGRB 291936\nNSHGRB\nLMZ521-292300-\n/O.NEW.KGRB.SC.Y.0012.261229T1936Z-261229T2300Z/\n$$\nLMZ522-292300-";
-    let product = common::inline("NSHGRB.TXT", source.as_bytes());
-    let segments = &product
-        .body
-        .as_ref()
-        .unwrap()
-        .as_vtec_event()
-        .unwrap()
-        .segments;
-    assert_eq!(segments.len(), 1);
-    assert_eq!(segments[0].ugc_sections.len(), 1);
-    assert_eq!(segments[0].ugc_sections[0].marine_zones["LM"][0].id, 521);
-    let damaged = common::inline("NSHGRB.TXT", source.replace(".0012.", ".bad.").as_bytes());
-    assert!(damaged.body.is_none());
-    assert_eq!(damaged.issues.len(), 1);
-    let (body, issues) = emwin_parser::enrich_body("LMZ521-292300-", "NSH", None);
-    assert!(body.is_none());
-    assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].code, "missing_reference_time");
+fn marine_forecasts_keep_standalone_zones_and_unknown_synopsis_codes() {
+    for family in ["coastal_waters_forecast", "offshore_forecast"] {
+        for case in fixture_cases("generic", family) {
+            let (prefix, ids, end) = if case.name.contains("CWFSEW") {
+                (
+                    "PZ",
+                    &[
+                        100, 150, 153, 156, 170, 173, 176, 130, 131, 132, 134, 133, 135, 110,
+                    ][..],
+                    "2026-12-30T10:30:00Z",
+                )
+            } else if case.name.contains("CWFSGX") {
+                ("PZ", &[700, 740, 745][..], "2026-12-30T10:30:00Z")
+            } else if case.name.contains("OFFHFO") {
+                ("PH", &[105, 180][..], "2026-12-29T22:15:00Z")
+            } else {
+                assert!(case.name.contains("OFFN02") || case.name.contains("OFFN03"));
+                assert_bodyless_text_product(&case);
+                let product = enrich(&case);
+                assert!(product.extraction_quality().expected_extraction);
+                let q = product.extraction_quality_with_source(&case.bytes);
+                assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Unstructured);
+                assert!(!q.expected_extraction, "{}", case.name);
+                continue;
+            };
+            let product = enrich(&case);
+            assert_generic_body(&product, &case);
+            let sections = product
+                .body
+                .as_ref()
+                .unwrap()
+                .as_generic()
+                .unwrap()
+                .ugc
+                .as_ref()
+                .unwrap();
+            assert_eq!(sections.len(), ids.len(), "{}", case.name);
+            for (section, &id) in sections.iter().zip(ids) {
+                assert_eq!(
+                    section.expires,
+                    end.parse::<chrono::DateTime<chrono::Utc>>().unwrap()
+                );
+                let zones = &section.marine_zones[prefix];
+                assert_eq!(zones.len(), 1);
+                assert_eq!(zones[0].id, id, "{}", case.name);
+                if matches!(id, 100 | 700) {
+                    assert_eq!(
+                        (zones[0].name, zones[0].lat, zones[0].lon),
+                        (None, None, None)
+                    );
+                }
+            }
+            let q = product.extraction_quality_with_source(&case.bytes);
+            assert!(q.expected_extraction);
+            assert_eq!(q.ugc_identifiers, ids.len());
+            assert!(product.issues.is_empty());
+            if prefix == "PZ" {
+                assert_eq!(q.unknown_ugc_identifiers, 1);
+                assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Partial);
+            }
+        }
+    }
+}
+
+#[test]
+fn marine_events_keep_segment_ownership_and_diagnostics() {
+    for pil in ["NSH", "CWF", "OFF"] {
+        let source = "FZUS53 KGRB 291936\nNSHGRB\nLMZ521-292300-\n/O.NEW.KGRB.SC.Y.0012.261229T1936Z-261229T2300Z/\n$$\nLMZ522-292300-";
+        let source = source.replace("NSH", pil);
+        let filename = format!("{pil}GRB.TXT");
+        let product = common::inline(&filename, source.as_bytes());
+        let segments = &product
+            .body
+            .as_ref()
+            .unwrap()
+            .as_vtec_event()
+            .unwrap()
+            .segments;
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].ugc_sections.len(), 1);
+        assert_eq!(segments[0].ugc_sections[0].marine_zones["LM"][0].id, 521);
+        let damaged = common::inline(&filename, source.replace(".0012.", ".bad.").as_bytes());
+        assert!(damaged.body.is_none());
+        assert_eq!(damaged.issues.len(), 1);
+        let (body, issues) = emwin_parser::enrich_body("LMZ521-292300-", pil, None);
+        assert!(body.is_none());
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code, "missing_reference_time");
+    }
+}
+
+#[test]
+fn caribou_rainfall_record_preserves_printed_comparison_in_detail() {
+    for case in fixture_cases("generic", "record_event_report") {
+        let product = enrich(&case);
+        assert_generic_body(&product, &case);
+        assert_eq!(
+            product.extraction_quality().outcome,
+            emwin_parser::ExtractionOutcome::Parsed
+        );
+        let detail = serde_json::to_value(emwin_parser::detail_product_v2(&product)).unwrap();
+        assert_eq!(
+            detail["body"],
+            serde_json::json!({
+                "kind":"generic", "record_rainfall":[{
+                    "location":"CARIBOU ME", "amount_inches":1.34,
+                    "previous_amount_inches":1.09, "previous_year":1967
+                }]
+            })
+        );
+    }
+}
+
+#[test]
+fn record_rainfall_rejects_damage_without_consuming_siblings_or_ugc() {
+    use emwin_parser::ExtractionOutcome;
+    let parse = |body: &str| {
+        common::inline(
+            "RERCAR.TXT",
+            format!("SXUS71 KCAR 292137\nRERCAR\n{body}\n").as_bytes(),
+        )
+    };
+    let record = "A RECORD RAINFALL OF 1.34 INCHES WAS SET AT Caribou ME TODAY.\nTHIS BREAKS THE OLD RECORD OF 1.09 INCHES SET IN 1967.";
+    for broken in [
+        record.replace("1.34 ", "1.34"),
+        record.replace("1.09", "1.0\n9"),
+        record.replace("1.34", "1\u{0}.34"),
+        record.replace("INCHES", "CM"),
+        record.replace("1.09", "1.35"),
+        record.replace("1967.", "1967"),
+        record.replace("1967.", "196."),
+        record.split_once('\n').unwrap().0.to_owned(),
+    ] {
+        let invalid = parse(&broken);
+        assert!(invalid.body.is_none());
+        assert_eq!(invalid.issues.len(), 1);
+        assert_eq!(invalid.issues[0].code, "invalid_record_rainfall");
+        assert_eq!(
+            invalid.extraction_quality().outcome,
+            ExtractionOutcome::Malformed
+        );
+        let other = record
+            .replace("Caribou ME", "Bangor ME")
+            .replace("1.09", "0.00");
+        let mixed = parse(&format!("MEZ002-292300-\n{record}\n{broken}\n{other}\n$$"));
+        assert_eq!(mixed.issues.len(), 1);
+        assert_eq!(
+            mixed.extraction_quality().outcome,
+            ExtractionOutcome::Partial
+        );
+        let body = mixed.body.as_ref().unwrap().as_generic().unwrap();
+        assert_eq!(body.ugc.as_ref().unwrap().len(), 1);
+        let rows = body.record_rainfall.as_ref().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].location, "Caribou ME");
+        assert_eq!(rows[1].location, "Bangor ME");
+        assert_eq!(rows[1].previous_amount_inches, 0.0);
+    }
+    for unrelated in [
+        "A RECORD TEMPERATURE OF 70 WAS SET.",
+        "A RECORD RAINFALL SUMMARY",
+        "...RECORD RAINFALL SET AT CARIBOU ME...",
+    ] {
+        let product = parse(unrelated);
+        assert!(product.body.is_none() && product.issues.is_empty());
+    }
+    let other = common::inline(
+        "PNSCAR.TXT",
+        format!("NOUS41 KCAR 292137\nPNSCAR\n{record}").as_bytes(),
+    );
+    assert!(other.body.is_none());
+}
+
+#[test]
+fn only_an_explicit_empty_coast_guard_table_exempts_extraction() {
+    for case in fixture_cases("generic", "coast_guard_surface_report") {
+        let product = enrich(&case);
+        assert!(product.extraction_quality().expected_extraction);
+        let quality = product.extraction_quality_with_source(&case.bytes);
+        assert_eq!(
+            quality.outcome,
+            emwin_parser::ExtractionOutcome::Unstructured
+        );
+        assert!(!quality.expected_extraction);
+        let raw = std::str::from_utf8(&case.bytes).unwrap();
+        for tail in [
+            "",
+            "NO REPORT",
+            "NO REPORTS RECEIVED FROM P44",
+            "P44 PC10 / NW05\nNO REPORTS",
+            "NO REPORTS\nP44 PC10 / NW05",
+        ] {
+            let bytes = raw.replace("NO REPORTS", tail);
+            let product = common::inline(&case.name, bytes.as_bytes());
+            assert!(
+                product
+                    .extraction_quality_with_source(bytes.as_bytes())
+                    .expected_extraction,
+                "{tail}"
+            );
+        }
+    }
+}
+
+#[test]
+fn empty_or_damaged_offshore_forecasts_still_count() {
+    for body in [
+        "$$",
+        "NAVTEX Marine Forecast for NE\n.SYNOPSIS...Rain",
+        "NAVTEX Marine Forecast for NE\n.TONIGHT...Wind\nANZ100-999999-",
+        "NAVTEX Marine Forecast for NE\n.TONIGHT...Wind\n/O.NEW.KBOX.SC.Y.bad.261229T1900Z-261229T2200Z/",
+    ] {
+        let bytes = format!("FZNT24 KWNM 292125\nOFFN02\n{body}");
+        let product = common::inline("OFFN02.TXT", bytes.as_bytes());
+        let q = product.extraction_quality_with_source(bytes.as_bytes());
+        assert!(q.expected_extraction, "{body}");
+        if body.contains("999999") || body.contains(".bad.") {
+            assert_eq!(q.outcome, emwin_parser::ExtractionOutcome::Malformed);
+        }
+    }
 }
 
 #[test]

@@ -26,7 +26,7 @@ The crate currently supports:
     - `LAT...LON`
     - `TIME...MOT...LOC`
     - wind/hail tags
-  - non-VTEC generic body fields such as UGC, `LAT...LON`, `TIME...MOT...LOC`, and wind/hail tags
+  - non-VTEC generic body fields such as UGC, `LAT...LON`, `TIME...MOT...LOC`, wind/hail tags, and `RER` `record_rainfall`
   - CAP XML body projection into those same existing body shapes when CAP parameters and areas carry matching data
 - Structured specialized parsing for:
   - FD winds and temperatures aloft bulletins
@@ -230,7 +230,7 @@ generic products now use the `vtec_events` extractor and emit a tagged
 emit the `generic` body variant. If `body_behavior` is `never`, the candidate
 remains bodyless.
 
-For `NSH` bulletins with no VTEC candidate, the parser extracts UGC sections into the `generic` body variant. When an `NSH` bulletin contains a VTEC candidate, including a damaged code, the parser keeps the `vtec_events` path.
+For `CWF`, `NSH`, and `OFF` bulletins with no VTEC candidate, the parser extracts UGC sections into the `generic` body variant. When one of these bulletins contains a VTEC candidate, including a damaged code, the parser keeps the `vtec_events` path. Unnamed synopsis UGC codes still count toward `unknown_ugc_identifiers`.
 
 CAP products remain on generic routing. Their wrapper AFOS/WMO identity stays
 authoritative, while the body pipeline detects CAP XML and projects supported
@@ -251,6 +251,8 @@ For operational VTEC segments (`status = O`), the `vtec_events` extractor attach
 - `damage_threat`: whole-line `TORNADO`, `FLASH FLOOD`, or `THUNDERSTORM` threat tags for `TO`, `FF`, and `SV` (`SIGNIFICANT`, `CONSIDERABLE`, `DESTRUCTIVE`, or `CATASTROPHIC`). Tags never spread across unrelated hazards, segments, or non-operational products.
 
 For plain-text `TCV` products, `VtecEventBody` parses an optional `cyclone` object (`{ id, name }`) from the pre-segment header before UGC splitting. The header must contain one `<name> Local Watch/Warning Statement/Advisory Number <number>` line followed by a National Weather Service line ending with a cyclone ID (`AL`, `EP`, or `CP`, nonzero sequence `01`–`99`, and a 4-digit year, such as `AL092024`). Ambiguous headers and malformed IDs are ignored. CAP and other product routing remain unchanged.
+
+For `RER` bulletins, the `generic` body variant includes an optional `record_rainfall` array of `{ amount_inches, location, previous_amount_inches, previous_year }` entries. The extractor matches only the verified two-sentence form (for example, `A RECORD RAINFALL OF 1.34 INCHES WAS SET AT CARIBOU ME TODAY. THIS BREAKS THE OLD RECORD OF 1.09 INCHES SET IN 1967.`). It does not infer dates or coordinates, runs independently of UGC extraction, and reports `invalid_record_rainfall` when a matching statement cannot be parsed.
 
 ## Product Routing Model
 
@@ -316,7 +318,7 @@ The core entrypoints are:
 - `enrich_product_at(filename, bytes, reference_time) -> ProductEnrichment` for ingestion and replay. Supply the UTC source timestamp to resolve partial dates.
 - `enrich_product(filename, bytes) -> ProductEnrichment` resolves partial dates only when the filename contains a timestamp. When no clock is available, it omits unresolvable timestamps instead of falling back to the Unix epoch.
 - `ProductEnrichment::extraction_quality()` derives an `ExtractionOutcome` (`parsed`, `partial`, `unstructured`, `unsupported`, `malformed`, or `unknown`) and counts parse issues, source contradictions, missing required geometry, unknown UGC identifiers, and unresolved stations.
-- `ProductEnrichment::extraction_quality_with_source(bytes)` adds source-header checks for missing METAR/SPECI reports in `metar_collective`.
+- `ProductEnrichment::extraction_quality_with_source(bytes)` (used by live metrics and `bulletin_replay`) adds source-header checks for missing METAR/SPECI reports in `metar_collective`. It also excludes two clean `unstructured` cases from expected extraction without parsing them: `OFF` bulletins with a NAVTEX narrative and forecast periods, and `CGR` Coastal Weather Observations tables that explicitly declare `NO REPORTS` with no station data. Source-free `extraction_quality()` still counts both as expected; clean `unstructured` `AFD` and `PNS` products with a UGC-only policy and no UGC output or issues remain excluded in both methods.
 - body parsers such as:
   - `parse_ugc_sections`
   - `parse_vtec_codes`

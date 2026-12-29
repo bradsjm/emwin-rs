@@ -1,0 +1,52 @@
+FZNT25 KWNM 292130
+OFFN03
+
+NAVTEX Marine Forecast for southeast U.S. waters
+NWS Ocean Prediction Center Washington DC
+430 PM EST Tue Dec 29 2026
+
+Conditions given represent the highest within that period.
+
+Locally higher winds and seas can be expected in and near tstms.
+
+...Please refer to Coastal Waters Forecasts (CWF) available
+through NOAA Weather Radio and other means for detailed coastal
+waters forecasts...
+
+.SYNOPSIS...Low pressure will develop just N of the area off the
+coast of North Carolina this evening, then lift well NE of the 
+waters tonight into Wed while strengthening and pulling a cold
+front across the region. High pressure will build over the 
+waters behind this system Wed night into Fri night, then shift 
+SW and weaken Sat. Low pressure will move E off the Mid-Atlantic
+coast later Sat, then stall well NE of the area Sat night 
+through Sun night while strengthening and broadening. This low 
+will pull a cold front SE across the waters Sat night and Sun.
+
+Murrells Inlet to 31N
+
+.TONIGHT...W to NW winds 20 to 30 kt. Seas 6 to 11 ft. 
+.WED...N to NW winds 10 to 20 kt. Seas 6 to 10 ft. 
+.WED NIGHT...N winds 5 to 15 kt. Seas 4 to 7 ft. 
+.THU...N winds 10 to 20 kt. Seas 4 to 6 ft. 
+.THU NIGHT...N winds 10 to 20 kt. Seas 4 to 7 ft. 
+.FRI...N winds 10 to 20 kt. Seas 4 to 7 ft. 
+.FRI NIGHT...W to NW winds 5 to 15 kt. Seas 4 to 6 ft. 
+.SAT...W winds 5 to 15 kt. Seas 3 to 5 ft. 
+.SAT NIGHT...N winds 15 to 25 kt. Seas 5 to 9 ft. 
+.SUN...N to NE winds 10 to 20 kt. Seas 7 to 10 ft. 
+.SUN NIGHT...NE winds 10 to 20 kt. Seas 7 to 11 ft. 
+
+South of 31N
+
+.TONIGHT...NW winds 15 to 25 kt. Seas 5 to 9 ft. 
+.WED...N winds 5 to 15 kt. Seas 5 to 8 ft. 
+.WED NIGHT...N winds 5 to 15 kt. Seas 4 to 6 ft. 
+.THU...N winds 10 to 20 kt. Seas 4 to 6 ft. 
+.THU NIGHT...N winds 5 to 15 kt. Seas 4 to 6 ft. 
+.FRI...N to NE winds 5 to 15 kt. Seas 3 to 6 ft. 
+.FRI NIGHT...NW winds less than 10 kt. Seas 3 to 5 ft. 
+.SAT...W winds 5 to 15 kt. Seas 3 to 5 ft. 
+.SAT NIGHT...N winds 10 to 20 kt. Seas 5 to 8 ft. 
+.SUN...N to NE winds 10 to 20 kt. Seas 6 to 9 ft. 
+.SUN NIGHT...NE winds 5 to 15 kt. Seas 6 to 9 ft. 

@@ -1,0 +1,41 @@
+FZHW60 PHFO 291551
+OFFHFO
+
+Offshore Waters Forecast for Hawaii
+National Weather Service Honolulu HI
+551 AM HST Tue Dec 29 2026
+
+Hawaiian offshore waters beyond 40 nautical miles out to 240
+nautical miles including the portion of the Papahanaumokuakea
+Marine National Monument east of French Frigate Shoals
+
+Seas given as significant wave height, which is the average height
+of the highest 1/3 of the waves. Individual waves may be more than
+twice the significant wave height.
+
+PHZ105-292215-
+551 AM HST Tue Dec 29 2026
+
+.Synopsis for the Hawaiian offshore waters...
+Surface high pressure far NW of the area will move and expand 
+slowly E. The next area of high pressure will form NW of the
+state and follow the same path going into the new year. Weak
+boundaries between the highs will temporarily weaken winds over
+waters N of the Hawaiian Islands. A series of large NW swells 
+will keep seas elevated this week.   
+
+$$
+
+PHZ180-292215-
+Hawaiian Offshore Waters-
+551 AM HST Tue Dec 29 2026
+
+.TODAY...NE winds 10 to 20 kt. Seas 9 to 13 ft. 
+.TONIGHT...NE winds 10 to 20 kt. Seas 8 to 11 ft. 
+.WEDNESDAY...NE winds 10 to 20 kt. Seas 8 to 10 ft. 
+.WEDNESDAY NIGHT...E winds 15 to 25 kt. NW Half, seas 9 to 15 ft.
+SE Half, seas 8 to 10 ft, building to 9 to 14 ft after midnight. 
+.THURSDAY THROUGH SATURDAY...E winds 15 to 25 kt. Seas 8 to
+15 ft.  
+
+$$

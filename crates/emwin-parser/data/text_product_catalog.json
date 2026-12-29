@@ -429,7 +429,8 @@
     "routing": "generic",
     "body_behavior": "catalog",
     "extractors": [
-      "vtec_events"
+      "vtec_events",
+      "ugc"
     ]
   },
   "CWS": {
@@ -2289,7 +2290,8 @@
     "routing": "generic",
     "body_behavior": "catalog",
     "extractors": [
-      "vtec_events"
+      "vtec_events",
+      "ugc"
     ]
   },
   "OHA": {
@@ -2564,7 +2566,8 @@
     "routing": "generic",
     "body_behavior": "catalog",
     "extractors": [
-      "ugc"
+      "ugc",
+      "record_rainfall"
     ]
   },
   "RFD": {

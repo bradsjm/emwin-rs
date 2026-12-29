@@ -33,6 +33,7 @@ EXTRACTOR_ORDER = [
     "latlon",
     "time_mot_loc",
     "wind_hail",
+    "record_rainfall",
 ]
 
 EXTRACTOR_VARIANTS = {
@@ -41,6 +42,7 @@ EXTRACTOR_VARIANTS = {
     "latlon": "BodyExtractorId::LatLon",
     "time_mot_loc": "BodyExtractorId::TimeMotLoc",
     "wind_hail": "BodyExtractorId::WindHail",
+    "record_rainfall": "BodyExtractorId::RecordRainfall",
 }
 
 ROUTING_VARIANTS = {

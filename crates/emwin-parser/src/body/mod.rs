@@ -9,6 +9,8 @@ mod cap;
 mod enrich;
 mod hvtec;
 mod latlon;
+/// Decode supported rainfall comparisons in record event reports.
+mod record_rainfall;
 mod support;
 mod time_mot_loc;
 mod ugc;
@@ -28,6 +30,7 @@ pub use hvtec::{
     parse_hvtec_codes_with_issues,
 };
 pub use latlon::{LatLonPolygon, parse_latlon_polygons, parse_latlon_polygons_with_issues};
+pub use record_rainfall::RecordRainfall;
 pub use time_mot_loc::{
     TimeMotLocEntry, parse_time_mot_loc_entries, parse_time_mot_loc_entries_with_issues,
 };

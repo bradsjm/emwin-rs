@@ -1,0 +1,508 @@
+FZUS56 KSEW 292127
+CWFSEW
+
+Coastal Waters Forecast for Washington
+National Weather Service Seattle WA
+127 PM PST Tue Dec 29 2026
+
+Inland waters of western Washington and the northern and central
+Washington coastal waters including the Olympic Coast National
+Marine Sanctuary
+
+PZZ100-301030-
+127 PM PST Tue Dec 29 2026
+
+.SYNOPSIS FOR THE NORTHERN AND CENTRAL WASHINGTON COASTAL AND INLAND 
+WATERS...An associated occluded front will reach the coastal 
+waters this evening as well. A secondary surface low and front 
+will reach the coastal waters on Wednesday. A weak trough will 
+remain over the waters late this week before another vigorous 
+front arrives over the weekend. 
+
+$$
+
+PZZ150-301030-
+Coastal Waters From Cape Flattery To James Island Out 10 Nm-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 20 to 25 kt, easing to 15 to 20 kt late this
+evening and overnight. Seas 11 to 15 ft. Wave Detail: SW 15 ft at
+12 seconds and W 13 ft at 13 seconds. A chance of rain until
+early morning, then a slight chance of rain late. 
+.WED...SE wind 20 to 25 kt, rising to 25 to 35 kt in the
+afternoon. Seas 12 to 16 ft, building to 13 to 18 ft in the
+afternoon. Wave Detail: S 16 ft at 11 seconds and W 12 ft at
+13 seconds. A chance of rain in the morning, then rain in the
+afternoon. 
+.WED NIGHT...S wind 25 to 30 kt, backing to SE 20 to 25 kt after
+midnight. Seas 14 to 19 ft, building to 16 to 18 ft after
+midnight. Wave Detail: S 11 ft at 11 seconds and W 13 ft at
+15 seconds. Rain.
+.THU...SE wind 15 to 20 kt. Seas 14 to 18 ft, subsiding to 13 to
+15 ft in the afternoon. Wave Detail: S 7 ft at 11 seconds and W
+13 ft at 15 seconds. Rain.
+.THU NIGHT...SE wind 15 to 20 kt. Seas 13 to 15 ft. Wave Detail:
+S 6 ft at 10 seconds and W 14 ft at 16 seconds. Rain.
+.FRI...SE wind 10 to 15 kt, becoming E 5 to 10 kt in the
+afternoon. Seas 10 to 13 ft, subsiding to 10 to 11 ft in the
+afternoon. Wave Detail: S 5 ft at 9 seconds and W 12 ft at
+15 seconds. Rain likely, mainly in the morning. 
+.FRI NIGHT...NE wind 5 to 10 kt. Seas 9 to 11 ft, subsiding to
+7 to 9 ft after midnight. Wave Detail: W 10 ft at 14 seconds. 
+.SAT...E wind 5 to 10 kt, becoming SE 10 to 15 kt in the
+afternoon. Seas 6 to 8 ft. Wave Detail: W 8 ft at 13 seconds. A
+chance of rain. 
+.SAT NIGHT...SE wind 15 to 20 kt, rising to 20 to 25 kt after
+midnight. Seas 5 to 6 ft, building to 7 to 10 ft after midnight.
+Wave Detail: S 10 ft at 10 seconds and W 3 ft at 11 seconds.
+Rain.
+.SUN...SE wind 15 to 20 kt. Seas 8 to 11 ft. Wave Detail: S 10 ft
+at 10 seconds and SW 11 ft at 15 seconds. Rain.
+.SUN NIGHT...SE wind 10 to 15 kt. Seas 11 to 13 ft. Wave Detail:
+S 4 ft at 9 seconds and W 13 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ153-301030-
+Coastal Waters From James Island To Point Grenville Out 10 Nm-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 15 to 20 kt, easing to 10 to 15 kt late this
+evening, then becoming SE 15 to 20 kt after midnight. Seas 11 to
+15 ft. Wave Detail: SW 13 ft at 12 seconds and W 12 ft at
+13 seconds. Rain likely. 
+.WED...SE wind 20 to 25 kt, becoming S 25 to 35 kt in the
+afternoon. Seas 12 to 16 ft, building to 13 to 18 ft in the
+afternoon. Wave Detail: S 16 ft at 11 seconds and W 13 ft at
+13 seconds. Rain.
+.WED NIGHT...S wind 25 to 30 kt, becoming SE 15 to 20 kt after
+midnight. Seas 14 to 19 ft, building to 17 to 18 ft after
+midnight. Wave Detail: SW 10 ft at 11 seconds and W 13 ftat
+16 seconds. Rain.
+.THU...SE wind 15 to 20 kt. Seas 14 to 17 ft, subsiding to 13 to
+14 ft in the afternoon. Wave Detail: SW 7 ft at 11 seconds and W
+13 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 15 to 20 kt. Seas 13 to 15 ft. Wave Detail:
+S 6 ft at 10 seconds and W 13 ft at 16 seconds. Rain.
+.FRI...SE wind 10 to 15 kt, becoming E around 5 kt in the
+afternoon. Seas 10 to 12 ft. Wave Detail: S 4 ft at 9 seconds and
+W 12 ft at 15 seconds. A chance of rain in the morning. 
+.FRI NIGHT...N wind around 5 kt. Seas 8 to 10 ft. Wave Detail: SW
+2 ft at 6 seconds and W 10 ft at 15 seconds. 
+.SAT...SE wind around 5 kt, rising to 10 to 15 kt in the
+afternoon. Seas 6 to 8 ft. Wave Detail: W 8 ft at 14 seconds. A
+chance of rain in the afternoon. 
+.SAT NIGHT...SE wind 15 to 20 kt. Seas 5 to 6 ft, building to
+7 to 10 ft after midnight. Wave Detail: SW 9 ft at 10 seconds and
+W 3 ft at 11 seconds. Rain.
+.SUN...SE wind 10 to 15 kt. Seas 7 to 10 ft, building to 9 to
+11 ft in the afternoon. Wave Detail: S 7 ft at 10 seconds and SW
+11 ft at 15 seconds. Rain.
+.SUN NIGHT...SE wind 10 to 15 kt. Seas 11 to 13 ft. Wave Detail:
+S 5 ft at 9 seconds and W 13 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ156-301030-
+Coastal Waters From Point Grenville To Cape Shoalwater Out 10 Nm-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 15 to 20 kt, easing to 10 to 15 kt late this
+evening and early morning, then becoming SE 15 to 20 kt late.
+Seas 11 to 15 ft. Wave Detail: SW 13 ft at 12 seconds and W 13 ft
+at 14 seconds. Rain likely. 
+.WED...SE wind 20 to 25 kt, becoming S 25 to 30 kt in the
+afternoon. Seas 12 to 16 ft, building to 14 to 19 ft in the
+afternoon. Wave Detail: SW 16 ft at 11 seconds and W 18 ft at
+13 seconds. Rain.
+.WED NIGHT...S wind 25 to 30 kt, becoming SE 15 to 20 kt after
+midnight. Seas 14 to 19 ft. Wave Detail: SW 14 ft at 11 seconds
+and W 18 ft at 13 seconds. Rain.
+.THU...SE wind 15 to 20 kt. Seas 14 to 18 ft, subsiding to 13 to
+15 ft in the afternoon. Wave Detail: S 7 ft at 11 seconds and W
+14 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 15 to 20 kt. Seas 13 to 15 ft. Wave Detail:
+S 5 ft at 10 seconds and W 14 ft at 16 seconds. Rain.
+.FRI...E wind 10 to 15 kt, easing to 5 to 10 kt in the afternoon.
+Seas 10 to 12 ft. Wave Detail: W 12 ft at 15 seconds. A chance of
+rain in the morning. 
+.FRI NIGHT...NE wind around 5 kt. Seas 8 to 11 ft. Wave Detail: W
+11 ft at 15 seconds. A chance of rain. 
+.SAT...SE wind 5 to 10 kt. Seas 6 to 8 ft. Wave Detail: W 8 ft at
+14 seconds. A chance of rain. 
+.SAT NIGHT...SE wind 10 to 15 kt, rising to 15 to 20 kt after
+midnight. Seas 5 to 8 ft, building to 7 to 10 ft after midnight.
+Wave Detail: SW 9 ft at 10 seconds and W 4 ft at 12 seconds.
+Rain.
+.SUN...SE wind 10 to 15 kt. Seas 7 to 10 ft, building to 9 to
+11 ft in the afternoon. Wave Detail: S 6 ft at 9 seconds and SW
+11 ft at 15 seconds. Rain.
+.SUN NIGHT...SE wind 10 to 15 kt. Seas 11 to 13 ft. Wave Detail:
+S 4 ft at 8 seconds and W 13 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ170-301030-
+Coastal Waters From Cape Flattery To James Island 10 To 60 Nm-
+127 PM PST Tue Dec 29 2026
+
+...STORM WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 20 to 25 kt, easing to 15 to 20 kt late this
+evening and overnight. Seas 14 to 18 ft. Wave Detail: S 17 ft at
+12 seconds and W 13 ft at 13 seconds. A slight chance of rain
+early this evening, then a chance of rain late this evening and
+early morning. A slight chance of rain late. 
+.WED...SE wind 25 to 35 kt. Seas 15 to 18 ft, building to 16 to
+20 ft in the afternoon. Wave Detail: S 18 ft at 11 seconds and W
+12 ft at 13 seconds. Rain.
+.WED NIGHT...S wind 25 to 35 kt, easing to 15 to 20 kt after
+midnight. Seas 19 to 21 ft, subsiding to 16 to 18 ft after
+midnight. Wave Detail: S 19 ft at 12 seconds and W 13 ft at
+14 seconds. Rain.
+.THU...SE wind 15 to 20 kt, rising to 20 to 25 kt in the
+afternoon. Seas 16 to 19 ft, subsiding to 15 to 16 ft in the
+afternoon. Wave Detail: S 9 ft at 11 seconds and W 14 ft at
+15 seconds. Rain.
+.THU NIGHT...SE wind 15 to 20 kt. Seas 15 to 16 ft. Wave Detail:
+S 8 ft at 10 seconds and W 14 ft at 16 seconds. Rain.
+.FRI...E wind 10 to 15 kt. Seas 11 to 13 ft. Wave Detail: S 5 ft
+at 9 seconds and W 13 ft at 15 seconds. Rain likely, mainly in
+the morning. 
+.FRI NIGHT...NE wind around 10 kt, backing to N after midnight.
+Seas 10 to 11 ft, subsiding to 8 to 10 ft after midnight. Wave
+Detail: W 11 ft at 15 seconds. 
+.SAT...SW wind 5 to 10 kt, becoming S 20 to 25 kt in the
+afternoon. Seas 7 to 8 ft. Wave Detail: S 3 ft at 4 seconds and W
+8 ft at 13 seconds. Rain likely in the afternoon. 
+.SAT NIGHT...SE wind 25 to 30 kt. Seas 7 to 10 ft, building to
+11 to 15 ft after midnight. Wave Detail: S 15 ft at 10 seconds
+and W 3 ft at 11 seconds. Rain.
+.SUN...SE wind 20 to 25 kt. Seas 12 to 14 ft. Wave Detail: S
+14 ft at 10 seconds and SW 14 ft at 15 seconds. Rain.
+.SUN NIGHT...SE wind 15 to 20 kt. Seas 13 to 15 ft. Wave Detail:
+S 7 ft at 10 seconds and W 15 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ173-301030-
+Coastal Waters From James Island To Point Grenville 10 To 60 Nm-
+127 PM PST Tue Dec 29 2026
+
+...STORM WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 15 to 20 kt. Seas 14 to 18 ft. Wave Detail: S
+16 ft at 12 seconds and W 14 ft at 14 seconds. A slight chance of
+rain early this evening, then a chance of rain late this evening
+and early morning. A slight chance of rain late. 
+.WED...SE wind 25 to 30 kt, veering to S 30 to 35 kt in the
+afternoon. Seas 15 to 19 ft, building to 17 to 22 ft in the
+afternoon. Wave Detail: S 19 ft at 11 seconds and W 12 ft at
+13 seconds. Rain, mainly in the morning. 
+.WED NIGHT...S wind 25 to 30 kt with gusts up to 40 kt, easing to
+15 to 20 kt after midnight. Seas 18 to 21 ft, subsiding to 16 to
+18 ft after midnight. Wave Detail: S 19 ft at 12 seconds and W
+14 ft at 14 seconds. A chance of rain in the evening, then rain
+after midnight. 
+.THU...SE wind 15 to 20 kt. Seas 16 to 19 ft, subsiding to 15 to
+16 ft in the afternoon. Wave Detail: S 8 ft at 10 seconds and W
+14 ft at 16 seconds. Rain.
+.THU NIGHT...SE wind 15 to 20 kt. Seas 15 to 16 ft. Wave Detail:
+S 7 ft at 10 seconds and W 15 ft at 16 seconds. Rain.
+.FRI...SE wind 10 to 15 kt, becoming E 5 to 10 kt in the
+afternoon. Seas 12 to 13 ft. Wave Detail: S 4 ft at 9 seconds and
+W 13 ft at 15 seconds. A chance of rain. 
+.FRI NIGHT...N wind 5 to 10 kt. Seas 11 to 12 ft, subsiding to
+9 to 10 ft after midnight. Wave Detail: W 12 ft at 15 seconds. 
+.SAT...SW wind 5 to 10 kt, becoming S 20 to 25 kt in the
+afternoon. Seas 7 to 9 ft. Wave Detail: S 2 ft at 4 seconds and W
+9 ft at 13 seconds. Rain likely in the afternoon. 
+.SAT NIGHT...SE wind 25 to 30 kt. Seas 8 to 11 ft, building to
+11 to 15 ft after midnight. Wave Detail: S 15 ft at 10 seconds
+and W 3 ft at 11 seconds. Rain.
+.SUN...SE wind 20 to 25 kt. Seas 11 to 14 ft. Wave Detail: S
+13 ft at 10 seconds and SW 14 ft at 15 seconds. Rain.
+.SUN NIGHT...SE wind 15 to 20 kt. Seas 13 to 16 ft. Wave Detail:
+S 7 ft at 9 seconds and W 16 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ176-301030-
+Coastal Waters From Point Grenville To Cape Shoalwater 10 To
+60 Nm-127 PM PST Tue Dec 29 2026
+
+...STORM WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+...SMALL CRAFT ADVISORY IN EFFECT FROM 6 PM PST THIS EVENING
+THROUGH WEDNESDAY MORNING...
+...STORM WATCH IN EFFECT FROM WEDNESDAY MORNING THROUGH WEDNESDAY
+EVENING...
+
+.TONIGHT...S wind 15 to 20 kt. Seas 13 to 18 ft. Wave Detail: S
+16 ft at 12 seconds and W 14 ft at 14 seconds. A slight chance of
+rain early this evening, then a chance of rain late this evening
+and overnight. 
+.WED...SE wind 25 to 30 kt, veering to S 30 to 35 kt in the
+afternoon. Seas 15 to 19 ft, building to 18 to 23 ft in the
+afternoon. Wave Detail: S 20 ft at 12 seconds and W 12 ft at
+13 seconds. Rain, mainly in the morning. 
+.WED NIGHT...S wind 25 to 30 kt, easing to 15 to 20 kt after
+midnight. Seas 18 to 21 ft, subsiding to 17 ft after midnight.
+Wave Detail: S 19 ft at 12 seconds and W 14 ft at 14 seconds.
+Rain.
+.THU...S wind 15 to 20 kt. Seas 17 to 20 ft, subsiding to 16 to
+17 ft in the afternoon. Wave Detail: S 8 ft at 10 seconds and W
+15 ft at 16 seconds. Rain.
+.THU NIGHT...S wind 15 to 20 kt. Seas 15 to 16 ft. Wave Detail: S
+7 ft at 10 seconds and W 16 ft at 16 seconds. Rain, mainly in the
+evening. 
+.FRI...SE wind 10 to 15 kt, backing to E in the afternoon. Seas
+12 to 14 ft. Wave Detail: S 2 ft at 8 seconds and W 14 ft at
+15 seconds. A chance of rain in the morning. 
+.FRI NIGHT...N wind 10 to 15 kt. Seas 11 to 12 ft, subsiding to
+9 to 11 ft after midnight. Wave Detail: W 12 ft at 15 seconds. 
+.SAT...W wind 5 to 10 kt, becoming S 20 to 25 kt in the
+afternoon. Seas 7 to 9 ft. Wave Detail: W 9 ft at 14 seconds.
+Rain likely in the afternoon. 
+.SAT NIGHT...SE wind 25 to 30 kt. Seas 9 to 12 ft, building to
+11 to 15 ft after midnight. Wave Detail: S 14 ft at 9 seconds and
+W 4 ft at 12 seconds. Rain.
+.SUN...SE wind 15 to 20 kt. Seas 11 to 14 ft. Wave Detail: S
+13 ft at 10 seconds and W 14 ft at 14 seconds. Rain.
+.SUN NIGHT...SE wind 15 to 20 kt. Seas 13 to 16 ft. Wave Detail:
+S 8 ft at 10 seconds and W 16 ft at 15 seconds. Rain. 
+
+$$
+
+PZZ130-301030-
+West Entrance U.S. Waters Strait Of Juan De Fuca-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 6 PM PST THIS EVENING...
+
+.TONIGHT...S wind 15 to 20 kt, becoming SE 10 to 15 kt late this
+evening and overnight. Seas 5 to 7 ft. Wave Detail: SE 5 ft at
+7 seconds and W 7 ft at 13 seconds. Rain likely early this
+evening, then a chance of rain late this evening and early
+morning. A slight chance of rain late. 
+.WED...E wind 15 to 20 kt, becoming SE 20 to 25 kt in the
+afternoon. Seas 6 to 9 ft. Wave Detail: SE 5 ft at 5 seconds and
+W 7 ft at 13 seconds. A chance of rain in the morning, then rain
+likely in the afternoon.
+.WED NIGHT...S wind 20 to 25 kt with gusts up to 35 kt, becoming
+SE 10 to 15 kt after midnight. Seas 5 to 8 ft, building to 12 to
+16 ft after midnight. Wave Detail: SE 4 ft at 5 seconds and W
+8 ft at 14 seconds. Rain.
+.THU...SE wind 10 to 15 kt. Seas 7 to 10 ft, subsiding to 5 to
+8 ft in the afternoon. Wave Detail: SE 2 ft at 5 seconds and W
+8 ft at 14 seconds. Rain likely. 
+.THU NIGHT...SE wind 10 to 15 kt. Seas 5 to 8 ft. Wave Detail: S
+2 ft at 9 seconds and W 8 ft at 15 seconds. Rain.
+.FRI...E wind 10 to 15 kt, easing to 5 to 10 kt in the afternoon.
+Seas 5 to 7 ft. Wave Detail: W 7 ft at 14 seconds. A chance of
+rain in the morning. 
+.FRI NIGHT...E wind around 5 kt. Seas 4 to 6 ft. Wave Detail: W
+6 ft at 14 seconds. 
+.SAT...SE wind 5 to 10 kt. Seas 3 to 5 ft. Wave Detail: W 5 ft at
+13 seconds. A chance of rain in the afternoon. 
+.SAT NIGHT...E wind 10 to 15 kt. Seas 3 to 5 ft. Wave Detail: SE
+3 ft at 4 seconds and W 4 ft at 11 seconds. A chance of rain in
+the evening, then rain after midnight. 
+.SUN...E wind 10 to 15 kt. Seas 3 to 5 ft, building to 5 to 7 ft
+in the afternoon. Wave Detail: SE 2 ft at 7 seconds and SW 6 ft
+at 14 seconds. Rain.
+.SUNNIGHT...E wind around 10 kt. Seas 9 to 11 ft. Wave Detail: W
+8 ft at 14 seconds. Rain. 
+
+$$
+
+PZZ131-301030-
+Central U.S. Waters Strait Of Juan De Fuca-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 7 PM PST THIS EVENING...
+
+.TONIGHT...SE wind 20 to 25 kt with gusts up to 40 kt, becoming S
+5 to 10 kt late this evening, then becoming SE after midnight,
+rising to 5 to 10 kt late. Waves 3 to 5 ft this evening, then
+around 2 ft or less. Rain likely early this evening, then a
+chance of rain late this evening and early morning. A slight
+chance of rain late. 
+.WED...E wind 15 to 20 kt. Waves 3 to 4 ft. Rain likely in the
+afternoon. 
+.WED NIGHT...S wind 10 to 15 kt, becoming SE 5 to 10 kt after
+midnight. Waves 3 to 4 ft. A chance of rain. 
+.THU...SE wind 5 to 10 kt. Waves around 3 ft. A chance of rain. 
+.THU NIGHT...SE wind 5 to 10 kt. Waves around 3 ft. A chance of
+rain in the evening. 
+.FRI...E wind 5 to 10 kt. Waves around 3 ft. 
+.FRI NIGHT...NE wind around 5 kt. Waves around 3 ft in the
+evening, then around 2 ft or less. 
+.SAT...SE wind around 5 kt. Waves around 2 ft or less. 
+.SAT NIGHT...E wind 5 to 10 kt, rising to 10 to 15 kt after
+midnight. Waves around 2 ft or less. A chance of rain in the
+evening, then rain after midnight. 
+.SUN...E wind 5 to 10 kt. Waves around 2 ft or less. Rain.
+.SUN NIGHT...E wind 5 to 10 kt. Waves around 2 ft or less. Rain
+likely.  
+
+$$
+
+PZZ132-301030-
+East Entrance U.S. Waters Strait Of Juan De Fuca-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 7 PM PST THIS EVENING...
+
+.TONIGHT...SE wind 25 to 30 kt with gusts up to 40 kt, easing to
+10 to 15 kt. Waves 3 to 5 ft. A chance of rain, mainly this
+evening. 
+.WED...SE wind 10 to 15 kt, rising to 25 to 30 kt in the
+afternoon. Waves around 2 ft or less, then 3 to 4 ft in the
+afternoon. A chance of rain in the afternoon. 
+.WED NIGHT...SE wind 20 to 25 kt. Waves 3 to 5 ft. A chance of
+rain in the evening. 
+.THU...SE wind 15 to 20 kt, rising to 20 to 25 kt in the
+afternoon. Waves 3 to 4 ft. 
+.THU NIGHT...SE wind 15 to 20 kt. Waves 3 to 4 ft. 
+.FRI...SE wind 5 to 10 kt, backing to NE in the afternoon. Waves
+around 2 ft or less. 
+.FRI NIGHT...N wind around 5 kt. Waves around 2 ft or less. 
+.SAT...E wind around 5 kt, veering to SE in the afternoon. Waves
+around 2 ft or less. 
+.SAT NIGHT...SE wind 10 to 15 kt. Waves around 2 ft or less. A
+chance of rain. 
+.SUN...SE wind 10 to 15 kt. Waves around 2 ft or less. Rain
+likely. 
+.SUN NIGHT...SE wind 5 to 10 kt. Waves around 2 ft or less. Rain
+likely.  
+
+$$
+
+PZZ134-301030-
+Admiralty Inlet-
+127 PM PST Tue Dec 29 2026
+
+...SMALL CRAFT ADVISORY IN EFFECT UNTIL 10 PM PST THIS EVENING...
+
+.TONIGHT...SE wind 15 to 20 kt, becoming S 10 to 15 kt late.
+Waves around 3 ft this evening, then around 2 ft or less. Rain
+early this evening, then a chance of rain late this evening and
+early morning. 
+.WED...SE wind 5 to 10 kt, becoming S 25 to 30 kt in the
+afternoon. Waves around 2 ft or less. Rain likely in the
+afternoon. 
+.WED NIGHT...S wind 20 to 25 kt, becoming SE 15 to 20 kt after
+midnight. Waves around 3 ft in the evening, then around 2 ft or
+less. A chance of rain in the evening. 
+.THU...SE wind 10 to 15 kt. Waves around 2 ft or less. 
+.THU NIGHT...SE wind 10 to 15 kt. Waves around 2 ft or less. 
+.FRI...SE wind around 5 kt, backing to NE in the afternoon. Waves
+around 2 ft or less. 
+.FRI NIGHT...NW wind around 5 kt. Waves around 2 ft or less. 
+.SAT...SE wind 5 to 10 kt. Waves around 2 ft or less. 
+.SAT NIGHT...SE wind 10 to 15 kt. Waves around 2 ft or less. A
+chance of rain in the evening, then rain after midnight. 
+.SUN...SE wind 10 to 15 kt. Waves around 2 ft or less. Rain.
+.SUN NIGHT...SE wind 5 to 10 kt. Waves around 2 ft or less. Rain
+likely.  
+
+$$
+
+PZZ133-301030-
+Northern Inland Waters Including The San Juan Islands-
+127 PM PST Tue Dec 29 2026
+
+...GALE WARNING IN EFFECT UNTIL 10 PM PST THIS EVENING...
+
+.TONIGHT...SE wind 15 to 20 kt, easing to 10 to 15 kt after
+midnight. Waves around 2 ft or less. Rain likely early this
+evening, then a chance of rain late this evening and overnight. 
+.WED...SE wind 5 to 10 kt, rising to 20 to 25 kt in the
+afternoon. Waves around 2 ft or less. A chance of rain in the
+afternoon. 
+.WED NIGHT...SE wind 20 to 25 kt, easing to 15 to 20 kt after
+midnight. Waves around 2 ft or less. A chance of rain after
+midnight. 
+.THU...SE wind 10 to 15 kt. Waves around 2 ft or less. 
+.THU NIGHT...SE wind 10 to 15 kt, easing to 5 to 10 kt after
+midnight. Waves around 2 ft or less. 
+.FRI...E wind 5 to 10 kt, backing to NE in the afternoon. Waves
+around 2 ft or less. 
+.FRI NIGHT...N wind around 5 kt. Waves around 2 ft or less. 
+.SAT...E wind around 5 kt. Waves around 2 ft or less. 
+.SAT NIGHT...SE wind 5 to 10 kt, becoming E 10 to 15 kt after
+midnight. Waves around 2 ft or less. A chance of rain in the
+evening, then rain likely after midnight. 
+.SUN...SE wind 5 to 10 kt. Waves around 2 ft or less. Rain
+likely. 
+.SUN NIGHT...E wind 5 to 10 kt. Waves around 2 ft or less. Rain
+likely.  
+
+$$
+
+PZZ135-301030-
+Puget Sound and Hood Canal-
+127 PM PST Tue Dec 29 2026
+
+...SMALL CRAFT ADVISORY IN EFFECT UNTIL MIDNIGHT PST TONIGHT...
+
+.TONIGHT...S wind 10 to 15 kt, easing to around 5 kt. Waves
+around 2 ft or less. Rain early this evening, then a chance of
+rain late this evening and early morning. 
+.WED...E wind around 5 kt, veering to S 10 to 15 kt in the
+afternoon. Waves around 2 ft or less. A chance of rain in the
+afternoon. 
+.WED NIGHT...S wind 10 to 15 kt, easing to 5 to 10 kt after
+midnight. Waves around 2 ft or less. A chance of rain. 
+.THU...SE wind around 5 kt. Waves around 2 ft or less. A chance
+of rain. 
+.THU NIGHT...SE wind around 5 kt. Waves around 2 ft or less. 
+.FRI...NE wind around 5 kt. Waves around 2 ft or less. 
+.FRI NIGHT...N wind around 5 kt. Waves around 2 ft or less. A
+chance of rain. 
+.SAT...S wind around 5 kt. Waves around 2 ft or less. 
+.SAT NIGHT...SE wind around 5 kt. Waves around 2 ft or less. A
+chance of rain in the evening, then rain after midnight. 
+.SUN...SE wind around 5 kt. Waves around 2 ft or less. Rain.
+.SUN NIGHT...SE wind around 5 kt. Waves around 2 ft or less. Rain
+likely.  
+
+$$
+
+PZZ110-301030-
+Grays Harbor Bar-
+127 PM PST Tue Dec 29 2026
+
+...SMALL CRAFT ADVISORY IN EFFECT THROUGH WEDNESDAY MORNING...
+
+Combined seas 13 to 15 ft. Bar conditions rough to severe, with
+breakers possible. Maximum ebb currents will occur around 845 PM 
+Tuesday, 945 AM Wednesday, and 415 PM Wednesday.
+
+$$

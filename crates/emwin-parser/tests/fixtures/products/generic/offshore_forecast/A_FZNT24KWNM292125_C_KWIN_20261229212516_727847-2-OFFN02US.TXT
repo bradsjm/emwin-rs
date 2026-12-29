@@ -1,0 +1,74 @@
+FZNT24 KWNM 292125
+OFFN02
+
+NAVTEX Marine Forecast for Mid-Atlantic states waters
+NWS Ocean Prediction Center Washington DC
+425 PM EST Tue Dec 29 2026
+
+Conditions given represent the highest within that period.
+
+Locally higher winds and seas can be expected in and near tstms.
+
+...Please refer to Coastal Waters Forecasts (CWF) available
+through NOAA Weather Radio and other means for detailed coastal
+waters forecasts...
+
+.SYNOPSIS...Low pressure will develop off the North Carolina
+coast this evening, then strengthen while moving NE across the N
+and outer portions tonight into Wed. High pressure will build
+over the waters behind this system Wed night through Thu night,
+then gradually weaken and shift E and SE of the area Fri and Fri
+night. Low pressure will move E off the Mid-Atlantic coast Sat,
+then stall across the outer Mid-Atlantic waters later Sat into
+Sun while broadening and strengthening. The low will slowly drift
+S and SE later Sun into Sun night. Mariners should monitor later
+forecasts for this system, which could produce a prolonged period
+of very hazardous conditions across the waters. 
+
+Sandy Hook to 37.5N
+
+...GALE WARNING...
+
+.TONIGHT...W winds 25 to 35 kt. Seas 7 to 13 ft. 
+.WED...W to NW winds 20 to 30 kt. Seas 8 to 13 ft. 
+.WED NIGHT...NW winds 10 to 20 kt. Seas 6 to 10 ft. 
+.THU...N to NW winds 10 to 20 kt. Seas 5 to 7 ft. 
+.THU NIGHT...N winds 10 to 20 kt. Seas 5 to 7 ft. 
+.FRI...W to NW winds 5 to 15 kt. Seas 5 to 7 ft. 
+.FRI NIGHT...W winds 10 to 20 kt. Seas 4 to 6 ft. 
+.SAT...N to NW winds 15 to 25 kt. Seas 4 to 7 ft. 
+.SAT NIGHT...N winds 20 to 30 kt. Seas 11 to 18 ft. 
+.SUN...N winds 25 to 35 kt. Seas 12 to 20 ft. 
+.SUN NIGHT...N winds 25 to 35 kt. Seas 14 to 21 ft. 
+
+37.5N to Cape Hatteras
+
+...GALE WARNING...
+
+.TONIGHT...W winds 25 to 35 kt. Seas 8 to 14 ft. 
+.WED...NW winds 20 to 30 kt. Seas 8 to 13 ft. 
+.WED NIGHT...NW winds 10 to 20 kt. Seas 6 to 10 ft. 
+.THU...N to NW winds 10 to 20 kt. Seas 5 to 7 ft. 
+.THU NIGHT...N winds 10 to 20 kt. Seas 5 to 7 ft. 
+.FRI...N to NW winds 10 to 20 kt. Seas 4 to 7 ft. 
+.FRI NIGHT...W winds 5 to 15 kt. Seas 4 to 6 ft. 
+.SAT...W to NW winds 15 to 25 kt. Seas 4 to 7 ft. 
+.SAT NIGHT...N winds 20 to 30 kt. Seas 8 to 14 ft.
+.SUN...N winds 20 to 30 kt. Seas 11 to 18 ft. 
+.SUN NIGHT...N winds 25 to 35 kt. Seas 14 to 20 ft. 
+
+Cape Hatteras to Murrells Inlet
+
+...GALE WARNING...
+
+.TONIGHT...W winds 25 to 35 kt. Seas 8 to 14 ft. 
+.WED...NW winds 15 to 25 kt. Seas 8 to 13 ft. 
+.WED NIGHT...N to NW winds 5 to 15 kt. Seas 5 to 9 ft. 
+.THU...N winds 5 to 15 kt. Seas 4 to 7 ft. 
+.THU NIGHT...N winds 10 to 20 kt. Seas 5 to 7 ft. 
+.FRI...N to NW winds 10 to 20 kt. Seas 5 to 7 ft. 
+.FRI NIGHT...W to NW winds 5 to 15 kt. Seas 4 to 6 ft. 
+.SAT...W winds 10 to 20 kt. Seas 3 to 6 ft. 
+.SAT NIGHT...N to NW winds 20 to 30 kt. Seas 7 to 12 ft. 
+.SUN...N winds 20 to 30 kt. Seas 10 to 14 ft. 
+.SUN NIGHT...N winds 20 to 30 kt. Seas 12 to 18 ft. 

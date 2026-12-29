@@ -6,7 +6,7 @@
 use super::{TextProductBodyBehavior, TextProductCatalogEntry, TextProductRouting};
 use crate::body::BodyExtractorId;
 
-pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-12-29T19:50:29Z";
+pub const TEXT_PRODUCT_GENERATED_AT_UTC: &str = "2026-12-29T21:57:37Z";
 pub const TEXT_PRODUCT_ENTRY_COUNT: usize = 512;
 
 pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_COUNT] = [
@@ -458,7 +458,7 @@ pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_CO
         title: "Coastal Waters Forecast",
         routing: TextProductRouting::Generic,
         body_behavior: TextProductBodyBehavior::Catalog,
-        extractors: &[BodyExtractorId::VtecEvents],
+        extractors: &[BodyExtractorId::VtecEvents, BodyExtractorId::Ugc],
     },
     TextProductCatalogEntry {
         pil: "CWS",
@@ -2482,7 +2482,7 @@ pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_CO
         title: "Offshore Forecast",
         routing: TextProductRouting::Generic,
         body_behavior: TextProductBodyBehavior::Catalog,
-        extractors: &[BodyExtractorId::VtecEvents],
+        extractors: &[BodyExtractorId::VtecEvents, BodyExtractorId::Ugc],
     },
     TextProductCatalogEntry {
         pil: "OHA",
@@ -2778,7 +2778,7 @@ pub static TEXT_PRODUCT_CATALOG: [TextProductCatalogEntry; TEXT_PRODUCT_ENTRY_CO
         title: "Record Event Report",
         routing: TextProductRouting::Generic,
         body_behavior: TextProductBodyBehavior::Catalog,
-        extractors: &[BodyExtractorId::Ugc],
+        extractors: &[BodyExtractorId::Ugc, BodyExtractorId::RecordRainfall],
     },
     TextProductCatalogEntry {
         pil: "RFD",

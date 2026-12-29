@@ -173,10 +173,7 @@ pub fn assert_generic_body(enrichment: &ProductEnrichment, case: &FixtureCase) {
         .as_generic()
         .unwrap_or_else(|| panic!("{} -> expected generic body, got {body:#?}", case.name));
     assert!(
-        generic.ugc.is_some()
-            || generic.latlon.is_some()
-            || generic.time_mot_loc.is_some()
-            || generic.wind_hail.is_some(),
+        has_body_content(body),
         "{} -> expected generic body content: {generic:#?}",
         case.name
     );
@@ -221,6 +218,7 @@ fn has_body_content(body: &ProductBody) -> bool {
         ProductBody::VtecEvent(body) => !body.segments.is_empty(),
         ProductBody::Generic(body) => {
             body.ugc.is_some()
+                || body.record_rainfall.is_some()
                 || body.latlon.is_some()
                 || body.time_mot_loc.is_some()
                 || body.wind_hail.is_some()

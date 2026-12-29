@@ -189,11 +189,23 @@ impl ExtractionMetrics {
 }
 
 impl ProductEnrichment {
-    /// Derives extraction quality and checks explicit timed METAR/SPECI headers for `metar_collective`.
+    /// Check explicit no-data and narrative formats as well as timed METAR/SPECI headers.
     /// Missing reports change the outcome from `Parsed` to `Partial`.
     pub fn extraction_quality_with_source(&self, source: &[u8]) -> ExtractionQuality {
         // Unrelated families do not require a second pass over the bytes.
         let mut quality = self.extraction_quality();
+        // Do not exempt missing data on the strength of a product code alone.
+        if quality.family == "nws_text_product"
+            && quality.outcome == ExtractionOutcome::Unstructured
+            && let Some(pil @ ("OFF" | "CGR")) = self.pil.as_deref()
+            && let Ok(text) =
+                crate::header::condition_text_bytes(&crate::pipeline::normalize_text_bytes(source))
+            && let Ok(report) = crate::header::parse_text_product_conditioned_ref(&text)
+            && self.header.as_ref() == Some(&report.header.to_owned())
+            && no_marine_data_expected(pil, report.body_text)
+        {
+            quality.expected_extraction = false;
+        }
         if quality.family != "metar_collective" {
             return quality;
         }
@@ -317,6 +329,54 @@ impl ProductEnrichment {
             ExtractionOutcome::Unstructured
         };
         quality
+    }
+}
+
+/// Require affirmative evidence for each code-free marine format.
+fn no_marine_data_expected(pil: &str, body: &str) -> bool {
+    // Ignore blank separators, but not station rows or other nonempty content.
+    let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+    // A title alone does not establish that a forecast or table was transmitted.
+    let title = lines.next().unwrap_or_default();
+    match pil {
+        "OFF" => {
+            title
+                .to_ascii_uppercase()
+                .starts_with("NAVTEX MARINE FORECAST FOR ")
+                && lines.any(|line| {
+                    // A named period must contain forecast text, not just a synopsis heading.
+                    line.strip_prefix('.')
+                        .and_then(|s| s.split_once("..."))
+                        .is_some_and(|(period, forecast)| {
+                            !forecast.trim().is_empty()
+                                && [
+                                    "TODAY", "TONIGHT", "MON", "TUE", "WED", "THU", "FRI", "SAT",
+                                    "SUN",
+                                ]
+                                .contains(&period.to_ascii_uppercase().as_str())
+                        })
+                })
+        }
+        "CGR" => {
+            // Only the empty coastal table is exempt, never a mixed or damaged table.
+            title.eq_ignore_ascii_case("COASTAL WEATHER OBSERVATIONS")
+                && lines
+                    .next()
+                    .is_some_and(|line| line.starts_with("NATIONAL WEATHER SERVICE "))
+                && lines
+                    .next()
+                    .is_some_and(|line| line.starts_with(|c: char| c.is_ascii_digit()))
+                && lines.next().is_some_and(|line| {
+                    line.split_ascii_whitespace().eq([
+                        "ID", "WX", "VSB", "WIND", "WAVE", "SEA", "AIR", "REMARKS", "STATION",
+                        "NAME",
+                    ])
+                })
+                && lines.next() == Some("NO REPORTS")
+                && matches!(lines.next(), None | Some("$$"))
+                && lines.next().is_none()
+        }
+        _ => false,
     }
 }
 
