@@ -39,6 +39,28 @@ A map can omit incidents without usable geometry. Zoom in if a layer reaches 1,0
 
 Run `bun run build && bun test` from `web/`. Set `CHROMIUM` to the Chromium executable if it is not at `/usr/bin/chromium`. The tests use local HTTP and event streams. They do not require a database or live feed.
 
+### Historical audit
+
+The opt-in historical audit requires Docker Compose, Rust, preinstalled Chromium, and installed `web/` dependencies. It uses the same `CHROMIUM` path as `bun test`. From the repository root, run:
+
+```sh
+bun web/audit/run.js
+```
+
+By default, the script connects to local Docker. Inside an OrbStack Linux VM, run `VIEWER_ORB=1 bun web/audit/run.js`.
+
+The audit builds Stormscope, starts a disposable PostGIS container, and replays historical bulletins through the same completed-file metadata boundary as live ingest. It checks the real `emwin-api` server and Stormscope in Chromium, including selected painted map locations. It does not test network receivers or transport. Output reports per-field counts, not an accuracy estimate.
+
+- `web/audit/events.json` defines selected incident timelines, area actions, action times, and dates from IEM `vtec_event.py` (`.report` and `.svs` in source issue time, plus `.ugcs` codes, statuses and UTC update times). It is not an exhaustive list of all related events.
+- `web/audit/facts.json` defines expected field values read independently from raw bulletins. During authoring, we checked wind and temperature values at `KSPS` and `KALO` with `metar` 2.0.2. The audit does not require it.
+- `web/audit/sources.json.gz` stores public bulletin texts, dates, URLs, and SHA-256 digests for offline replay.
+
+To add audit records:
+
+1. Reference a key from `crates/emwin-parser/tests/fixtures/manifest.json`, or add a public bulletin record (text, UTC time, URL, and SHA-256 digest) to `web/audit/sources.json.gz`.
+2. Add expected dot-separated field paths to `web/audit/facts.json`, or add an incident (`products` and `areas`) to `web/audit/events.json`.
+3. Run `bun web/audit/run.js` from the repository root.
+
 ## Base map
 
 The build uses public domain US Census and Natural Earth geography from us-atlas and world-atlas. `reference.json` contains selected cities, roads, lakes and rivers from [Natural Earth Vector](https://github.com/nvkelso/natural-earth-vector/tree/ca96624a56bd078437bca8184e78163e5039ad19). The simplified base map provides regional context, not street or property boundaries. No tile or geocoding service receives the viewport. The build includes software and font licenses in `licenses.txt`.

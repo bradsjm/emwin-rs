@@ -1,0 +1,305 @@
+{
+  "generic/airport_weather_warning/AWW-AWWBZN.txt": {
+    "family": "nws_text_product",
+    "body.ugc.0.zones.MT.0.id": 55,
+    "body.latlon.0.points.0.0": 45.76,
+    "body.latlon.0.points.0.1": -111.17
+  },
+  "generic/cap_xml/CAPBYZ.TXT": {
+    "family": "nws_text_product",
+    "body.cap.infos.0.event": "High Wind Watch",
+    "body.cap.scope": "Public",
+    "body.segments.0.vtec.0.etn": 11
+  },
+  "generic/winter_weather_message/WSWAMA-WSWAMA_00.txt": {
+    "family": "nws_text_product",
+    "body.segments.0.vtec.0.action": "NEW",
+    "body.segments.0.vtec.0.office": "KAMA"
+  },
+  "EFPWTOCN.txt": {
+    "family": "canadian_text_bulletin",
+    "header.cccc": "CWTO",
+    "header.ttaaii": "FPCN13"
+  },
+  "PCFFFTTG.txt": {
+    "family": "unsupported_wmo_bulletin",
+    "header.cccc": "NFTF",
+    "issues.0.code": "unsupported_wmo_bulletin"
+  },
+  "specialized/cwa/202603100229-KZLC-FAUS22-CWAZLC.txt": {
+    "family": "cwa_bulletin",
+    "artifact.data.number": 202,
+    "artifact.data.issue_time": "2026-03-10T02:30:00+00:00",
+    "artifact.data.expire_time": "2026-03-10T06:30:00+00:00",
+    "artifact.data.is_cancelled": false
+  },
+  "wmo/sigmet_bulletin/SIGA0A.txt": {
+    "family": "sigmet_bulletin",
+    "artifact.data.sections.0.geometry.points.0.0": 31,
+    "artifact.data.sections.0.geometry.points.0.1": -76,
+    "artifact.data.sections.0.geometry.points.2.0": 26.5
+  },
+  "wmo/sigmet_bulletin/SIGC.txt": {
+    "family": "sigmet_bulletin",
+    "artifact.data.sections.0.hazard": "TS",
+    "artifact.data.sections.0.valid_to": "1855Z",
+    "artifact.data.sections.0.states_raw": "AL MS LA AR"
+  },
+  "wmo/metar_collective/first.txt": {
+    "family": "metar_collective",
+    "artifact.data.reports.0.wind.direction_degrees": 100,
+    "artifact.data.reports.0.wind.speed_kt": 15,
+    "artifact.data.reports.0.weather.0": "TSGRRA",
+    "artifact.data.reports.1.wind.direction_degrees": 170,
+    "artifact.data.reports.1.wind.speed_kt": 27,
+    "artifact.data.reports.1.temperature_c": 19,
+    "artifact.data.reports.1.dewpoint_c": 16,
+    "artifact.data.reports.0.temperature_c": 25,
+    "artifact.data.reports.0.sky_conditions.0.height_ft_agl": 2200,
+    "artifact.data.reports.0.sky_conditions.0.modifier": "CB"
+  },
+  "specialized/pirep/PIREPS-PIREP.txt": {
+    "family": "pirep_bulletin",
+    "artifact.data.reports.0.flight_level_ft": 8000,
+    "artifact.data.reports.0.icing": "LGT MX 070-080",
+    "artifact.data.reports.2.turbulence": "SEV",
+    "artifact.data.reports.2.flight_level_ft": 16000,
+    "artifact.data.reports.3.flight_level_ft": 31000,
+    "artifact.data.reports.3.turbulence": "MOD"
+  },
+  "wmo/taf_bulletin/TAFDSM.txt": {
+    "family": "taf_bulletin",
+    "artifact.data.initial_conditions.wind.direction_degrees": 160,
+    "artifact.data.initial_conditions.wind.speed_kt": 14,
+    "artifact.data.initial_conditions.sky_conditions.0.cover": "OVC",
+    "artifact.data.initial_conditions.sky_conditions.0.height_ft_agl": 700,
+    "artifact.data.groups.2.valid_from": "010900",
+    "artifact.data.groups.2.conditions.visibility": "1/2SM",
+    "artifact.data.groups.2.conditions.weather.0": "FZFG"
+  },
+  "specialized/lsr/202603100015-KBMX-NWUS54-LSRBMX.txt": {
+    "family": "lsr_bulletin",
+    "artifact.data.reports.0.event_text": "Tstm Wnd Dmg",
+    "artifact.data.reports.0.latitude": 34.18,
+    "artifact.data.reports.0.longitude": -86.47,
+    "artifact.data.reports.0.valid": "2026-03-09T23:50:00+00:00",
+    "artifact.data.reports.0.county": "Blount",
+    "artifact.data.reports.0.state": "AL"
+  },
+  "specialized/mcd/MCD_MPD-SWOMCD.txt": {
+    "family": "mcd_bulletin",
+    "artifact.data.concerning": "SEVERE THUNDERSTORM WATCH 446",
+    "artifact.data.areas_affected": "PORTIONS OF NRN WI AND THE UPPER PENINSULA OF MI",
+    "artifact.data.discussion_number": 1525,
+    "artifact.data.polygon.points.0.0": 44.73,
+    "artifact.data.polygon.points.0.1": -87.86,
+    "artifact.data.polygon.points.4.0": 46.63,
+    "artifact.data.polygon.points.4.1": -89.62
+  },
+  "specialized/cf6/202603100030-PGUM-CXGM50-CF6GSN.txt": {
+    "family": "cf6_bulletin",
+    "artifact.data.rows.0.max_temp_f": 87,
+    "artifact.data.rows.0.min_temp_f": 77,
+    "artifact.data.rows.0.precip_inches.inches": 0.22,
+    "artifact.data.rows.0.gust_mph": 28
+  },
+  "specialized/cli/202603110100-KDMX-CXUS53-CLIDSM.txt": {
+    "family": "cli_bulletin",
+    "artifact.data.reports.0.temperature_maximum": 72,
+    "artifact.data.reports.0.temperature_minimum": 41,
+    "artifact.data.reports.0.precip_today_inches": 0.1,
+    "artifact.data.reports.0.average_wind_speed_mph": 12.5
+  },
+  "specialized/dsm/202603110415-KABQ-CXUS45-DSMCQC.txt": {
+    "family": "dsm_bulletin",
+    "artifact.data.summaries.0.station": "KCQC",
+    "artifact.data.summaries.0.max_temp_f": 63,
+    "artifact.data.summaries.0.min_temp_f": 40,
+    "artifact.data.summaries.0.max_temp_time": "2026-03-10T15:53:00+00:00"
+  },
+  "wmo/fd_bulletin/FD1US1.txt": {
+    "family": "fd_bulletin",
+    "artifact.data.forecasts.0.groups.0.altitude_hundreds_ft": 6000,
+    "artifact.data.forecasts.0.groups.0.wind_direction_degrees": 250,
+    "artifact.data.forecasts.0.groups.0.wind_speed_kt": 44,
+    "artifact.data.forecasts.0.groups.0.temperature_c": 15
+  },
+  "specialized/hml/202603100002-KMTR-SRUS56-HMLMTR.txt": {
+    "family": "hml_bulletin",
+    "artifact.data.documents.0.station_id": "AAMC1",
+    "artifact.data.documents.0.observed.primary_name": "Tide Height",
+    "artifact.data.documents.0.observed.rows.0.primary": 4.22,
+    "artifact.data.documents.0.observed.rows.0.valid": "2026-03-09T23:24:00-00:00"
+  },
+  "specialized/mos/202603100000-KWNO-FOUS46-METBCK.txt": {
+    "family": "mos_bulletin",
+    "artifact.data.sections.0.station": "KBCK",
+    "artifact.data.sections.0.forecasts.0.valid": "2026-03-10T06:00:00+00:00",
+    "artifact.data.sections.0.forecasts.0.values.TMP": "41",
+    "artifact.data.sections.0.forecasts.0.values.DPT": "35"
+  },
+  "generic/regional_weather_roundup/RWRALYNY.TXT": {
+    "family": "rwr_bulletin",
+    "artifact.data.sections.0.observations.0.station": "ALBANY",
+    "artifact.data.sections.0.observations.0.temperature_f": 33,
+    "artifact.data.sections.0.observations.0.dewpoint_f": 13,
+    "artifact.data.sections.0.observations.0.wind.gust_mph": 29
+  },
+  "generic/tabular_state_forecast/SFTLWXDC.TXT": {
+    "family": "sft_bulletin",
+    "artifact.data.sections.0.stations.0.forecasts.0.weather": "Shwrs",
+    "artifact.data.sections.0.stations.0.forecasts.0.low": 46,
+    "artifact.data.sections.0.stations.0.forecasts.0.high": 49,
+    "artifact.data.sections.0.stations.0.forecasts.0.precip_day_percent": 90
+  },
+  "specialized/shef/202610101008-KTOP-SRUS43-RRMTOP.txt": {
+    "family": "shef_bulletin",
+    "artifact.data.observations.0.station": "MRYK1",
+    "artifact.data.observations.0.value.value": 2.75,
+    "artifact.data.observations.0.units": "ft",
+    "artifact.data.observations.2.value.value": 10.3
+  },
+  "wmo/dcp_telemetry_bulletin/SXMS50.TXT": {
+    "family": "dcp_telemetry_bulletin",
+    "artifact.data.platform_id": "83786162 066025814",
+    "artifact.data.lines.1": "16.23",
+    "artifact.data.lines.6": "12.9"
+  },
+  "specialized/ero/ERO-RBG94E.txt": {
+    "family": "ero_bulletin",
+    "artifact.data.valid_from": "2021-07-13T21:56:00Z",
+    "artifact.data.valid_to": "2021-07-14T12:00:00Z",
+    "artifact.data.outlooks.0.threshold": "MRGL",
+    "artifact.data.outlooks.1.threshold": "SLGT"
+  },
+  "specialized/saw/SAW-SAW3.txt": {
+    "family": "saw_bulletin",
+    "artifact.data.watch_number": 503,
+    "artifact.data.watch_type": "severe_thunderstorm",
+    "artifact.data.polygon.0.lat": 42.97,
+    "artifact.data.polygon.0.lon": -102.52
+  },
+  "specialized/sel/SEL-SEL9.txt": {
+    "family": "sel_bulletin",
+    "artifact.data.watch_number": 169,
+    "artifact.data.watch_type": "severe_thunderstorm",
+    "body.ugc.0.expires": "2022-05-02T04:00:00Z",
+    "body.ugc.0.zones.TX.0.id": 0
+  },
+  "specialized/spc_outlook/SPCPTS-PTSDY1.txt": {
+    "family": "spc_outlook_bulletin",
+    "artifact.data.days.0.valid_from": "2014-05-06T13:00:00Z",
+    "artifact.data.days.0.outlooks.0.threshold": "0.05",
+    "artifact.data.days.0.outlooks.0.polygons.0.points.0.0": 41.42,
+    "artifact.data.days.0.outlooks.0.polygons.0.points.0.1": -90.62
+  },
+  "specialized/wwp/WWP-WWP9.txt": {
+    "family": "wwp_bulletin",
+    "artifact.data.watch_number": 159,
+    "artifact.data.watch_type": "tornado",
+    "artifact.data.max_hail_inches": 5,
+    "artifact.data.max_tops_feet": 60000,
+    "artifact.data.prob_combined_hail_wind_6_or_more": 90
+  },
+  "wmo/canadian_severe_thunderstorm_warning_bulletin/SVRW11CN.txt": {
+    "family": "canadian_severe_thunderstorm_warning_bulletin",
+    "header.ttaaii": "WUCN11",
+    "header.cccc": "CWWG",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_special_weather_statement/SPSWULCN.txt": {
+    "family": "canadian_special_weather_statement",
+    "header.ttaaii": "WOCN10",
+    "header.cccc": "CWUL",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_storm_summary/SUMN31CN.txt": {
+    "family": "canadian_storm_summary",
+    "header.ttaaii": "WWCN31",
+    "header.cccc": "CWHX",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_tornado_warning_bulletin/TORW11CN.txt": {
+    "family": "canadian_tornado_warning_bulletin",
+    "header.ttaaii": "WFCN11",
+    "header.cccc": "CWTO",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_tropical_cyclone_public_information/SPSN31CN.txt": {
+    "family": "canadian_tropical_cyclone_public_information",
+    "header.ttaaii": "WOCN31",
+    "header.cccc": "CWHX",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_tropical_cyclone_technical_discussion/HADN31CN.txt": {
+    "family": "canadian_tropical_cyclone_technical_discussion",
+    "header.ttaaii": "FXCN31",
+    "header.cccc": "CWHX",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_tropical_cyclone_watch_warning_bulletin/HAFN31CN.txt": {
+    "family": "canadian_tropical_cyclone_watch_warning_bulletin",
+    "header.ttaaii": "WTCN31",
+    "header.cccc": "CWHX",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/canadian_volcanic_ash_bulletin/ASHN01US.txt": {
+    "family": "canadian_volcanic_ash_bulletin",
+    "header.ttaaii": "FVCN01",
+    "header.cccc": "CWAO",
+    "header.ddhhmm": "090100"
+  },
+  "wmo/sigmet_bulletin/WVID21.TXT": {
+    "family": "international_sigmet_bulletin",
+    "header.cccc": "WAAA",
+    "issues.0.code": "unsupported_international_sigmet_bulletin"
+  },
+  "AAGABA.txt": {
+    "family": "aag_bulletin",
+    "artifact.data.station": "PABA",
+    "artifact.data.periods.0.ceiling": "1500 feet AGL",
+    "artifact.data.issued": "1645 UTC 29 Dec 2027",
+    "issues.0.code": "aag_temporal_conflict"
+  },
+  "HRRBOU.txt": {
+    "family": "hrr_bulletin",
+    "artifact.data.stations.0.elevation_ft": 5431,
+    "artifact.data.stations.0.fahrenheit.air": 35.1,
+    "artifact.data.stations.0.celsius.dew_point": -12.2
+  },
+  "VFTARX.txt": {
+    "family": "vft_bulletin",
+    "artifact.data.records.0.station": "KRST",
+    "artifact.data.records.0.verification_value": "006",
+    "artifact.data.records.4.amendment": "AAB"
+  },
+  "NTXX98.txt": {
+    "family": "wmo_test_message",
+    "header.cccc": "PHEB",
+    "header.ddhhmm": "291734"
+  },
+  "AHONT1-KBIX.202402082004.txt": {
+    "family": "hurricane_recon_bulletin",
+    "artifact.data.observations.0.latitude": 32.75,
+    "artifact.data.observations.0.wind_direction_degrees": 241,
+    "artifact.data.observations.0.wind_speed_kt": 120,
+    "artifact.data.observations.0.temperature_c": -34.5
+  },
+  "RRMJAX.txt": {
+    "family": "empty_hydrologic_report",
+    "header.afos": "RRMJAX",
+    "header.ddhhmm": "291658"
+  },
+  "RRMSEW.txt": {
+    "family": "rainfall_bulletin",
+    "artifact.data.stations.1.station": "Bellingham",
+    "artifact.data.stations.1.totals.2": "trace",
+    "artifact.data.stations.1.totals.3.measured": 0.07
+  },
+  "RRMEWX.txt": {
+    "family": "local_observations_bulletin",
+    "artifact.data.sections.0.rows.0.temperature": 19,
+    "artifact.data.sections.0.rows.0.hourly_precipitation": 0,
+    "artifact.data.sections.0.rows.0.station": "MILLS 6W"
+  }
+}

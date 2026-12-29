@@ -13,6 +13,7 @@ mod files;
 mod incident_streams;
 mod metrics;
 mod situation;
+mod viewer;
 
 fn build_state(
     max_clients: usize,
