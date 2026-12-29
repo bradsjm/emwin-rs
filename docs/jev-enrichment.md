@@ -36,7 +36,7 @@ Requests also include shared interpretation rules, examples and question definit
 
 LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. The worker asks two independent road questions in the same request. The first checks for an actual road impact. The second identifies the condition. Both must reach 0.90 for a road label. The displayed score is the condition confidence.
 
-A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. When the condition is uncertain, the archive retains the separate `road_impact` answer for evaluation. The API does not expose this answer as a label.
+A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. The archive retains the separate `road_impact` answer for evaluation, even when the condition is uncertain. The API does not expose this answer as an LSR label.
 
 The revised LSR and flash flood question packs keep their existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
@@ -48,7 +48,7 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation produces `unknown`, not an omission. Missing and unknown results break comparison continuity. For flash floods, the worker distinguishes rainfall, predicted hazards and observed water. Floodwater still on roads supports a current finding even after the rain stops. A crossing needs direct evidence of flooding at that site. Instructions to climb to safety apply to the people addressed, including those who encounter floodwater.
+The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation produces `unknown`, not an omission. Missing and unknown results break comparison continuity. For flash floods, the worker distinguishes rainfall, predicted hazards and observed water. Floodwater still on roads supports an affirmed `flooding` finding even after the rain stops. A `flooded_crossings` finding requires direct evidence of flooding at that site. Immediate instructions to climb to safety count as `higher_ground`, including directions for people who encounter floodwater.
 
 ## Inspect a trial
 

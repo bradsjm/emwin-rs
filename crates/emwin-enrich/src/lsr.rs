@@ -277,6 +277,9 @@ pub(crate) mod tests {
             (0.899, 0.99, "closed", "unknown", "unknown"),
             (0.10, 0.99, "water", "negative", "unknown"),
             (0.99, 0.99, "none", "affirmed", "unknown"),
+            (0.99, 0.99, "location_only", "affirmed", "unknown"),
+            (0.50, 0.99, "none", "unknown", "unknown"),
+            (0.50, 0.99, "location_only", "unknown", "unknown"),
             (0.10, 0.90, "location_only", "negative", "location_only"),
             (0.99, 0.99, "unclear", "affirmed", "unknown"),
         ] {

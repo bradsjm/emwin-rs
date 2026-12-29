@@ -182,6 +182,9 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
             Mock::given(method("POST"))
                 .respond_with(move |req: &Request| {
                     let body: Value = req.body_json().unwrap();
+                    if profile != "ff-w-v1" {
+                        assert_eq!(body["state"]["rules"], RULES);
+                    }
                     let mut answers = json!({});
                     for (topic, q) in body["questions"].as_object().unwrap() {
                         let id = match (
