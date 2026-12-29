@@ -552,6 +552,33 @@ async fn queue_evicts_oldest_request_when_full() {
 }
 
 #[tokio::test]
+async fn lost_commit_is_unconfirmed_and_not_retried() {
+    struct Lost;
+    impl MetadataSink<String> for Lost {
+        fn persist<'a>(&'a self, _: PersistedRequest<String>) -> BoxFuture<'a, PersistResult<()>> {
+            Box::pin(async {
+                Err(PersistError::from_commit(sqlx::Error::Io(
+                    std::io::ErrorKind::BrokenPipe.into(),
+                )))
+            })
+        }
+    }
+    let runtime =
+        PersistenceRuntime::spawn(PersistenceConfig::new(1), RecordingWriter::default(), Lost);
+    assert!(runtime.producer().enqueue(request("unknown")).accepted);
+    let stats = runtime.shutdown().await.unwrap();
+    assert_eq!(
+        (
+            stats.failed_total,
+            stats.unconfirmed_commit_total,
+            stats.retry_exhausted_total
+        ),
+        (1, 1, 0)
+    );
+    assert!(stats.last_persisted_at.is_none());
+}
+
+#[tokio::test]
 async fn writer_failure_does_not_persist_metadata() {
     let sink = RecordingSink::default();
     let persisted = Arc::clone(&sink.persisted);
@@ -960,6 +987,7 @@ async fn shutdown_drains_queued_requests_in_fifo_order_and_seals_admission() {
     assert_eq!(stats.queue_len, 0);
     assert_eq!(stats.persisted_total, 3);
     assert_eq!(stats.failed_total, 0);
+    assert_eq!(stats.rejected_total, 1);
     assert_eq!(stats.evicted_total, 0);
     assert_eq!(
         writes

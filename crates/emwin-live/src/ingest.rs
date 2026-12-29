@@ -123,23 +123,19 @@ fn handle_ingest_event(
                 state.data_blocks_total.fetch_add(1, Ordering::Relaxed);
             }
 
-            let filename = product.filename.clone();
+            // Report the discarded product rather than its replacement.
             let result = state.product_processor.enqueue(ProductWorkItem::new(
                 product.filename,
                 product.data,
                 product.source_timestamp_utc,
                 product.origin,
             ));
-            if let Some(evicted_oldest_filename) = result.evicted_oldest_filename {
-                tracing::warn!(
-                    evicted_filename = %evicted_oldest_filename,
-                    queued_filename = %filename,
-                    queue_len = result.queue_len,
-                    "product processing queue evicted oldest product"
-                );
-            }
-            if !result.accepted {
-                tracing::warn!(filename = %filename, "product processing queue closed");
+            if let Some(item) = result.discarded {
+                item.log_discard(if result.accepted {
+                    "queue full"
+                } else {
+                    "queue closed"
+                });
             }
         }
         Ok(IngestEvent::Warning(warning)) => match warning {

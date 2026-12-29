@@ -128,6 +128,10 @@ impl<M: Send + 'static> MetadataSink<M> for NoopMetadataSink {
 /// Snapshot of the runtime queue and outcome counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PersistenceStats {
+    /// Requests refused because admission was closed.
+    pub rejected_total: u64,
+    /// Failures where the commit outcome is unknown.
+    pub unconfirmed_commit_total: u64,
     /// Last confirmed write on this process clock.
     pub last_persisted_at: Option<std::time::Instant>,
     /// Number of requests currently waiting in the queue.

@@ -79,6 +79,14 @@ where
             }
             PersistOutcome::Failed(request_key, context, err) => {
                 let mut guard = lock_unpoisoned(&producer.shared.state);
+                // A lost response is a failure to confirm, not proof of loss.
+                let outcome = if err.is_unconfirmed_commit() {
+                    guard.stats.unconfirmed_commit_total =
+                        guard.stats.unconfirmed_commit_total.saturating_add(1);
+                    "unconfirmed"
+                } else {
+                    "discarded"
+                };
                 guard.stats.failed_total = guard.stats.failed_total.saturating_add(1);
                 warn!(
                     request_key = %request_key,
@@ -86,7 +94,7 @@ where
                     backend = context.backend,
                     target = %context.target,
                     error = %err,
-                    "persistence request failed"
+                    outcome, "persistence request failed; not retrying"
                 );
             }
         }

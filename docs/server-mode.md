@@ -134,6 +134,16 @@ Ctrl-C and Unix SIGTERM start shutdown. After product processing stops, the serv
 
 If the worker times out, check the logs for pending requests and writes in progress. A pending request did not start. An interrupted write can leave an object without metadata or a committed transaction without confirmation. Check the archive by filename and source timestamp. For Weather Wire, also check the message ID if present. Distinct IDs identify different products even within the same second. QBT products and Weather Wire messages without a message ID use only the filename and source timestamp. Verify the stored payload before you resubmit missing products from a retained source. Do not delete an object because a write timed out. An exact replay does not emit another incident change. Within one archive, the same rule and product revision share a delivery key.
 
+### Loss accounting
+
+`GET /v1/metrics` counts queue outcomes since server startup, not unique missing products. It does not query PostgreSQL. A crash can leave unobserved losses, and no automatic recovery exists.
+
+- Track processing losses separately: `processing_evicted_total`, `processing_rejected_total`, and `processing_failed_total`.
+- When persistence is enabled, track persistence losses separately: `persistence_evicted_total`, `persistence_rejected_total`, `persistence_retry_exhausted_total`, `persistence_unconfirmed_commit_total`, and other failures (`persistence_failed_total` minus `persistence_unconfirmed_commit_total`).
+- Do not add `persistence_stale_dropped_total` to `persistence_retry_exhausted_total`; both count the same retry-exhaustion outcome.
+- Keep receiver `event_queue_drop_total` and SSE client stream warnings separate from product processing and persistence losses.
+- On shutdown timeout, inspect the server logs to distinguish pending requests that did not start from uncertain in-flight writes.
+
 ## Situation queries
 
 These read-only routes require archive metadata and use the same bearer token as other `/v1` routes. Use RFC 3339 timestamps. The default cutoff is now. An activity window excludes its start and includes its end. Supply all four coordinates for a bounding box: `min_lat`, `max_lat`, `min_lon` and `max_lon`. Each minimum must be less than its maximum.

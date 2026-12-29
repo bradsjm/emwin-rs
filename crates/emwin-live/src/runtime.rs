@@ -285,6 +285,8 @@ impl LiveRuntime {
                 queue_capacity: stats.queue_capacity,
                 enqueued_total: stats.enqueued_total,
                 evicted_total: stats.evicted_total,
+                rejected_total: stats.rejected_total,
+                unconfirmed_commit_total: stats.unconfirmed_commit_total,
                 persisted_total: stats.persisted_total,
                 failed_total: stats.failed_total,
                 retry_exhausted_total: stats.retry_exhausted_total,

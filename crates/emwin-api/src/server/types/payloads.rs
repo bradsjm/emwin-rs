@@ -120,8 +120,10 @@ impl Serialize for MetricsPayload {
             ));
         };
 
-        let processing_field_count = 6;
-        let persistence_field_count = usize::from(self.persistence.is_some()) * 8;
+        // Include closed admission in processing outcomes.
+        let processing_field_count = 7;
+        // Omit storage counters when there is no producer.
+        let persistence_field_count = usize::from(self.persistence.is_some()) * 10;
         // Extraction totals and the bounded per-family map occupy two output fields.
         let extraction_field_count = 2;
         let archive_field_count = 4 + usize::from(self.archive.last_error.is_some());
@@ -143,6 +145,7 @@ impl Serialize for MetricsPayload {
             "processing_completed_total",
             &self.processing.completed_total,
         )?;
+        map.serialize_entry("processing_rejected_total", &self.processing.rejected_total)?;
         map.serialize_entry("processing_failed_total", &self.processing.failed_total)?;
         if let Some(persistence) = self.persistence {
             map.serialize_entry("persistence_queue_len", &persistence.queue_len)?;
@@ -150,6 +153,11 @@ impl Serialize for MetricsPayload {
             map.serialize_entry("persistence_enqueued_total", &persistence.enqueued_total)?;
             map.serialize_entry("persistence_evicted_total", &persistence.evicted_total)?;
             map.serialize_entry("persistence_persisted_total", &persistence.persisted_total)?;
+            map.serialize_entry("persistence_rejected_total", &persistence.rejected_total)?;
+            map.serialize_entry(
+                "persistence_unconfirmed_commit_total",
+                &persistence.unconfirmed_commit_total,
+            )?;
             map.serialize_entry("persistence_failed_total", &persistence.failed_total)?;
             map.serialize_entry(
                 "persistence_retry_exhausted_total",

@@ -87,6 +87,10 @@ pub enum LiveEventKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct PersistenceStats {
+    /// Requests refused because admission was closed.
+    pub rejected_total: u64,
+    /// Failures where the commit outcome is unknown.
+    pub unconfirmed_commit_total: u64,
     pub queue_len: usize,
     pub queue_capacity: usize,
     pub enqueued_total: u64,
@@ -99,6 +103,8 @@ pub struct PersistenceStats {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct ProcessingStats {
+    /// Requests refused because admission was closed.
+    pub rejected_total: u64,
     pub queue_len: usize,
     pub queue_capacity: usize,
     pub enqueued_total: u64,

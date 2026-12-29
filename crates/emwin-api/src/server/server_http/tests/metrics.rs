@@ -81,6 +81,9 @@ async fn metrics_endpoint_includes_persistence_fields_when_enabled() {
         value.get("persistence_queue_len"),
         Some(&serde_json::json!(1))
     );
+    assert_eq!(value["persistence_rejected_total"], 0);
+    assert_eq!(value["persistence_unconfirmed_commit_total"], 0);
+    assert_eq!(value["processing_rejected_total"], 0);
     assert_eq!(
         value.get("persistence_queue_capacity"),
         Some(&serde_json::json!(4))

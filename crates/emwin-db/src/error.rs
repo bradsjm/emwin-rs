@@ -87,6 +87,11 @@ impl PersistError {
         }
     }
 
+    /// Identify transport errors after a commit without a confirmed response.
+    pub(crate) fn is_unconfirmed_commit(&self) -> bool {
+        matches!(self,Self::Sqlx(sqlx::Error::Io(err)) if err.get_ref().is_some_and(|e|e.is::<UnconfirmedCommit>()))
+    }
+
     /// Returns true when the operation should be retried after a backoff delay.
     pub fn is_retryable(&self) -> bool {
         match self {
@@ -103,12 +108,7 @@ impl PersistError {
                     | ErrorKind::UnexpectedEof
                     | ErrorKind::StorageFull
             ),
-            Self::Sqlx(sqlx::Error::Io(err))
-                if err.get_ref().is_some_and(|e| e.is::<UnconfirmedCommit>()) =>
-            {
-                false
-            }
-            Self::Sqlx(_) => self.should_reset_postgres_pool(),
+            Self::Sqlx(_) => !self.is_unconfirmed_commit() && self.should_reset_postgres_pool(),
             Self::ObjectStore { retryable, .. } => *retryable,
             Self::Join(_)
             | Self::Json(_)

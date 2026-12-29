@@ -50,10 +50,13 @@ struct ProductQueueState {
     pending: VecDeque<ProductWorkItem>,
     /// Last successful completion, never an admission.
     last_processed_at: Option<std::time::Instant>,
+    /// Admissions refused during shutdown.
+    rejected_total: u64,
     closed: bool,
 }
 
-#[derive(Debug)]
+/// A cheap shared payload and its original source identity.
+#[derive(Debug, Clone)]
 pub(crate) struct ProductWorkItem {
     filename: String,
     data: Bytes,
@@ -72,8 +75,8 @@ struct ProcessedProduct {
 #[derive(Debug)]
 pub(crate) struct ProductEnqueueResult {
     pub(crate) accepted: bool,
-    pub(crate) evicted_oldest_filename: Option<String>,
-    pub(crate) queue_len: usize,
+    /// Original request discarded on overflow or rejection.
+    pub(crate) discarded: Option<ProductWorkItem>,
 }
 
 impl ProductProcessorRuntime {
@@ -113,6 +116,7 @@ impl ProductProcessorProducer {
             shared: Arc::new(SharedProductQueue {
                 state: Mutex::new(ProductQueueState {
                     pending: VecDeque::with_capacity(capacity.max(1)),
+                    rejected_total: 0,
                     closed: false,
                     last_processed_at: None,
                 }),
@@ -136,16 +140,17 @@ impl ProductProcessorProducer {
     pub(crate) fn enqueue(&self, item: ProductWorkItem) -> ProductEnqueueResult {
         let mut guard = lock_unpoisoned(&self.shared.state);
         if guard.closed {
+            guard.rejected_total = guard.rejected_total.saturating_add(1);
             return ProductEnqueueResult {
                 accepted: false,
-                evicted_oldest_filename: None,
-                queue_len: guard.pending.len(),
+                discarded: Some(item),
             };
         }
 
-        let evicted_oldest_filename = if guard.pending.len() == self.shared.capacity {
+        // Return the discarded identity without copying queued payloads.
+        let discarded = if guard.pending.len() == self.shared.capacity {
             self.shared.evicted_total.fetch_add(1, Ordering::Relaxed);
-            guard.pending.pop_front().map(|item| item.filename)
+            guard.pending.pop_front()
         } else {
             self.shared.available.add_permits(1);
             None
@@ -156,14 +161,14 @@ impl ProductProcessorProducer {
 
         ProductEnqueueResult {
             accepted: true,
-            evicted_oldest_filename,
-            queue_len: guard.pending.len(),
+            discarded,
         }
     }
 
     pub(crate) fn stats_snapshot(&self) -> ProcessingStats {
         let guard = lock_unpoisoned(&self.shared.state);
         ProcessingStats {
+            rejected_total: guard.rejected_total,
             queue_len: guard.pending.len(),
             queue_capacity: self.shared.capacity,
             enqueued_total: self.shared.enqueued_total.load(Ordering::Relaxed),
@@ -208,6 +213,16 @@ impl ProductProcessorProducer {
 }
 
 impl ProductWorkItem {
+    /// Report source identity without recording bulletin contents.
+    pub(crate) fn log_discard(&self, error: impl std::fmt::Display) {
+        // Only Weather Wire supplies a message identifier.
+        let message_id = match &self.origin {
+            ProductOrigin::WxWire { message_id, .. } => Some(message_id.as_str()),
+            _ => None,
+        };
+        tracing::warn!(filename=%self.filename,source_timestamp_utc=?self.source_timestamp_utc,message_id,error=%error,"product processing discarded product");
+    }
+
     pub(crate) fn new(
         filename: String,
         data: Bytes,
@@ -250,7 +265,8 @@ async fn run_product_processor(
             continue;
         };
 
-        match process_product(item, post_process_archives, persistence.is_some()).await {
+        // Retain the original identity until the blocking job finishes.
+        match process_product(item.clone(), post_process_archives, persistence.is_some()).await {
             Ok(processed) => {
                 let completed_at = SystemTime::now();
                 // Record derived quality before metadata moves into the retained cache.
@@ -274,17 +290,18 @@ async fn run_product_processor(
                 if let (Some(persistence), Some(request)) =
                     (&persistence, processed.persist_request)
                 {
+                    // Retain the key in case the producer is closed.
+                    let request_key = request.request_key.clone();
                     let result = persistence.enqueue(request);
                     if let Some(evicted_oldest_key) = result.evicted_oldest_key {
                         tracing::warn!(
-                            evicted_request = %evicted_oldest_key,
-                            queued_request = %processed.filename,
+                            request_key = %evicted_oldest_key,
                             queue_len = result.queue_len,
                             "persistence queue evicted oldest request"
                         );
                     }
                     if !result.accepted {
-                        tracing::warn!(filename = %processed.filename, "persistence queue closed");
+                        tracing::warn!(%request_key, "persistence queue closed; discarded request");
                     }
                 }
                 publish(
@@ -302,7 +319,7 @@ async fn run_product_processor(
             }
             Err(err) => {
                 producer.note_failed();
-                tracing::warn!(error = %err, "product processing failed");
+                item.log_discard(err);
             }
         }
     }
@@ -317,14 +334,7 @@ async fn process_product(
 ) -> LiveResult<ProcessedProduct> {
     tokio::task::spawn_blocking(move || {
         let delivered = post_process_archive(post_process_archives, &item.filename, &item.data)
-            .map_err(|err| {
-                tracing::warn!(
-                    archive_filename = %item.filename,
-                    error = %err,
-                    "Corrupt Zip File Received"
-                );
-                LiveError::runtime(err.to_string())
-            })?;
+            .map_err(|err| LiveError::runtime(err.to_string()))?;
         let timestamp_utc = item
             .source_timestamp_utc
             .duration_since(SystemTime::UNIX_EPOCH)
@@ -369,16 +379,34 @@ mod tests {
 
     #[test]
     fn product_queue_evicts_oldest_when_full() {
-        let producer = ProductProcessorProducer::new(2);
+        let producer = ProductProcessorProducer::new(1);
         assert!(producer.enqueue(item("one")).accepted);
-        assert!(producer.enqueue(item("two")).accepted);
         let result = producer.enqueue(item("three"));
 
-        assert_eq!(result.evicted_oldest_filename.as_deref(), Some("one"));
+        assert_eq!(
+            result.discarded.as_ref().map(|i| i.filename.as_str()),
+            Some("one")
+        );
         let stats = producer.stats_snapshot();
-        assert_eq!(stats.queue_len, 2);
-        assert_eq!(stats.enqueued_total, 3);
+        assert_eq!(stats.queue_len, 1);
+        assert_eq!(stats.enqueued_total, 2);
         assert_eq!(stats.evicted_total, 1);
+        producer.close();
+        let late = producer.enqueue(item("late"));
+        assert!(!late.accepted);
+        assert_eq!(late.discarded.unwrap().filename, "late");
+        assert_eq!(producer.stats_snapshot().rejected_total, 1);
+    }
+
+    #[tokio::test]
+    async fn corrupt_archive_is_counted_once() {
+        let producer = ProductProcessorProducer::new(1);
+        let state = AppState::new(None, producer.clone(), None, true, 16, 60);
+        let (_tx, rx) = watch::channel(false);
+        let runtime = ProductProcessorRuntime::spawn(producer.clone(), state, true, None, rx);
+        assert!(producer.enqueue(text_item("broken.zip")).accepted);
+        runtime.shutdown().await.unwrap();
+        assert_eq!(producer.stats_snapshot().failed_total, 1);
     }
 
     #[tokio::test]

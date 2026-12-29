@@ -45,6 +45,7 @@ impl<M> PersistenceProducer<M> {
     pub fn enqueue(&self, request: PersistRequest<M>) -> EnqueueResult {
         let mut guard = lock_unpoisoned(&self.shared.state);
         if guard.closed {
+            guard.stats.rejected_total = guard.stats.rejected_total.saturating_add(1);
             return EnqueueResult {
                 accepted: false,
                 evicted_oldest_key: None,
