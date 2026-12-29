@@ -97,30 +97,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
-    runs-on: ${{ matrix.runner }}
-    container: ${{ matrix.container && matrix.container.image || null }}
+    # Keep the existing Linux binary's glibc baseline and restrict scheduling to Linux.
+    runs-on: ubuntu-22.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       BUILD_MANIFEST_NAME: target/distrib/${{ join(matrix.targets, '-') }}-dist-manifest.json
     steps:
-      - name: Enable Windows long paths
-        if: ${{ startsWith(matrix.runner, 'windows') }}
-        shell: bash
-        run: |
-          git config --global core.longpaths true
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
           submodules: recursive
-      - name: Install Rust if needed in container
-        if: ${{ matrix.container }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v cargo >/dev/null 2>&1; then
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          fi
       - name: Install dist
         run: ${{ matrix.install_dist.run }}
       - name: Fetch local artifacts
@@ -129,9 +115,6 @@ jobs:
           pattern: artifacts-*
           path: target/distrib/
           merge-multiple: true
-      - name: Install dependencies
-        run: |
-          ${{ matrix.packages_install }}
       - name: Build artifacts
         run: |
           dist build "${{ needs.plan.outputs.tag-flag }}" --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json

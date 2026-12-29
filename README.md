@@ -8,7 +8,7 @@ Use [Stormscope](web/README.md) to view active incidents, inspect weather produc
 
 ## Install
 
-Install latest release via script:
+On x86-64 Linux (glibc), install the latest CLI release with the shell installer:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/bradsjm/emwin-rs/releases/latest/download/emwin-cli-installer.sh | sh
