@@ -99,6 +99,7 @@ pub(super) fn build_router(state: Arc<AppState>, cors: tower_http::cors::CorsLay
             "/alerting/rules/{id}/events",
             get(alerting::list_rule_events_handler),
         )
+        .route("/alerting/status", get(alerting::alert_status_handler))
         .route(
             "/alerting/deliveries",
             get(alerting::list_deliveries_handler),

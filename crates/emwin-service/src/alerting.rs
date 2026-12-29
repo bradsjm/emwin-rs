@@ -3,6 +3,31 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Aggregate worker activity without event or destination details.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct AlertStatus {
+    /// Latest worker poll start.
+    pub last_poll_at: Option<DateTime<Utc>>,
+    /// Sources awaiting completion.
+    pub pending_sources: i64,
+    /// Creation time of the oldest pending source.
+    pub oldest_pending_source_at: Option<DateTime<Utc>>,
+    /// Deliveries awaiting dispatch.
+    pub pending: i64,
+    /// Claimed deliveries.
+    pub in_progress: i64,
+    /// Deliveries awaiting retry.
+    pub retry_pending: i64,
+    /// Creation time of the oldest unfinished delivery.
+    pub oldest_pending_delivery_at: Option<DateTime<Utc>>,
+    /// Deliveries confirmed in the last day.
+    pub delivered_24h: i64,
+    /// Deliveries that failed in the last day.
+    pub failed_24h: i64,
+    /// Deliveries suppressed in the last day.
+    pub suppressed_24h: i64,
+}
+
 /// Durable alert source kinds accepted by the alerting subsystem.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

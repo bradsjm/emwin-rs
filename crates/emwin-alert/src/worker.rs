@@ -204,12 +204,22 @@ pub async fn run_worker(
     let stats = AlertWorkerStats::default();
     let mut last_stats_log_at = Instant::now();
 
+    // Report the first poll immediately and throttle even failed reports.
+    let mut next_report = Instant::now();
     log_worker_started(&config);
 
     loop {
         tokio::select! {
             _ = shutdown_rx.changed() => break,
-            result = run_once(&sink, &config, &client, &stats) => {
+            result = async {
+                if Instant::now()>=next_report {
+                    next_report=Instant::now()+Duration::from_secs(30);
+                    if let Err(error)=sink.record_alert_poll().await{
+                        tracing::warn!(%error,"could not record alert worker poll; continuing queue processing");
+                    }
+                }
+                run_once(&sink,&config,&client,&stats).await
+            } => {
                 if let Err(err) = result {
                     tracing::warn!(error = %err, "alert worker iteration failed");
                 }

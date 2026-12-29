@@ -432,6 +432,28 @@ pub(super) async fn list_rule_events_handler(
     Ok(Json(AlertRuleEventsResponse { items }))
 }
 
+/// Report aggregate worker progress without exposing notifications or destinations.
+#[utoipa::path(
+    get,
+    path = "/v1/alerting/status",
+    tag = "alerting",
+    security(("bearer_auth" = [])),
+    responses(
+        (status = 200, description = "Worker polls, queue ages and delivery counts.", body = emwin_service::AlertStatus),
+        (status = 401, description = "Missing or invalid bearer token.", body = String),
+        (status = 503, description = "Alerting persistence is not configured.", body = String)
+    )
+)]
+pub(super) async fn alert_status_handler(
+    State(state): State<Arc<AppState>>,
+) -> Result<Json<emwin_service::AlertStatus>, (StatusCode, String)> {
+    alert_store(&state)?
+        .alert_status()
+        .await
+        .map(Json)
+        .map_err(map_alert_error)
+}
+
 #[utoipa::path(
     get,
     path = "/v1/alerting/deliveries",

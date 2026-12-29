@@ -41,6 +41,51 @@ pub struct AlertContactPointRecord {
 }
 
 impl PostgresMetadataSink {
+    /// Record a poll without allowing concurrent workers to move time backwards.
+    pub async fn record_alert_poll(&self) -> PersistResult<()> {
+        // A single row records activity for the entire queue.
+        let pool = self.ensure_pool().await?;
+        sqlx::query("INSERT INTO alerting.worker_status(singleton,last_poll_at) VALUES (TRUE,statement_timestamp())
+            ON CONFLICT(singleton) DO UPDATE SET last_poll_at=GREATEST(worker_status.last_poll_at,EXCLUDED.last_poll_at)")
+            .execute(&pool).await?;
+        Ok(())
+    }
+
+    /// Read queue ages and terminal outcomes from one database snapshot.
+    pub async fn alert_status(&self) -> PersistResult<emwin_service::AlertStatus> {
+        // Keep this aggregate off the feed health path.
+        let pool = self.ensure_pool().await?;
+        // Aggregate each queue separately to avoid multiplying counts.
+        let row=sqlx::query(
+            "SELECT (SELECT last_poll_at FROM alerting.worker_status) AS last_poll_at, sources.*, deliveries.*
+             FROM (SELECT count(*) AS pending_sources, min(created_at) AS oldest_pending_source_at
+                   FROM alerting.source_events WHERE processed_at IS NULL) sources
+             CROSS JOIN (
+                SELECT count(*) FILTER (WHERE status='pending') AS pending,
+                       count(*) FILTER (WHERE status='in_progress') AS in_progress,
+                       count(*) FILTER (WHERE status='retry_pending') AS retry_pending,
+                       min(created_at) FILTER (WHERE status IN ('pending','in_progress','retry_pending')) AS oldest_pending_delivery_at,
+                       count(*) FILTER (WHERE status='delivered') AS delivered_24h,
+                       count(*) FILTER (WHERE status='failed') AS failed_24h,
+                       count(*) FILTER (WHERE status='suppressed') AS suppressed_24h
+                FROM alerting.delivery_attempts
+                WHERE status IN ('pending','in_progress','retry_pending') OR updated_at >= statement_timestamp()-interval '24 hours'
+             ) deliveries"
+        ).fetch_one(&pool).await?;
+        Ok(emwin_service::AlertStatus {
+            last_poll_at: row.get("last_poll_at"),
+            pending_sources: row.get("pending_sources"),
+            oldest_pending_source_at: row.get("oldest_pending_source_at"),
+            pending: row.get("pending"),
+            in_progress: row.get("in_progress"),
+            retry_pending: row.get("retry_pending"),
+            oldest_pending_delivery_at: row.get("oldest_pending_delivery_at"),
+            delivered_24h: row.get("delivered_24h"),
+            failed_24h: row.get("failed_24h"),
+            suppressed_24h: row.get("suppressed_24h"),
+        })
+    }
+
     pub async fn list_alert_contact_points(&self) -> PersistResult<Vec<AlertContactPoint>> {
         let pool = self.ensure_pool().await?;
         let rows = sqlx::query(

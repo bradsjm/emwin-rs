@@ -32,6 +32,14 @@ async fn request(
 }
 
 #[tokio::test]
+async fn status_requires_authorization_and_postgres() {
+    let public = build_router(super::test_state(10), None).unwrap();
+    request(&public, "GET", "status", &Value::Null, 503).await;
+    let secure = build_router(super::test_state_with_auth(10, "test"), None).unwrap();
+    request(&secure, "GET", "status", &Value::Null, 401).await;
+}
+
+#[tokio::test]
 async fn validate_writes_and_page_historical_simulations() {
     let Ok(url) = std::env::var("EMWIN_PG_TEST_DATABASE_URL") else {
         return;
@@ -50,6 +58,22 @@ async fn validate_writes_and_page_historical_simulations() {
         None,
     )
     .unwrap();
+    let status = request(&app, "GET", "status", &Value::Null, 200).await;
+    assert_eq!(status.as_object().unwrap().len(), 10);
+    for key in [
+        "last_poll_at",
+        "pending_sources",
+        "oldest_pending_source_at",
+        "pending",
+        "in_progress",
+        "retry_pending",
+        "oldest_pending_delivery_at",
+        "delivered_24h",
+        "failed_24h",
+        "suppressed_24h",
+    ] {
+        assert!(status.get(key).is_some());
+    }
     let mut rule = json!({"name":"api-test-pages","enabled":false,"criteria":{"source_kind":"incident_change","office":"KOAX","etn":"9012"},"template":{"title":"{{ rule_name }}","body":"ok"},"targets":[],"trigger_policy":{"cooldown_secs":0}});
     let saved = request(&app, "POST", "rules", &rule, 200).await;
     assert_eq!(saved["trigger_policy"]["max_age_secs"], 900);

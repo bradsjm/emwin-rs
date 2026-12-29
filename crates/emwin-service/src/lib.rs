@@ -12,7 +12,8 @@ pub use alerting::{
     AlertContactPointInput, AlertContactPointKind, AlertDeliveryAttempt, AlertDeliveryStatus,
     AlertEvent, AlertMatchCriteria, AlertRule, AlertRuleInput, AlertRuleTarget, AlertSilence,
     AlertSilenceInput, AlertSimulationRequest, AlertSimulationResult, AlertSimulationSample,
-    AlertSourceEvent, AlertSourceKind, AlertTemplate, AlertTriggerPolicy, IncidentFilterInput,
+    AlertSourceEvent, AlertSourceKind, AlertStatus, AlertTemplate, AlertTriggerPolicy,
+    IncidentFilterInput,
 };
 pub use archive::{
     AggregateCompleteness, ArchiveFilterInput, ArchiveQueryService, ArchivedFeature, ArchivedIssue,

@@ -546,6 +546,48 @@ async fn slow_send_does_not_reserve_or_resend_the_next_workers_delivery() {
 }
 
 #[tokio::test]
+async fn status_keeps_pending_work_separate_from_recent_outcomes() {
+    let _queue = QUEUE.lock().await;
+    let Some((sink, _guard)) = connect().await else {
+        return;
+    };
+    let base = sink.alert_status().await.unwrap();
+    sink.record_alert_poll().await.unwrap();
+    let idle = sink.alert_status().await.unwrap();
+    assert!(idle.last_poll_at.is_some());
+    assert_eq!(idle.pending_sources, base.pending_sources);
+    source(&sink, "KSRC", false).await;
+    for (i, status) in [
+        "pending",
+        "retry_pending",
+        "in_progress",
+        "failed",
+        "delivered",
+        "suppressed",
+        "delivered",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let id = enqueue(&sink, &format!("K{i:03}"), "http://localhost/".into()).await;
+        sqlx::query("UPDATE alerting.delivery_attempts SET status=$1, updated_at=now()-CASE WHEN $2 THEN interval '25 hours' ELSE interval '0' END WHERE alert_event_id=$3")
+         .bind(status).bind(i==6).bind(id).execute(&sink.pool()).await.unwrap();
+    }
+    let result = sink.alert_status().await.unwrap();
+    assert!(
+        result.oldest_pending_source_at.is_some() && result.oldest_pending_delivery_at.is_some()
+    );
+    assert_eq!(result.pending_sources, base.pending_sources + 1);
+    assert_eq!(result.pending, base.pending + 1);
+    assert_eq!(result.retry_pending, base.retry_pending + 1);
+    assert_eq!(result.in_progress, base.in_progress + 1);
+    assert_eq!(result.delivered_24h, base.delivered_24h + 1);
+    assert_eq!(result.suppressed_24h, base.suppressed_24h + 1);
+    assert_eq!(result.failed_24h, base.failed_24h + 1);
+    cleanup(&sink).await;
+}
+
+#[tokio::test]
 async fn activation_expiry_and_reclaimed_dispatch() {
     let _queue = QUEUE.lock().await;
     let Some((sink, _guard)) = connect().await else {
