@@ -8,7 +8,9 @@ Use [Stormscope](web/README.md) to view active incidents, inspect weather produc
 
 ## Install
 
-On x86-64 Linux (glibc), install the latest CLI release with the shell installer:
+The CLI release targets x86-64 Linux with glibc. Builds use GitHub's `ubuntu-latest` runner, so newer releases can require a newer glibc version. The shell installer checks your glibc version before download.
+
+Install the latest CLI release:
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/bradsjm/emwin-rs/releases/latest/download/emwin-cli-installer.sh | sh
