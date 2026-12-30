@@ -91,6 +91,24 @@
     {
       "phenomena": "FF",
       "topic": "flooding",
+      "text": "The rain has ended. Floodwaters have receded.",
+      "value": "explicitly_ended"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "The rain has ended. Flooding is no longer expected.",
+      "value": "not_mentioned"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "Floodwaters have receded in town. Roads are still flooded to the north.",
+      "value": "affirmed"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
       "text": "Rain has ended. Floodwater remains over several roads.",
       "value": "affirmed"
     },

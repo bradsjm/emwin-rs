@@ -15,6 +15,46 @@ fn selected(q: &Value, id: &str, confidence: f64) -> Value {
     json!({"type":"choice","choice":id,"confidence":confidence,"probabilities":scores})
 }
 
+// Supply the three independent FF answers only during full-segment assessment.
+fn flood_reply(topic: &str, q: &Value, expected: &str, score: f64) -> Option<Value> {
+    let choice = match topic {
+        "flooding_actual" if expected == "affirmed" => "yes",
+        "flooding_ended" if expected == "explicitly_ended" => "yes",
+        "flooding_actual" | "flooding_ended" => "no",
+        "flooding_outlook" => match expected {
+            "conditional" | "anticipated" => expected,
+            "unknown" => "unclear",
+            _ => "none",
+        },
+        _ => return None,
+    };
+    Some(selected(q, choice, score))
+}
+
+#[test]
+fn flood_resolution_requires_consistent_direct_evidence_before_outlook() {
+    let yes = ("yes", 0.90);
+    let no = ("no", 0.96);
+    let conditional = ("conditional", 0.95);
+    let weak = ("anticipated", 0.899);
+    for (actual, ended, outlook, expected) in [
+        (yes, no, conditional, ("affirmed", 0.90)),
+        (no, yes, weak, ("explicitly_ended", 0.90)),
+        (no, no, conditional, ("conditional", 0.95)),
+        (no, no, ("none", 0.98), ("none", 0.96)),
+        (no, no, ("anticipated", 0.90), ("anticipated", 0.90)),
+        (no, no, weak, ("unknown", 0.899)),
+        (no, no, ("unclear", 0.98), ("unknown", 0.96)),
+        (yes, yes, conditional, ("unknown", 0.90)),
+        (("unclear", 0.98), no, conditional, ("unknown", 0.96)),
+        (no, ("unclear", 0.92), conditional, ("unknown", 0.92)),
+        (("no", 0.899), yes, conditional, ("unknown", 0.899)),
+        (yes, ("no", 0.899), conditional, ("unknown", 0.899)),
+    ] {
+        assert_eq!(resolve_flood(actual, ended, outlook), expected);
+    }
+}
+
 #[tokio::test]
 async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence() {
     let s = server().await;
@@ -24,6 +64,10 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
             let body: Value = req.body_json().unwrap();
             let mut answers = json!({});
             for (topic, q) in body["questions"].as_object().unwrap() {
+                if let Some(answer) = flood_reply(topic, q, "affirmed", 0.91) {
+                    answers[topic] = answer;
+                    continue;
+                }
                 let (id, score) = if q["criteria"].get("p001").is_some() {
                     ("p002", 0.53)
                 } else if body["state"]["passage"].is_string() {
@@ -35,7 +79,7 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
                 } else {
                     match topic.as_str() {
                         "rescues" => ("explicitly_ended", 0.98),
-                        "flooding" | "flooded_crossings" => ("affirmed", 0.91),
+                        "flooded_crossings" => ("affirmed", 0.91),
                         "evacuation_order" => ("none", 0.899),
                         _ => ("none", 0.90),
                     }
@@ -83,11 +127,31 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
     assert_ne!(a["state"]["rules"], RULES);
     let b: Value = reqs[3].body_json().unwrap();
     assert!(!a.to_string().contains("Neighbor only"));
-    assert_eq!(a["questions"].as_object().unwrap().len(), 6);
+    assert_eq!(a["questions"].as_object().unwrap().len(), 8);
+    assert!(a["questions"].get("flooding").is_none());
+    assert_eq!(
+        r["flooding"]["assessment"]["inputs"]
+            .as_object()
+            .unwrap()
+            .len(),
+        3
+    );
+    assert_eq!(
+        r["flooding"]["assessment"]["inputs"]["flooding_actual"]["choice"],
+        "yes"
+    );
+    assert_eq!(
+        r["flooding"]["assessment"]["inputs"]["flooding_ended"]["choice"],
+        "no"
+    );
+    assert_eq!(
+        r["flooding"]["assessment"]["inputs"]["flooding_outlook"]["choice"],
+        "none"
+    );
     assert_eq!(b["questions"].as_object().unwrap().len(), 3);
     assert_eq!(a["state"]["rules"], b["state"]["rules"]);
     for id in ["flooding", "flooded_crossings"] {
-        for request in [&a, &locate, &b] {
+        for request in [&locate, &b] {
             assert!(
                 request["questions"][id]["instructions"]
                     .as_str()
@@ -145,8 +209,8 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
                         if options.get("p002").is_some() {
                             assert!(options.get("p001").is_none());
                             answers[topic] = selected(q,"p002",0.81);
-                        } else if topic == "flooding" {
-                            answers[topic] = selected(q,assessment,confidence);
+                        } else if let Some(answer) = flood_reply(topic, q, assessment, confidence) {
+                            answers[topic] = answer;
                         } else {
                             assert!(options.get("conditional").is_none());
                             answers[topic] = selected(q,"none",0.99);
@@ -168,6 +232,17 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
             );
         } else {
             assert!(result["flooding"].get("evidence").is_none());
+            assert_eq!(
+                result["flooding"]["answer"]["confidence"],
+                result["flooding"]["score"]
+            );
+            assert_eq!(
+                result["flooding"]["answer"]["inputs"]["flooding_outlook"]["choice"],
+                assessment
+            );
+            if expected != "unknown" {
+                assert_eq!(result["flooding"]["answer"]["choice"], expected);
+            }
         }
     }
 }
@@ -181,6 +256,10 @@ async fn disputed_polarity_or_missing_citation_never_becomes_a_change() {
             let body: Value = req.body_json().unwrap();
             let mut answers = json!({});
             for (id, q) in body["questions"].as_object().unwrap() {
+                if let Some(answer) = flood_reply(id, q, "explicitly_ended", 0.99) {
+                    answers[id] = answer;
+                    continue;
+                }
                 let (choice, confidence) = if q["criteria"].get("p001").is_some() {
                     match id.as_str() {
                         "higher_ground" => ("none", 0.99),
@@ -198,7 +277,6 @@ async fn disputed_polarity_or_missing_citation_never_becomes_a_change() {
                     }
                 } else {
                     match id.as_str() {
-                        "flooding" => ("explicitly_ended", 0.99),
                         "camper_guidance" => ("affirmed", 0.899),
                         "evacuation_order" => ("unclear", 0.98),
                         _ => ("affirmed", 0.99),
@@ -250,6 +328,15 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
                     }
                     let mut answers = json!({});
                     for (topic, q) in body["questions"].as_object().unwrap() {
+                        let flood = if case["topic"] == "flooding" {
+                            case["value"].as_str().unwrap()
+                        } else {
+                            "none"
+                        };
+                        if let Some(answer) = flood_reply(topic, q, flood, 0.97) {
+                            answers[topic] = answer;
+                            continue;
+                        }
                         let id = match (
                             q["criteria"].get("p001").is_some(),
                             topic == &case["topic"],
@@ -354,6 +441,15 @@ async fn kerr_evidence_replay_with_controlled_answers() {
                 let body: Value = req.body_json().unwrap();
                 let mut answers = json!({});
                 for (id, q) in body["questions"].as_object().unwrap() {
+                    let flood = if case["topic"] == "flooding" {
+                        case["value"].as_str().unwrap()
+                    } else {
+                        "none"
+                    };
+                    if let Some(answer) = flood_reply(id, q, flood, 0.99) {
+                        answers[id] = answer;
+                        continue;
+                    }
                     let selected_id = if case["topic"] == *id && case["value"] == "affirmed" {
                         if q["criteria"].get("p001").is_some() {
                             let ps = body["state"]["paragraphs"].as_object().unwrap();

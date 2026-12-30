@@ -31,8 +31,6 @@ fn rules(profile: &str) -> String {
 
 /// Decide meaning across all paragraphs before attributing any passage.
 const ASSESS: &str = "What does the entire warning segment explicitly say about this topic? Repeated supporting statements agree. An unrelated ending or a forecast alone is not a mention:";
-/// Separate confident descriptions of unconfirmed flooding from uncertain interpretation.
-const ASSESS_FLOOD: &str = "How does this segment describe flooding? Use the strongest direct narrative evidence. Actual inundation takes priority over mixed or forecast wording. If no flooding is confirmed, distinguish the standard either/or wording from a prediction alone:";
 /// Locate a passage without ranking the finding itself.
 const LOCATE: &str = "Select one paragraph that independently supports the required meaning. Prefer the most explicit statement. If equivalent, choose the earliest. Use none if no single paragraph suffices.";
 /// Check only the chosen evidence without revealing the earlier decision.
@@ -104,16 +102,67 @@ fn decisions(verification: bool) -> BTreeMap<String, String> {
     ].map(|(key, description)| (key.into(), description.into())).into()
 }
 
-/// Only the whole-segment flooding assessment distinguishes forecasts from absent coverage.
-fn flood_decisions() -> BTreeMap<String, String> {
+/// Separate evidence of current water and cessation from the bulletin's forecast wording.
+fn flood_questions() -> BTreeMap<String, Question> {
+    // A negative identifies missing textual support, not a claim about physical conditions.
+    let evidence: BTreeMap<String, String> = [
+        ("yes", "The narrative directly states this fact."),
+        (
+            "no",
+            "No direct statement of this fact. This includes silence or only excluded evidence.",
+        ),
+        (
+            "unclear",
+            "The text contains genuinely conflicting or unintelligible evidence for this fact.",
+        ),
+    ]
+    .map(|(id, meaning)| (id.into(), meaning.into()))
+    .into();
     [
-        ("affirmed", "Actual flooding explicitly reported or observed, even if more is expected."),
-        ("explicitly_ended", "Floodwaters have receded or flooding expressly ended. Not merely easing, rain ending or a cancellation."),
-        ("conditional", "Flooding is ongoing OR expected to begin, or may already be occurring. The author leaves onset open. No independent confirmation."),
-        ("anticipated", "Flooding is forecast or possible, with no statement that it might already be happening."),
-        ("none", "No report, forecast or express end of flooding. Rain, a warning title, typical impacts and safety advice alone do not count."),
-        ("unclear", "Irreconcilable or unintelligible evidence. The either/or formula has its own category."),
-    ].map(|(key, description)| (key.into(),description.into())).into()
+        ("flooding_actual", Question::Choice {
+            criteria: evidence.clone(),
+            instructions: "Does the narrative report actual flooding that is still present anywhere in this segment? Include ongoing flooding and observed water over roads, even if rain stopped. Do not count rain, forecasts, safety advice, or 'ongoing or expected to begin' without separate confirmation. Answer no if the only reported floodwaters have receded.".into(),
+        }),
+        ("flooding_ended", Question::Choice {
+            criteria: evidence,
+            instructions: "Does the narrative explicitly state that flooding ended or floodwaters have receded? 'Flood waters have receded' counts. Answer no for rain ending, a diminishing threat, 'no longer expected', cancellation or expiration alone. Answer no if flooding continues anywhere in this segment.".into(),
+        }),
+        ("flooding_outlook", Question::Choice {
+            instructions: "Which forecast wording does the narrative use about flooding? Ignore observations, warning titles, routine safety advice, and statements that flooding is no longer expected. If both kinds of forecast occur, choose conditional.".into(),
+            criteria: [
+                ("conditional", "Onset is open: flooding may already be occurring, including 'ongoing or expected to begin'."),
+                ("anticipated", "Future or potential flooding is forecast for this area, without suggesting it may already be happening."),
+                ("none", "No positive forecast of flooding. Rain forecasts, an easing risk and generic impact lists do not count."),
+                ("unclear", "Forecast wording is contradictory or unintelligible."),
+            ].map(|(id, meaning)| (id.into(), meaning.into())).into(),
+        }),
+    ].map(|(id, question)| (id.into(), question)).into()
+}
+
+/// Resolve direct evidence first, then distinguish forecasts from silence.
+fn resolve_flood<'a>(
+    (actual, actual_score): (&str, f64),
+    (ended, ended_score): (&str, f64),
+    (outlook, outlook_score): (&'a str, f64),
+) -> (&'a str, f64) {
+    // A forecast cannot override an observation or establish an ending.
+    let score = actual_score.min(ended_score);
+    if score < ACCEPT {
+        return ("unknown", score);
+    }
+    match (actual, ended) {
+        ("yes", "no") => ("affirmed", score),
+        ("no", "yes") => ("explicitly_ended", score),
+        ("no", "no") => {
+            // Omission requires a reliable reading of the forecast language too.
+            let score = score.min(outlook_score);
+            match outlook {
+                "conditional" | "anticipated" | "none" if score >= ACCEPT => (outlook, score),
+                _ => ("unknown", score),
+            }
+        }
+        _ => ("unknown", score),
+    }
 }
 
 /// Restrict attribution to numbered source passages or an explicit refusal.
@@ -162,10 +211,9 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
             let revision = if profile == "ff-w-v1" {
                 pack_sha256(&(
                     base,
-                    ASSESS_FLOOD,
-                    flood_decisions(),
+                    flood_questions(),
                     FLOOD_TAGS,
-                    "v4: exclude tag lines; forecast-only is not confirmation",
+                    "v5: exclude tags; require compatible observation and cessation; outlook only after two negatives; minimum required score",
                 ))?
             } else {
                 base
@@ -233,41 +281,60 @@ pub(crate) async fn classify_segment(
     let state = json!({"source":meta,"rules":rules,"paragraphs":paragraphs});
     // Keep the hazard-specific meanings identical across all three stages.
     let definitions = topics(profile);
-    // Ask about each finding once, even if several passages support it.
-    let assess = definitions
-        .iter()
-        .map(|(&id, definition)| {
-            // Forecast and conditional meanings are specific to flooding, not other topics.
-            let (prompt, criteria) = if id == "flooding" {
-                (ASSESS_FLOOD, flood_decisions())
-            } else {
-                (ASSESS, decisions(false))
-            };
-            (
+    // Ask the three flood questions alongside the five independent warning topics.
+    let mut assess = BTreeMap::new();
+    for (&id, definition) in &definitions {
+        if id == "flooding" {
+            assess.extend(flood_questions());
+        } else {
+            assess.insert(
                 id.into(),
                 Question::Choice {
-                    instructions: format!("{prompt} {definition}"),
-                    criteria,
+                    instructions: format!("{ASSESS} {definition}"),
+                    criteria: decisions(false),
                 },
-            )
-        })
-        .collect();
+            );
+        }
+    }
     // Use the entire segment to distinguish omissions from missing evidence.
     let assessments = client.classify(&state, &assess, requests).await?;
     // Accumulate locally until every required call succeeds.
     let mut results = json!({});
     // Only a confident assertion or withdrawal needs a source paragraph.
     let mut locate = BTreeMap::new();
-    for (id, assessment) in &assessments {
-        // An ambiguous or low-confidence answer must break comparison continuity.
-        let (meaning, score) = decision(assessment)?;
+    // Retain each assessment for the locator and the independent verification pass.
+    let mut pending = BTreeMap::new();
+    for &id in definitions.keys() {
+        // Preserve the three provider answers separately from the resolved decision.
+        let (meaning, score, assessment) = if id == "flooding" {
+            // Read only validated choices from this segment's assessment request.
+            let actual = &assessments["flooding_actual"];
+            // Distinguish the end of flooding from the end of a warning.
+            let ended = &assessments["flooding_ended"];
+            // This input matters only without an observation or an explicit end.
+            let outlook = &assessments["flooding_outlook"];
+            // Store the resolved score in the shape consumed by the incident history.
+            let (meaning, score) =
+                resolve_flood(decision(actual)?, decision(ended)?, decision(outlook)?);
+            (
+                meaning,
+                score,
+                json!({"choice":meaning,"confidence":score,
+                "inputs":{"flooding_actual":actual,"flooding_ended":ended,"flooding_outlook":outlook}}),
+            )
+        } else {
+            // Other topics still have a single provider assessment.
+            let (meaning, score) = decision(&assessments[id])?;
+            (meaning, score, json!(assessments[id]))
+        };
         if score >= ACCEPT && matches!(meaning, "affirmed" | "explicitly_ended") {
+            pending.insert(id, (meaning, score, assessment));
             locate.insert(
-                id.clone(),
+                id.into(),
                 Question::Choice {
                     instructions: format!(
                         "{LOCATE} Required meaning: {meaning}. Topic: {}",
-                        definitions[id.as_str()]
+                        definitions[id]
                     ),
                     criteria: locations(paragraphs.keys()),
                 },
@@ -293,7 +360,10 @@ pub(crate) async fn classify_segment(
         // Refusal to cite a passage cannot convert a positive assessment to absence.
         let (paragraph, _) = decision(selection)?;
         if paragraph == "none" {
-            results[id] = json!({"answer":assessments[id],"selection":selection,"score":decision(&assessments[id])?.1,"value":"unknown"});
+            // A missing citation preserves the original assessment for review.
+            let (_, score, assessment) = &pending[id.as_str()];
+            results[id] =
+                json!({"answer":assessment,"selection":selection,"score":score,"value":"unknown"});
             continue;
         }
         groups.entry(paragraph).or_default().insert(
@@ -311,19 +381,19 @@ pub(crate) async fn classify_segment(
         let state = json!({"source":meta,"rules":rules,"role":"selected warning paragraph","passage":passage});
         for (id, answer) in client.classify(&state, &questions, requests).await? {
             // Reversing polarity is a disagreement, not evidence of an ending.
-            let (expected, first) = decision(&assessments[&id])?;
+            let (expected, first, assessment) = &pending[id.as_str()];
             // Both semantic decisions must agree before the evidence can be displayed.
             let (actual, verified) = decision(&answer)?;
             // Apply the lower confidence before rounding, excluding the routing score.
             let score = first.min(verified);
             // Unsupported or disputed evidence cannot establish a change.
-            let value = if actual == expected && score >= ACCEPT {
+            let value = if actual == *expected && score >= ACCEPT {
                 actual
             } else {
                 "unknown"
             };
             results[id.as_str()] = json!({
-                "value":value, "score":score, "assessment":assessments[&id],
+                "value":value, "score":score, "assessment":assessment,
                 "selection":selections[&id], "answer":answer,
                 "evidence":{"paragraph_id":paragraph_id, "text":passage,
                     "assessment_score":first, "selection_score":decision(&selections[&id])?.1,
