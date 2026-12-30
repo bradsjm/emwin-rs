@@ -120,6 +120,18 @@ Two AI reviewers independently labeled each of 66 public warning segments before
 
 These targeted samples do not establish accuracy on live traffic. The forecast remains separate from confirmed observations and does not control the incident timeline.
 
+### Flash flood forecast trial (v9)
+
+The worker keeps v7. For each uncertain forecast, v9 asked five questions per paragraph in one extra request per segment. The questions covered possible current flooding, future flooding, observations, location lists and forecast withdrawals. Each question included the target paragraph and used the whole segment as context.
+
+The trial covered 150 public segments from 55 incidents and 55 offices. Two AI reviewers assessed each segment in separate sessions of the same model before Jev ran. They agreed on the forecast and supporting paragraphs for 145 segments. The trial excluded the other five from scoring.
+
+Both versions used the same initial answers and the 0.90 threshold. Each gave 77 correct forecasts, 67 abstentions and one incorrect forecast on the 145 agreed cases. The 72 extra requests used 677,796 input tokens. They resolved no abstentions, including the 28 agreed cases with a routine list of locations and no forecast.
+
+Jev found a supporting paragraph in all 16 missed forecasts of future flooding. To classify a forecast as `anticipated`, v9 also required every paragraph to rule out possible current flooding at 0.90 confidence. All 16 segments had at least one uncertain answer to that question.
+
+An offline check used the original segment answer to rule out possible current flooding instead. It recovered no agreed forecasts and misclassified routine runoff advice as a prediction. Neither trial changed observation evidence or timeline entries. These targeted results do not establish accuracy on live traffic.
+
 ## Publish or withdraw a topic
 
 After validation, set the psql variables `profile`, `topic`, `model` and `pack_sha256` to the reviewed values. The transaction selects one exact revision. It replaces the previous publication for that topic.
