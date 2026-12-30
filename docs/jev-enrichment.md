@@ -20,7 +20,7 @@ cargo run -p emwin-cli -- enrich-worker --family warning --since "$SINCE" --limi
 
 The worker checks authentication once per run. The model list can contain only aliases. Each classification must return `jev-1.16.0`. The worker rejects any other version. Neither the server nor the alert worker starts this process.
 
-**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most ten LSR requests, 100 flash flood requests or 50 tornado or severe thunderstorm requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
+**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most 10 LSR requests, 100 flash flood requests or 50 tornado or severe thunderstorm requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
 
 The worker reads committed products with a stored content digest. Older rows without this digest remain ineligible. Do not replay archive writes to fill these gaps. A correction that changes the digest or parsed JSON starts a new generation. Readers immediately ignore results for older generations. Identical deliveries reuse completed work for the same model and question pack.
 
@@ -29,7 +29,7 @@ The worker reads committed products with a stored content digest. Older rows wit
 | Profile | Evidence and context | Requests per attempt |
 | --- | --- | --- |
 | `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with 13 questions. |
-| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to two forecast review requests, one optional paragraph search and up to six passage checks. |
+| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to two forecast review requests, up to one paragraph search and up to six passage checks. |
 | `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One assessment, up to one paragraph search and up to three passage checks. |
 
 Requests also include shared interpretation rules, examples and question definitions. The worker checks warning payload bytes against the stored SHA-256 digest. It verifies segment identity against archived VTEC codes. It skips ambiguous, unsupported or mismatched segments and segments over 128 paragraphs or 16 KiB. It does not truncate text.
@@ -70,9 +70,9 @@ The archive keeps the four raw answers for `flooding` and records the forecast s
 
 If the initial `outlook` is `unknown`, Jev identifies the role of each paragraph in one request. Only a routine list of places with confidence of at least 0.90 qualifies for a second forecast assessment. A list with a separate observation, instruction or site-specific forecast does not qualify.
 
-If any list qualifies, the worker marks those paragraphs as geographic context and repeats only the two forecast questions. Jev still sees the full segment without the official tags. The worker applies the same thresholds and keeps `unknown` if a required answer contradicts a confident initial answer. Without a qualifying list, the forecast stays `unknown`.
+The worker removes qualifying lists only from the second forecast assessment. It repeats the two forecast questions with the remaining paragraphs. If no list qualifies or no other paragraphs remain, the forecast stays `unknown`. The worker applies the same thresholds and keeps `unknown` if a required answer contradicts a confident initial answer.
 
-The archive keeps the initial answers, the paragraph roles in `paragraph_roles` and any new answers in `forecast_review`. These extra answers cannot change observation scores or citations. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
+The archive keeps the initial answers, any paragraph roles in `paragraph_roles` and any new answers in `forecast_review`. These extra answers cannot change observation results, scores or citations. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
 
 For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 

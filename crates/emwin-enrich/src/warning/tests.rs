@@ -318,7 +318,8 @@ async fn only_trusted_pure_lists_prompt_a_separate_forecast_check() {
             .respond_with(move |req: &Request| {
                 let body: Value = req.body_json().unwrap();
                 let mut answers = json!({});
-                let follow_up = body["state"]["location_lists"].is_array();
+                let follow_up = body["questions"].get("flooding_possible_now").is_some()
+                    && body["questions"].as_object().unwrap().len() == 2;
                 let pair = if follow_up { retry } else { initial };
                 for (id, q) in body["questions"].as_object().unwrap() {
                     let (choice, score) = match id.as_str() {
@@ -360,10 +361,9 @@ async fn only_trusted_pure_lists_prompt_a_separate_forecast_check() {
             .map(|r| r.body_json().unwrap())
             .collect();
         assert_eq!(sent[0]["state"], sent[sent.len() - 2]["state"]);
-        assert!(
-            sent.last().unwrap()["state"]
-                .get("location_lists")
-                .is_none()
+        assert_eq!(
+            sent.last().unwrap()["state"]["passage"],
+            sent[0]["state"]["paragraphs"]["p003"]
         );
         if extra_calls >= 1 {
             assert_eq!(sent[1]["questions"].as_object().unwrap().len(), 2);
@@ -372,11 +372,12 @@ async fn only_trusted_pure_lists_prompt_a_separate_forecast_check() {
         }
         if extra_calls == 2 {
             assert_eq!(sent[2]["questions"].as_object().unwrap().len(), 2);
-            assert_eq!(
-                sent[2]["state"]["paragraphs"],
-                sent[0]["state"]["paragraphs"]
-            );
-            assert_eq!(sent[2]["state"]["location_lists"], json!(["p002"]));
+            let mut filtered = sent[0]["state"].clone();
+            filtered["paragraphs"]
+                .as_object_mut()
+                .unwrap()
+                .remove("p002");
+            assert_eq!(sent[2]["state"], filtered);
             assert_eq!(
                 a["forecast_review"]["flooding_possible_now"]["choice"],
                 retry.0.0
@@ -387,6 +388,48 @@ async fn only_trusted_pure_lists_prompt_a_separate_forecast_check() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn a_location_list_alone_cannot_establish_a_negative_forecast() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &Request| {
+            let body: Value = req.body_json().unwrap();
+            let mut answers = json!({});
+            for (id, q) in body["questions"].as_object().unwrap() {
+                let answer = match id.as_str() {
+                    "p001" => "location_list",
+                    "flooding_predicted" => "unclear",
+                    "flooding_possible_now" | "flooding_actual" | "flooding_ended" => "no",
+                    _ => "none",
+                };
+                answers[id] = selected(q, answer, 0.98);
+            }
+            ResponseTemplate::new(200).set_body_json(reply(answers))
+        })
+        .expect(2)
+        .mount(&s)
+        .await;
+    let mut calls = Requests::default();
+    let result = classify_segment(
+        &client,
+        "ff-w-v1",
+        &json!({}),
+        "Locations include Hillside.",
+        &mut calls,
+    )
+    .await
+    .unwrap();
+    let assessment = &result["flooding"]["answer"];
+    assert_eq!(calls.count, 2);
+    assert_eq!(assessment["outlook"], "unknown");
+    assert_eq!(
+        assessment["paragraph_roles"]["p001"]["choice"],
+        "location_list"
+    );
+    assert!(assessment.get("forecast_review").is_none());
 }
 
 #[tokio::test]

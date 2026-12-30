@@ -182,9 +182,6 @@ fn paragraph_role(id: &str) -> Question {
     }
 }
 
-/// Keep all source text and point out only high-confidence geographic lists.
-const LIST_CONTEXT: &str = "The paragraphs marked in location_lists enumerate the warning area. Do not treat their list headings or names as forecasts. Look for independent flood predictions in the text, including site-specific forecasts. If there are none, answer no.";
-
 /// Reject a conflicting reinterpretation of a previously confident required decision.
 fn contradicts((first, confidence): (&str, f64), (second, _): (&str, f64)) -> bool {
     confidence >= ACCEPT && matches!(first, "yes" | "no") && first != second
@@ -218,13 +215,18 @@ async fn review_outlook(
         })
         .collect();
     assessment["paragraph_roles"] = json!(answers);
-    if lists.is_empty() {
+    if lists.is_empty() || lists.len() == paragraphs.len() {
         return Ok(());
     }
-    // Apply the additional context only to the forecast pair, never to observation evidence.
+    // Remove only trusted lists from the forecast copy. Keep all original IDs for citations.
     let mut context = state.clone();
-    context["location_lists"] = json!(lists);
-    context["forecast_context"] = json!(LIST_CONTEXT);
+    // Preserve every mixed or uncertain paragraph in the second assessment.
+    let remaining = context["paragraphs"]
+        .as_object_mut()
+        .ok_or(EnrichmentError::Invalid("warning paragraphs"))?;
+    for id in lists {
+        remaining.remove(id);
+    }
     // Repeat the original forecast questions without revealing earlier answers.
     let pair = ["flooding_possible_now", "flooding_predicted"]
         .map(|id| (id.to_owned(), questions[id].clone()))
@@ -293,8 +295,7 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
                     flood_questions(),
                     FLOOD_TAGS,
                     paragraph_role("p001"),
-                    LIST_CONTEXT,
-                    "v8: exclude tags; direct minimum; possible onset first; recheck unknown outlook only with confident pure lists and compatible required decisions",
+                    "v8: exclude tags; direct minimum; possible onset first; recheck unknown outlook on nonempty text after excluding confident pure lists; require compatible decisions",
                 ))?
             } else {
                 base
