@@ -110,12 +110,12 @@ Use one `road_condition` publication for all four road labels. Older packs still
 
 ### Flash flood forecast trial (v8)
 
-The worker keeps the v7 flash flood pack. Two v8 trials tested whether routine lists of places caused uncertain forecasts. Neither resolved any of the 11 cases with a location list and no independent forecast. The worker still records an uncertain forecast as `unknown`.
+The worker keeps the v7 flash flood pack. Two v8 trials tested whether routine lists of locations caused uncertain forecasts. Neither resolved any of the 11 cases with a location list and no independent forecast. The worker still records an uncertain forecast as `unknown`.
 
 Two AI reviewers independently labeled each of 66 public warning segments before classification. They used separate sessions of the same model and agreed on 64 forecast labels. Both trials reused the original Jev answers and the 0.90 threshold.
 
-- Marking the lists as geographic context added 43 requests. The results stayed at 38 correct forecasts, 26 abstentions and no incorrect forecasts.
-- Removing the lists from the forecast check resolved one abstention correctly and one incorrectly. The Boise warning said "Flash flooding is expected to be occurring." Jev classified this as future flooding instead of possible current flooding.
+- The annotation trial marked the lists as geographic context and added 43 requests. On the 64 agreed labels, the results stayed at 38 correct forecasts, 26 abstentions and no incorrect forecasts.
+- The removal trial excluded the lists from the forecast check and added 17 requests. It resolved one abstention correctly and one incorrectly. The Boise warning said "Flash flooding is expected to be occurring." Jev classified this as future flooding (`anticipated`) instead of possible current flooding (`conditional`).
 - On 11 additional segments from different offices, both v7 and the removal trial produced eight correct forecasts and three abstentions.
 
 These targeted samples do not establish accuracy on live traffic. The forecast remains separate from confirmed observations and does not control the incident timeline.
