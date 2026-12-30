@@ -124,17 +124,16 @@ fn flood_questions() -> BTreeMap<String, Question> {
             instructions: "Does the narrative report actual flooding that is still present anywhere in this segment? Include ongoing flooding and observed water over roads, even if rain stopped. Do not count rain, forecasts, safety advice, or 'ongoing or expected to begin' without separate confirmation. Answer no if the only reported floodwaters have receded.".into(),
         }),
         ("flooding_ended", Question::Choice {
-            criteria: evidence,
+            criteria: evidence.clone(),
             instructions: "Does the narrative explicitly state that flooding ended or floodwaters have receded? 'Flood waters have receded' counts. Answer no for rain ending, a diminishing threat, 'no longer expected', cancellation or expiration alone. Answer no if flooding continues anywhere in this segment.".into(),
         }),
-        ("flooding_outlook", Question::Choice {
-            instructions: "Which forecast wording does the narrative use about flooding? Ignore observations, warning titles, routine safety advice, and statements that flooding is no longer expected. If both kinds of forecast occur, choose conditional.".into(),
-            criteria: [
-                ("conditional", "Onset is open: flooding may already be occurring, including 'ongoing or expected to begin'."),
-                ("anticipated", "Future or potential flooding is forecast for this area, without suggesting it may already be happening."),
-                ("none", "No positive forecast of flooding. Rain forecasts, an easing risk and generic impact lists do not count."),
-                ("unclear", "Forecast wording is contradictory or unintelligible."),
-            ].map(|(id, meaning)| (id.into(), meaning.into())).into(),
+        ("flooding_possible_now", Question::Choice {
+            criteria: evidence.clone(),
+            instructions: "Does the forecaster explicitly leave open whether flooding has ALREADY started? Yes: 'flooding may already be occurring' or 'ongoing OR expected to begin shortly'. No: 'flooding is expected to begin shortly' describes the future only. A definite observation, possible future flooding, rain or a warning alone also count as no.".into(),
+        }),
+        ("flooding_predicted", Question::Choice {
+            criteria: evidence,
+            instructions: "Does the event narrative predict flooding in the future? Count 'flash flooding is expected to begin shortly', possible flooding, or a forecast of additional, continued or worsening flooding. Ignore routine location lists such as 'locations that will experience flooding include...' and stock impact or runoff advice. A forecast for a specific site outside such lists counts. Answer no for rain forecasts, observations or 'no longer expected' alone.".into(),
         }),
     ].map(|(id, question)| (id.into(), question)).into()
 }
@@ -154,6 +153,19 @@ fn resolve_flood(
         ("no", "yes") => ("explicitly_ended", score),
         ("no", "no") => ("none", score),
         _ => ("unknown", score),
+    }
+}
+
+/// Resolve the forecast independently, prioritizing explicit uncertainty about onset.
+fn resolve_outlook(
+    (now, now_score): (&str, f64),
+    (future, future_score): (&str, f64),
+) -> &'static str {
+    match (now, future) {
+        ("yes", _) if now_score >= ACCEPT => "conditional",
+        ("no", "yes") if now_score.min(future_score) >= ACCEPT => "anticipated",
+        ("no", "no") if now_score.min(future_score) >= ACCEPT => "none",
+        _ => "unknown",
     }
 }
 
@@ -205,7 +217,7 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
                     base,
                     flood_questions(),
                     FLOOD_TAGS,
-                    "v6: exclude tags; minimum compatible direct score for observations and omissions; independent outlook",
+                    "v7: exclude tags; minimum compatible direct score for observations and omissions; possible onset precedes future forecast",
                 ))?
             } else {
                 base
@@ -273,7 +285,7 @@ pub(crate) async fn classify_segment(
     let state = json!({"source":meta,"rules":rules,"paragraphs":paragraphs});
     // Keep the hazard-specific meanings identical across all three stages.
     let definitions = topics(profile);
-    // Ask the three flood questions alongside the five independent warning topics.
+    // Ask the four flood questions alongside the five independent warning topics.
     let mut assess = BTreeMap::new();
     for (&id, definition) in &definitions {
         if id == "flooding" {
@@ -297,28 +309,26 @@ pub(crate) async fn classify_segment(
     // Retain each assessment for the locator and the independent verification pass.
     let mut pending = BTreeMap::new();
     for &id in definitions.keys() {
-        // Preserve the three provider answers separately from the resolved decision.
+        // Preserve the provider answers separately from the resolved decision.
         let (meaning, score, assessment) = if id == "flooding" {
             // Read only validated choices from this segment's assessment request.
             let actual = &assessments["flooding_actual"];
             // Distinguish the end of flooding from the end of a warning.
             let ended = &assessments["flooding_ended"];
-            // Retain the raw forecast even if the wording is ambiguous.
-            let outlook = &assessments["flooding_outlook"];
-            // An uncertain forecast is distinct from a confident lack of forecast.
-            let forecast = match decision(outlook)? {
-                (choice @ ("conditional" | "anticipated" | "none"), score) if score >= ACCEPT => {
-                    choice
-                }
-                _ => "unknown",
-            };
+            // A forecast of future flooding can coexist with uncertainty about its onset.
+            let possible_now = &assessments["flooding_possible_now"];
+            // A location list alone is not a prediction for this event.
+            let predicted = &assessments["flooding_predicted"];
+            // Resolve the two wording questions without reference to observation confidence.
+            let forecast = resolve_outlook(decision(possible_now)?, decision(predicted)?);
             // Only the observation score controls the incident history.
             let (meaning, score) = resolve_flood(decision(actual)?, decision(ended)?);
             (
                 meaning,
                 score,
                 json!({"choice":meaning,"confidence":score,"outlook":forecast,
-                "inputs":{"flooding_actual":actual,"flooding_ended":ended,"flooding_outlook":outlook}}),
+                "inputs":{"flooding_actual":actual,"flooding_ended":ended,
+                "flooding_possible_now":possible_now,"flooding_predicted":predicted}}),
             )
         } else {
             // Other topics still have a single provider assessment.

@@ -15,17 +15,15 @@ fn selected(q: &Value, id: &str, confidence: f64) -> Value {
     json!({"type":"choice","choice":id,"confidence":confidence,"probabilities":scores})
 }
 
-// Supply the three independent FF answers only during full-segment assessment.
+// Supply the four independent FF answers only during full-segment assessment.
 fn flood_reply(topic: &str, q: &Value, expected: &str, score: f64) -> Option<Value> {
     let choice = match topic {
         "flooding_actual" if expected == "affirmed" => "yes",
         "flooding_ended" if expected == "explicitly_ended" => "yes",
         "flooding_actual" | "flooding_ended" => "no",
-        "flooding_outlook" => match expected {
-            "conditional" | "anticipated" => expected,
-            "unknown" => "unclear",
-            _ => "none",
-        },
+        "flooding_possible_now" if expected == "conditional" => "yes",
+        "flooding_predicted" if expected == "anticipated" => "yes",
+        "flooding_possible_now" | "flooding_predicted" => "no",
         _ => return None,
     };
     Some(selected(q, choice, score))
@@ -123,14 +121,15 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
     assert_ne!(a["state"]["rules"], RULES);
     let b: Value = reqs[3].body_json().unwrap();
     assert!(!a.to_string().contains("Neighbor only"));
-    assert_eq!(a["questions"].as_object().unwrap().len(), 8);
+    assert_eq!(a["questions"].as_object().unwrap().len(), 9);
+    assert!(a["questions"].get("flooding_outlook").is_none());
     assert!(a["questions"].get("flooding").is_none());
     assert_eq!(
         r["flooding"]["assessment"]["inputs"]
             .as_object()
             .unwrap()
             .len(),
-        3
+        4
     );
     assert_eq!(
         r["flooding"]["assessment"]["inputs"]["flooding_actual"]["choice"],
@@ -140,10 +139,12 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
         r["flooding"]["assessment"]["inputs"]["flooding_ended"]["choice"],
         "no"
     );
-    assert_eq!(
-        r["flooding"]["assessment"]["inputs"]["flooding_outlook"]["choice"],
-        "none"
-    );
+    assert_eq!(r["flooding"]["assessment"]["outlook"], "none");
+    for topic in ["flooding_possible_now", "flooding_predicted"] {
+        assert_eq!(r["flooding"]["assessment"]["inputs"][topic]["choice"], "no");
+        assert!(locate["questions"].get(topic).is_none());
+        assert!(b["questions"].get(topic).is_none());
+    }
     assert_eq!(b["questions"].as_object().unwrap().len(), 3);
     assert_eq!(a["state"]["rules"], b["state"]["rules"]);
     for id in ["flooding", "flooded_crossings"] {
@@ -183,26 +184,20 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
     let text = format!(
         "{tags}\n\nWater covers Main Street.\nflash flood ...observed\n\nFLASH FLOODING IS ONGOING."
     );
-    for (assessment, direct_score, outlook, outlook_score, expected, forecast) in [
-        (
-            "none",
-            0.97,
-            "conditional",
-            0.899,
-            "not_mentioned",
-            "unknown",
-        ),
-        ("none", 0.90, "unclear", 0.99, "not_mentioned", "unknown"),
-        (
-            "none",
-            0.97,
-            "anticipated",
-            0.90,
-            "not_mentioned",
-            "anticipated",
-        ),
-        ("none", 0.899, "conditional", 0.95, "unknown", "conditional"),
-        ("affirmed", 0.90, "anticipated", 0.62, "affirmed", "unknown"),
+    let yes = ("yes", 0.90);
+    let no = ("no", 0.90);
+    let weak = ("yes", 0.899);
+    let unclear = ("unclear", 0.99);
+    for (assessment, direct_score, now, future, expected, forecast) in [
+        ("none", 0.97, weak, yes, "not_mentioned", "unknown"),
+        ("none", 0.90, unclear, no, "not_mentioned", "unknown"),
+        ("none", 0.97, no, yes, "not_mentioned", "anticipated"),
+        ("none", 0.97, no, no, "not_mentioned", "none"),
+        ("none", 0.90, yes, yes, "not_mentioned", "conditional"),
+        ("none", 0.90, yes, unclear, "not_mentioned", "conditional"),
+        ("none", 0.899, yes, no, "unknown", "conditional"),
+        ("affirmed", 0.90, no, weak, "affirmed", "unknown"),
+        ("affirmed", 0.95, no, yes, "affirmed", "anticipated"),
     ] {
         let _mock = Mock::given(method("POST"))
             .respond_with(move |req: &Request| {
@@ -220,8 +215,10 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                         if options.get("p002").is_some() {
                             assert!(options.get("p001").is_none());
                             answers[topic] = selected(q,"p002",0.81);
-                        } else if topic == "flooding_outlook" {
-                            answers[topic] = selected(q, outlook, outlook_score);
+                        } else if topic == "flooding_possible_now" {
+                            answers[topic] = selected(q, now.0, now.1);
+                        } else if topic == "flooding_predicted" {
+                            answers[topic] = selected(q, future.0, future.1);
                         } else if let Some(answer) = flood_reply(topic, q, assessment, direct_score) {
                             answers[topic] = answer;
                         } else {
@@ -246,11 +243,13 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
             &finding["answer"]
         };
         assert_eq!(resolved["outlook"], forecast);
-        assert_eq!(resolved["inputs"]["flooding_outlook"]["choice"], outlook);
-        assert_eq!(
-            resolved["inputs"]["flooding_outlook"]["confidence"],
-            outlook_score
-        );
+        for (id, (choice, confidence)) in [
+            ("flooding_possible_now", now),
+            ("flooding_predicted", future),
+        ] {
+            assert_eq!(resolved["inputs"][id]["choice"], choice);
+            assert_eq!(resolved["inputs"][id]["confidence"], confidence);
+        }
         if expected == "affirmed" {
             assert_eq!(
                 result["flooding"]["evidence"]["text"],
@@ -351,9 +350,14 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
                     let mut answers = json!({});
                     for (topic, q) in body["questions"].as_object().unwrap() {
                         let flood = if case["topic"] == "flooding" {
-                            case["outlook"]
-                                .as_str()
-                                .unwrap_or_else(|| case["value"].as_str().unwrap())
+                            if matches!(
+                                topic.as_str(),
+                                "flooding_possible_now" | "flooding_predicted"
+                            ) {
+                                case["outlook"].as_str().unwrap_or("none")
+                            } else {
+                                case["value"].as_str().unwrap()
+                            }
                         } else {
                             "none"
                         };
@@ -411,7 +415,8 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
             let answer = &result[c["topic"].as_str().unwrap()];
             assert_eq!(answer["value"], c["value"]);
             if let Some(outlook) = c.get("outlook") {
-                assert_eq!(&answer["answer"]["outlook"], outlook);
+                let resolution = answer.get("assessment").unwrap_or(&answer["answer"]);
+                assert_eq!(&resolution["outlook"], outlook);
             }
             if matches!(
                 c["value"].as_str().unwrap(),

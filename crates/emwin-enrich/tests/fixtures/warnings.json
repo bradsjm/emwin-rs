@@ -129,8 +129,16 @@
     {
       "phenomena": "FF",
       "topic": "flooding",
+      "text": "Heavy rain is expected. Some locations that will experience flooding include Hillside and Lakeview.",
+      "value": "not_mentioned",
+      "outlook": "none"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
       "text": "Flooding is expected elsewhere. Police report water over city streets.",
-      "value": "affirmed"
+      "value": "affirmed",
+      "outlook": "anticipated"
     },
     {
       "phenomena": "FF",

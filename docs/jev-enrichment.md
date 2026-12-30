@@ -40,7 +40,7 @@ A fully blocked road counts as obstructed. Only an explicit closure or statement
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
 
-The v6 revision changes only how the worker interprets flash flood answers. The profile stays `ff-w-v1`, but its `pack_sha256` changes. Existing publication rows do not release v6 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
+The v7 revision changes only the flash flood forecast questions and how the worker interprets their answers. The profile stays `ff-w-v1`, but its `pack_sha256` changes. Existing publication rows do not release v7 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. The worker cannot cite them as narrative evidence. If no narrative text remains after tag removal, the worker skips the segment.
 
@@ -50,13 +50,22 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The v6 flash flood assessment asks eight questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. A separate forecast answer cannot change the `flooding` result or its score.
+The v7 flash flood assessment asks nine questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. The two forecast answers cannot change the `flooding` result or its score.
 
 If the segment confirms current flooding and does not report an end, the result is `affirmed`. If it reports an end without current flooding, the result is `explicitly_ended`. A forecast cannot override either finding. Conflicting or uncertain answers about current flooding and its end produce `unknown`.
 
 When both direct answers are negative at 0.90 confidence or higher, the result is `not_mentioned`. This result means the segment confirms neither current flooding nor its end, even if it includes a forecast. It does not mean that flooding ended. The timeline can compare observations even when the forecast is uncertain.
 
-For each completed flash flood segment, the archive keeps all three raw answers and records the resolved forecast separately as `outlook`. A forecast of future flooding is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional`. No positive forecast of flooding gives `none`. An unclear answer or a forecast score below 0.90 gives `unknown`. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
+The archive keeps the four raw answers for `flooding` and records the forecast separately as `outlook`. The worker checks whether the forecaster says flooding may already have started and whether the forecaster predicts future flooding. Each required answer must reach 0.90 confidence.
+
+| May already have started | Future flooding predicted | `outlook` |
+|---|---|---|
+| Yes | Any answer | `conditional` |
+| No | Yes | `anticipated` |
+| No | No | `none` |
+| Unclear or below threshold on a required answer | | `unknown` |
+
+"Ongoing or expected to begin" is `conditional`. "Expected to begin shortly" alone is `anticipated`. A rain forecast or a routine list of locations alone gives `none`. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
 
 For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
