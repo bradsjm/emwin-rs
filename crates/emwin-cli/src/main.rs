@@ -16,7 +16,8 @@ compile_error!(
     "emwin-cli requires at least one command feature: query, server, alert-worker, enrich-worker, or relay"
 );
 
-#[cfg(feature = "query")]
+/// Archive query and enrichment operator commands.
+#[cfg(any(feature = "query", feature = "enrich-worker"))]
 mod cmd;
 mod error;
 #[cfg(feature = "relay")]
@@ -119,6 +120,13 @@ enum Commands {
         #[arg(long, env = "EMWIN_APPRISE_API_URL", hide_env_values = true)]
         alerting_apprise_api_url: Option<String>,
     },
+    /// Review existing Jev results and control topic publication without calling TypeSafe.
+    #[cfg(feature = "enrich-worker")]
+    Enrich {
+        /// Operator arguments and the selected archive action.
+        #[command(flatten)]
+        options: Box<cmd::enrich::EnrichOptions>,
+    },
     /// Classify archived reports or warning segments with TypeSafe Jev.
     #[cfg(feature = "enrich-worker")]
     EnrichWorker {
@@ -215,6 +223,8 @@ impl Commands {
             #[cfg(feature = "alert-worker")]
             Self::AlertWorker { .. } => "alert-worker",
             #[cfg(feature = "enrich-worker")]
+            Self::Enrich { .. } => "enrich",
+            #[cfg(feature = "enrich-worker")]
             Self::EnrichWorker { .. } => "enrich-worker",
             #[cfg(feature = "relay")]
             Self::Relay { .. } => "relay",
@@ -304,6 +314,8 @@ async fn main() -> crate::error::CliResult<()> {
                 .await
                 .map_err(Into::into)
         }
+        #[cfg(feature = "enrich-worker")]
+        Commands::Enrich { options } => cmd::enrich::run(*options).await,
         #[cfg(feature = "enrich-worker")]
         Commands::EnrichWorker {
             database_url,

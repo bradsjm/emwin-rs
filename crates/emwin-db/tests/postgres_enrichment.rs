@@ -1,10 +1,31 @@
 //! Shadow classifications must never affect the ownership or lifetime of source records.
+//! Only a real archive detects a stale release or a preview that loses earlier warning evidence.
+//! Worker tests cannot compare candidate decisions with the published map and incident queries.
 mod common;
 use chrono::Utc;
 use common::{cleanup_rows, connect_test_sink, persist_metadata, sample_case};
-use emwin_db::{EnrichmentFailure, EnrichmentResult};
+use emwin_db::{
+    EnrichmentFailure, EnrichmentOps, EnrichmentResult, EnrichmentRevision, PersistError,
+    PostgresConfig,
+};
 use serde_json::json;
 use std::collections::BTreeMap;
+
+async fn operator() -> EnrichmentOps {
+    EnrichmentOps::connect(&PostgresConfig::new(common::test_database_url().unwrap()))
+        .await
+        .unwrap()
+}
+
+fn candidate(profile: &str, topic: &str, pack: &str) -> EnrichmentRevision {
+    EnrichmentRevision::new(
+        profile.into(),
+        topic.into(),
+        "test-model".into(),
+        pack.repeat(64),
+    )
+    .unwrap()
+}
 
 fn result(results: serde_json::Value) -> EnrichmentResult {
     EnrichmentResult {
@@ -184,9 +205,9 @@ async fn compare_source_pages_and_late_evidence() {
         );
         let id = persist_metadata(&sink, m).await;
         ids[i] = id;
-        let result = json!({"rescues":{"value":value,"answer":{"choice":if value=="not_mentioned"{"none"}else{value}},"selection":{"choice":"p003"},"evidence":{"paragraph_id":"p003","text":format!("Source {i}"),"selection_score":0.97,"verification_score":0.95},"score":0.95}});
+        let result = json!({"rescues":{"value":value,"answer":{"choice":if value=="not_mentioned"{"none"}else{value},"outlook":"private-forecast"},"selection":{"choice":"p003"},"evidence":{"paragraph_id":"p003","text":format!("Source {i}"),"selection_score":0.97,"verification_score":0.95},"score":0.95}});
         sqlx::query("INSERT INTO enrichment_results(product_id,enrichment_generation,content_sha256,profile,source_index,model,pack_sha256,state,attempts,input_sha256,returned_model,input_tokens,output_tokens,completed_at,result_json)
-        SELECT id,enrichment_generation,content_sha256,'ff-w-v1',0,'test-model','test-pack','complete',1,'input','test-model',5,3,now(),$2 FROM products WHERE id=$1").bind(id).bind(result).execute(&sink.pool()).await.unwrap();
+        SELECT id,enrichment_generation,content_sha256,'ff-w-v1',0,'test-model',repeat('a',64),'complete',1,'input','test-model',5,3,now(),$2 FROM products WHERE id=$1").bind(id).bind(result).execute(&sink.pool()).await.unwrap();
     }
     let all = || {
         sink.list_incident_products(
@@ -205,14 +226,41 @@ async fn compare_source_pages_and_late_evidence() {
             .iter()
             .all(|item| item.warning_evolution.is_empty())
     );
-    sqlx::query(
-        "INSERT INTO enrichment_publications VALUES ('ff-w-v1','rescues','test-model','test-pack')",
-    )
-    .execute(&sink.pool())
-    .await
-    .unwrap();
+    let ops = operator().await;
+    let target = candidate("ff-w-v1", "rescues", "a");
+    let mut cursor = None;
+    let mut previews = BTreeMap::new();
+    loop {
+        let page = ops.review(&target, 2, cursor.as_deref()).await.unwrap();
+        assert!(
+            !serde_json::to_string(&page)
+                .unwrap()
+                .contains("private-forecast")
+        );
+        for item in page.items {
+            assert_eq!(item.incident.as_ref(), Some(&key));
+            previews.insert(item.product_id, item.warning_evolution);
+        }
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(previews.len(), 9);
+    assert!(
+        all()
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .all(|i| i.warning_evolution.is_empty())
+    );
+    ops.publish(&target).await.unwrap();
     let items = all().await.unwrap().items;
     assert_eq!(items.len(), 9);
+    for item in &items {
+        assert_eq!(previews[&item.product_id], item.warning_evolution);
+    }
     let events = |i: usize| &items[i].warning_evolution;
     assert!(events(0).is_empty());
     assert_eq!(events(1)[0].change, C::Introduced);
@@ -292,6 +340,131 @@ async fn compare_source_pages_and_late_evidence() {
             .all(|item| item.warning_evolution.is_empty())
     );
     cleanup_rows(&sink, &names, &[]).await;
+}
+
+#[tokio::test]
+async fn review_and_release_only_the_selected_current_revision() {
+    let Some(sink) = connect_test_sink().await else {
+        return;
+    };
+    let ops = operator().await;
+    let file = "JEV-OPS.TXT";
+    cleanup_rows(&sink, &[file], &[]).await;
+    let id = persist_metadata(
+        &sink,
+        emwin_db::build_completed_file_metadata(
+            file,
+            1374623640,
+            emwin_service::SourceKind::Qbt,
+            include_bytes!(
+                "../../emwin-parser/tests/fixtures/products/specialized/lsr/LSR-LSR.txt"
+            ),
+        ),
+    )
+    .await;
+    let old = candidate("lsr-v1", "road_condition", "b");
+    let current = candidate("lsr-v1", "road_condition", "c");
+    assert!(matches!(
+        ops.publish(&old).await,
+        Err(PersistError::InvalidRequest(_))
+    ));
+    let negative = json!({"answer":{"noul":0.01},"value":"negative","score":0.01});
+    let yes = json!({"answer":{"noul":0.98},"value":"affirmed","score":0.98});
+    let legacy = json!({"road_condition":{"answer":{"choice":"obstructed","confidence":0.95},"value":"obstructed","score":0.95}});
+    let road = json!({"road_water":yes,"road_closed":negative,"road_obstructed":yes,
+        "road_hazardous_surface":{"answer":{"noul":0.56},"value":"unknown","score":0.56},"road_impact":yes});
+    for (pack, index, findings) in [("b", 5, legacy), ("c", 4, road.clone()), ("c", 5, road)] {
+        sqlx::query("INSERT INTO enrichment_results(product_id,enrichment_generation,content_sha256,profile,source_index,model,pack_sha256,state,attempts,input_sha256,returned_model,input_tokens,output_tokens,completed_at,result_json)
+          SELECT id,enrichment_generation,content_sha256,'lsr-v1',$2,'test-model',repeat($3,64),'complete',1,'input','test-model',5,3,now(),$4 FROM products WHERE id=$1")
+          .bind(id).bind(index).bind(pack).bind(findings).execute(&sink.pool()).await.unwrap();
+    }
+    let first = ops.review(&current, 1, None).await.unwrap();
+    assert_eq!(
+        first.items[0].remark.as_deref(),
+        Some("DELAYED REPORT FROM JULY 22.")
+    );
+    let second = ops
+        .review(&current, 1, Some(&first.next_cursor.unwrap()))
+        .await
+        .unwrap();
+    assert!(second.next_cursor.is_none());
+    assert_eq!(second.items[0].source_index, 5);
+    assert_eq!(
+        second.items[0].findings["road_hazardous_surface"]["value"],
+        "unknown"
+    );
+    assert_eq!(second.items[0].findings["road_closed"]["value"], "negative");
+    assert_eq!(second.items[0].findings.as_object().unwrap().len(), 4);
+    assert_eq!(
+        ops.review(&old, 1, None).await.unwrap().items[0].findings["road_condition"]["value"],
+        "obstructed"
+    );
+    ops.publish(&old).await.unwrap();
+    assert!(matches!(
+        ops.publish(&current).await,
+        Err(PersistError::InvalidRequest(_))
+    ));
+    ops.withdraw(&old).await.unwrap();
+    ops.publish(&current).await.unwrap();
+    assert!(matches!(
+        ops.withdraw(&old).await,
+        Err(PersistError::InvalidRequest(_))
+    ));
+    let coverage = ops
+        .status()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|x| x.pack_sha256 == "c".repeat(64))
+        .unwrap();
+    assert_eq!(coverage.published_topics, ["road_condition"]);
+    assert_eq!(coverage.complete, 2);
+    assert_eq!(coverage.outcomes["road_water"]["affirmed"], 2);
+    assert!(!coverage.outcomes.contains_key("road_impact"));
+    assert_eq!(
+        sink.get_archived_product(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .lsr_enrichment
+            .len(),
+        4
+    );
+    sqlx::query("UPDATE products SET enrichment_generation=enrichment_generation+1 WHERE id=$1")
+        .bind(id)
+        .execute(&sink.pool())
+        .await
+        .unwrap();
+    assert!(
+        ops.review(&current, 10, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    let stale = ops
+        .status()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|x| x.pack_sha256 == "c".repeat(64))
+        .unwrap();
+    assert_eq!(stale.complete, 0);
+    assert_eq!(stale.published_topics, ["road_condition"]);
+    ops.withdraw(&current).await.unwrap();
+    assert!(matches!(
+        ops.publish(&current).await,
+        Err(PersistError::InvalidRequest(_))
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM enrichment_results WHERE product_id=$1")
+            .bind(id)
+            .fetch_one(&sink.pool())
+            .await
+            .unwrap(),
+        3
+    );
+    cleanup_rows(&sink, &[file], &[]).await;
 }
 
 #[tokio::test]

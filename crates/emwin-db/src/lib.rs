@@ -63,8 +63,9 @@ mod writer;
 pub use error::{PersistError, PersistResult};
 pub use metadata::{CompletedFileMetadata, build_completed_file_metadata};
 pub use postgres::{
-    AlertContactPointRecord, DEFAULT_MAX_DB_CONNECTIONS, EnrichmentClaim, EnrichmentFailure,
-    EnrichmentResult, PostgresConfig, PostgresMetadataSink,
+    AlertContactPointRecord, DEFAULT_MAX_DB_CONNECTIONS, EnrichmentClaim, EnrichmentCoverage,
+    EnrichmentFailure, EnrichmentOps, EnrichmentResult, EnrichmentReview, EnrichmentRevision,
+    PostgresConfig, PostgresMetadataSink,
 };
 pub use runtime::{
     EnqueueResult, MetadataSink, NoopMetadataSink, PersistRequest, PersistedRequest,

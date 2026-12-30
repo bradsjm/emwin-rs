@@ -4,6 +4,8 @@ CLI application for EMWIN live server workflows. Built on `emwin-live`, `emwin-a
 
 ## Commands
 
+- `enrich`
+  - [Inspect coverage and review Jev evidence](../../docs/jev-enrichment.md#inspect-a-trial) with `status` and `review`. Use `publish` and `withdraw` for one exact topic revision. These commands use the `enrich-worker` feature but do not run the worker or call TypeSafe.
 - `enrich-worker`
   - Run [Jev classification](../../docs/jev-enrichment.md) separately from ingest. Set `TYPESAFE_API_KEY` and `EMWIN_PERSIST_DATABASE_URL`. Use `--family lsr` or `--family warning` with `--since` and a positive `--limit` for a bounded run.
 - `query`
@@ -17,6 +19,7 @@ CLI application for EMWIN live server workflows. Built on `emwin-live`, `emwin-a
 
 ## Output formats
 
+- `enrich` emits one JSON result on success. It writes diagnostics to `stderr`.
 - `query` emits JSON payloads to `stdout` for structured archive reads. `query product-raw` writes bytes to `stdout` only with `--stdout`, otherwise it requires `--output <PATH>`.
 - `server` emits structured `tracing` diagnostics to `stderr` and serves retained payloads over HTTP.
 

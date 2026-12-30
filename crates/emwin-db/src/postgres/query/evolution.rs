@@ -1,5 +1,6 @@
 //! Compare evidence per incident, geography and topic, never across a missing classification.
 use super::{IncidentKey, PersistResult};
+use crate::postgres::{EnrichmentReview, EnrichmentRevision};
 use chrono::{DateTime, Utc};
 use emwin_service::{
     ArchivedProductSummary, NarrativeChange as Change, NarrativeEvidence as Evidence,
@@ -205,7 +206,7 @@ pub(super) async fn compare_narratives(
         // Keep rows without a published classification as gaps.
         let history = histories.entry((area.clone(), topic)).or_default();
         // Missing segment indexes cannot carry evidence or produce a timeline item.
-        let Some(mut event) = history.advance(&row, issued, topic) else {
+        let Some(event) = history.advance(&row, issued, topic) else {
             continue;
         };
         // Use earlier pages only as comparison input.
@@ -216,24 +217,87 @@ pub(super) async fn compare_narratives(
         else {
             continue;
         };
-        // Merge only covered areas sharing both source references and transition semantics.
-        let events = &mut items[index].warning_evolution;
-        if let Some(code) = area {
-            if let Some(same) = events.iter_mut().find(|e| {
-                !e.ugc_codes.is_empty()
-                    && e.topic == topic
-                    && e.segment_index == event.segment_index
-                    && e.change == event.change
-                    && e.history_incomplete == event.history_incomplete
-                    && e.current_evidence == event.current_evidence
-                    && e.previous_evidence == event.previous_evidence
-            }) {
-                same.ugc_codes.push(code);
-                continue;
-            }
-            event.ugc_codes.push(code);
+        group_change(&mut items[index].warning_evolution, event, area);
+    }
+    Ok(())
+}
+
+/// Merge only areas with identical changes and evidence in either the preview or the public timeline.
+fn group_change(
+    events: &mut Vec<WarningEvolution>,
+    mut event: WarningEvolution,
+    area: Option<String>,
+) {
+    if let Some(code) = area {
+        if let Some(same) = events.iter_mut().find(|e| {
+            !e.ugc_codes.is_empty()
+                && e.topic == event.topic
+                && e.segment_index == event.segment_index
+                && e.change == event.change
+                && e.history_incomplete == event.history_incomplete
+                && e.current_evidence == event.current_evidence
+                && e.previous_evidence == event.previous_evidence
+        }) {
+            same.ugc_codes.push(code);
+            return;
         }
-        events.push(event);
+        event.ugc_codes.push(code);
+    }
+    events.push(event);
+}
+
+/// Use the public comparison rules with exactly one candidate revision, never a temporary publication.
+pub(in crate::postgres) async fn preview_narratives(
+    conn: &mut PgConnection,
+    revision: &EnrichmentRevision,
+    items: &mut [EnrichmentReview],
+) -> PersistResult<()> {
+    // Only warning topics reach this path.
+    let topic: NarrativeTopic =
+        serde_json::from_value(serde_json::Value::String(revision.topic.clone()))?;
+    // Fetch all earlier sources for the incidents on this page, including unclassified gaps.
+    let rows = sqlx::query(include_str!("preview_narratives.sql"))
+        .bind(&revision.profile)
+        .bind(&revision.model)
+        .bind(&revision.pack_sha256)
+        .bind(&revision.topic)
+        .bind(items.iter().map(|i| i.product_id).collect::<Vec<_>>())
+        .bind(items.iter().map(|i| i.source_index).collect::<Vec<_>>())
+        .fetch_all(conn)
+        .await?;
+    // The same topic and county can appear in several unrelated warnings on a review page.
+    let mut histories = BTreeMap::<(IncidentKey, Option<String>), History>::new();
+    for row in rows {
+        // Use the event year resolved by the archive rather than the issue year.
+        let key = IncidentKey {
+            office: row.get("office"),
+            phenomena: row.get("phenomena"),
+            significance: row.get("significance"),
+            etn: row.get("etn"),
+            event_year: row.get("event_year"),
+        };
+        // Null county codes are distinct from every named area.
+        let area: Option<String> = row.get("ugc_code");
+        // Advance through all earlier bulletins even when the page starts in the middle.
+        let event = histories
+            .entry((key.clone(), area.clone()))
+            .or_default()
+            .advance(&row, row.get("source_timestamp_utc"), topic);
+        // The archive can include older unindexed segments as gaps only.
+        let Some(segment) = row.get::<Option<i32>, _>("segment_index") else {
+            continue;
+        };
+        // Match both keys so a sibling segment cannot inherit evidence from this one.
+        if let Ok(index) = items
+            .binary_search_by_key(&(row.get::<i64, _>("product_id"), segment), |item| {
+                (item.product_id, item.source_index)
+            })
+        {
+            items[index].incident = Some(key);
+            if let Some(event) = event {
+                group_change(&mut items[index].warning_evolution, event, area);
+            }
+        }
     }
     Ok(())
 }

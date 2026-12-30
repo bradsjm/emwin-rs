@@ -1,5 +1,6 @@
 //! CLI failures keep stdout clean and help must not print credentials.
 //! Parsing alone cannot detect environment values exposed by rendered help.
+//! A missing acknowledgment must stop publication before a connection. DB tests bypass Clap.
 #![cfg(feature = "query")]
 
 use std::process::Command;
@@ -18,6 +19,8 @@ fn help_omits_configured_credentials() {
         "alert-worker",
         #[cfg(feature = "enrich-worker")]
         "enrich-worker",
+        #[cfg(feature = "enrich-worker")]
+        "enrich",
     ] {
         let mut cmd = command();
         for name in [
@@ -43,6 +46,30 @@ fn help_omits_configured_credentials() {
             );
         }
     }
+}
+
+#[cfg(feature = "enrich-worker")]
+#[test]
+fn publication_requires_validation_before_opening_the_archive() {
+    let output = command()
+        .args([
+            "enrich",
+            "--database-url",
+            "not-a-url",
+            "publish",
+            "--profile",
+            "ff-w-v1",
+            "--topic",
+            "flooding",
+            "--model",
+            "jev-1.16.0",
+            "--pack-sha256",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
 }
 
 #[cfg(feature = "enrich-worker")]

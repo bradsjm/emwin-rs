@@ -5,9 +5,9 @@ Jev classifies what a bulletin says. A score describes classification confidence
 ## Start with unpublished results
 
 1. Upgrade the server and archive readers together. The first connection applies pending migrations through `0018_jev_road_labels.sql` on a fresh archive or one on `0016` or `0017`. For earlier schemas, follow the [archive cutover](server-mode.md#incident-identity-and-upgrades).
-2. Verify that `SELECT count(*) FROM enrichment_publications` returns zero on initial deployment. The worker can save results, but the API and Stormscope cannot show them yet.
-3. Get authorization to send the selected archive data to [TypeSafe](https://docs.typesafe.ai/api/system-one). Classification requests can incur charges. Report remarks can contain personal information.
-4. Set `EMWIN_PERSIST_DATABASE_URL` for the intended archive. The worker also accepts `--database-url`. For warnings, give it read access to the retained payload locations.
+2. Set `EMWIN_PERSIST_DATABASE_URL` for the intended archive. The worker also accepts `--database-url`. For warnings, give it read access to the retained payload locations.
+3. [Check the archive](#inspect-a-trial) with `enrich status`. On a new deployment, no revision should list a published topic.
+4. Get authorization to send the selected archive data to [TypeSafe](https://docs.typesafe.ai/api/system-one). Classification requests can incur charges. Report remarks can contain personal information.
 5. Set `TYPESAFE_API_KEY` in the worker environment. The CLI also reads a local `.env`. Do not put the key in a command, browser bundle or source control.
 6. Set `SINCE` to the earliest authorized **ingestion** time in RFC 3339 format, for example `2026-12-29T12:00:00Z`. The lower bound is inclusive. It is not the observation or issue time.
 
@@ -74,15 +74,30 @@ The display uses the lower of the segment and passage scores. A missing citation
 
 ## Inspect a trial
 
-Check worker diagnostics on stderr for claims, requests, retries, completions, abstentions, failures and token counts. Record elapsed time and compare usage and retry rates by family. Inspect the exact revision and outcomes in the trial archive:
+Use the `enrich` commands with an existing archive on migration `0018` or later. They do not apply migrations, contact TypeSafe or start a worker. They require no TypeSafe key. Set `EMWIN_PERSIST_DATABASE_URL` or put `--database-url` between `enrich` and the command name.
 
-```sql
-SELECT profile, model, returned_model, pack_sha256, state, failure_code,
-       count(*) AS subjects, sum(input_tokens) AS inputs, sum(output_tokens) AS outputs
-FROM enrichment_results
-GROUP BY profile, model, returned_model, pack_sha256, state, failure_code
-ORDER BY profile, state;
+```sh
+cargo run -p emwin-cli -- enrich status
 ```
+
+Each item identifies one profile, exact model and full `pack_sha256`. State counts cover reports or segments with a current result row, not all eligible archive products. The `outcomes` counts group decisions by question and value. A single report can have four road decisions. The `published_topics` list includes releases with zero current subjects.
+
+For read-only access, grant `SELECT` on `_sqlx_migrations`, `products`, `enrichment_results`, `enrichment_publications` and `incident_area_history`. Review output can contain personal information from report remarks. Keep the output with the authorized reviewers.
+
+Choose a profile, model and digest from one status item. Choose its [publication topic](#validate-each-topic-before-publication). This shell example uses the flash flood observation topic. Set `PACK` to the 64 lowercase hexadecimal digits from the selected revision.
+
+```sh
+set -- --profile ff-w-v1 --topic flooding --model jev-1.16.0 --pack-sha256 "${PACK:?Set PACK from enrich status}"
+cargo run -p emwin-cli -- enrich review "$@" --limit 20
+```
+
+Review returns up to 20 completed subjects by default. Set `--limit` from 1 to 100. If `next_cursor` is not null, repeat the command with `--cursor` and that value. Keep the same revision. Each page uses one database snapshot ordered by product ID and source index. Restart the review if the source data changes.
+
+- For a report, compare `findings` with the indexed `remark`. A binary score measures support for yes. Use `road_condition` to inspect all four independent labels or the single choice from an older pack.
+- For a warning, compare each finding with its selected passage when available. The `warning_evolution` preview uses earlier bulletins in source order, including predecessors outside the page. An omission cites the earlier bulletin. The preview excludes the v7 forecast answers.
+- Negative and uncertain decisions remain visible for validation. A score is not proof that the model chose the correct answer. Record reference labels before opening the review.
+
+Check worker diagnostics on stderr for claims, requests, retries, completions, abstentions, failures and token counts. Record elapsed time and compare usage and retry rates by family.
 
 Each subject has a 180-second lease and a 150-second processing limit. Each HTTP request has a 10-second timeout. A lost lease or changed source prevents a worker from saving stale results.
 
@@ -134,16 +149,14 @@ An offline check used the original segment answer to rule out possible current f
 
 ## Publish or withdraw a topic
 
-After validation, set the psql variables `profile`, `topic`, `model` and `pack_sha256` to the reviewed values. The transaction selects one exact revision. It replaces the previous publication for that topic.
+Use the exact arguments from the review in the same shell. In addition to read access, the database role needs `INSERT` and `DELETE` on `enrichment_publications`. The CLI requires `--validated` to confirm that you checked the [validation requirements](#validate-each-topic-before-publication). It does not calculate accuracy or certify the revision.
 
-```sql
-BEGIN;
-INSERT INTO enrichment_publications (profile, topic, model, pack_sha256)
-VALUES (:'profile', :'topic', :'model', :'pack_sha256')
-ON CONFLICT (profile, topic) DO UPDATE
-SET model = EXCLUDED.model, pack_sha256 = EXCLUDED.pack_sha256;
-COMMIT;
+```sh
+cargo run -p emwin-cli -- enrich publish "$@" --validated
+cargo run -p emwin-cli -- enrich status
 ```
+
+Publication applies to existing and future matching results. It requires current, complete results for the selected topic. A second publication for that profile and topic fails, even for the same revision. To switch revisions, withdraw the old one first. The topic stays hidden until you publish the new revision.
 
 Check these read paths:
 
@@ -153,12 +166,12 @@ Check these read paths:
 
 The timeline compares warning text in source order within one incident and area. Coverage does not imply that every location experienced the impact. `first_seen` means the first comparable bulletin, not new onset. `introduced` follows absence or withdrawal. `repeated` can follow an omission. `omitted` cites the previous passage and does not establish resolution. Only express cessation or withdrawal supports `explicitly_ended`. A missing predecessor can set `history_incomplete`. The cutoff applies to bulletin time, not classification time. Corrections can change historical comparisons.
 
-To withdraw the reviewed revision, run:
+To withdraw the published revision, use the same four arguments:
 
-```sql
-DELETE FROM enrichment_publications
-WHERE profile = :'profile' AND topic = :'topic'
-  AND model = :'model' AND pack_sha256 = :'pack_sha256';
+```sh
+cargo run -p emwin-cli -- enrich withdraw "$@"
 ```
+
+Withdrawal fails if a different revision is now active or no publication exists. You can withdraw a matching revision even after the last source disappears. If a command fails, check `enrich status` before retrying.
 
 Verify that the next read omits those findings. Withdrawal does not stop charges. Stop the worker separately. Keep source products, stored results and the additive schema. Do not downgrade migrations or replay alert events.

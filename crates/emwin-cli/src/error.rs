@@ -49,7 +49,13 @@ pub enum CliError {
     #[cfg(any(feature = "query", feature = "relay"))]
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
-    #[cfg(any(feature = "query", feature = "alert-worker", feature = "relay"))]
+    /// Report a runtime error without exposing connection credentials.
+    #[cfg(any(
+        feature = "query",
+        feature = "alert-worker",
+        feature = "relay",
+        feature = "enrich-worker"
+    ))]
     #[error("runtime failure: {0}")]
     Runtime(String),
 }

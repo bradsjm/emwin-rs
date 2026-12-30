@@ -32,7 +32,10 @@ mod boundaries;
 mod connection;
 /// Claim and fence asynchronous classifications.
 mod enrichment;
+/// Inspect and publish existing answers without running the worker.
+mod enrichment_ops;
 pub use enrichment::{EnrichmentClaim, EnrichmentFailure, EnrichmentResult};
+pub use enrichment_ops::{EnrichmentCoverage, EnrichmentOps, EnrichmentReview, EnrichmentRevision};
 mod prepare;
 mod query;
 /// Implement the archive query trait for direct use of the Postgres sink.

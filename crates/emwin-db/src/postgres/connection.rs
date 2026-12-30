@@ -9,7 +9,8 @@ use tracing::info;
 #[cfg(test)]
 static CONNECT_POOL_CALLS: AtomicUsize = AtomicUsize::new(0);
 
-pub(super) async fn connect_pool(config: &PostgresConfig) -> PersistResult<PgPool> {
+/// Open a pool without assuming permission to initialize or upgrade the archive.
+pub(super) async fn open_pool(config: &PostgresConfig) -> PersistResult<PgPool> {
     #[cfg(test)]
     CONNECT_POOL_CALLS.fetch_add(1, Ordering::Relaxed);
 
@@ -32,12 +33,20 @@ pub(super) async fn connect_pool(config: &PostgresConfig) -> PersistResult<PgPoo
         application_name = %config.application_name,
         "connecting to postgres"
     );
+    // Apply the same connection limits to operators and normal archive users.
     let pool = PgPoolOptions::new()
         .max_connections(config.max_connections.max(1))
         .acquire_timeout(config.connect_timeout)
         .connect_with(options)
         .await?;
 
+    Ok(pool)
+}
+
+/// Bootstrap the schema only for the normal metadata sink.
+pub(super) async fn connect_pool(config: &PostgresConfig) -> PersistResult<PgPool> {
+    // Operator commands never call this path.
+    let pool = open_pool(config).await?;
     // Reject previous archives before SQLx touches migration metadata.
     let previous: bool = sqlx::query_scalar(
         "SELECT (to_regclass('products') IS NOT NULL OR to_regclass('alerting.source_events') IS NOT NULL)

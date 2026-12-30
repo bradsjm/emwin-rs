@@ -368,14 +368,7 @@ impl ArchiveIssueResponse {
     }
 }
 
-pub(crate) fn write_json<T>(writer: &mut dyn Write, value: &T) -> crate::error::CliResult<()>
-where
-    T: Serialize,
-{
-    serde_json::to_writer(&mut *writer, value)?;
-    writer.write_all(b"\n")?;
-    Ok(())
-}
+pub(crate) use super::write_json;
 
 pub(crate) fn write_raw_bytes(writer: &mut dyn Write, bytes: &[u8]) -> crate::error::CliResult<()> {
     writer.write_all(bytes)?;

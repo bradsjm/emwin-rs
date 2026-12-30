@@ -12,6 +12,7 @@ use emwin_service::FacetDimension;
 mod archive;
 /// Compare published warning evidence in source order.
 mod evolution;
+pub(super) use evolution::preview_narratives;
 mod filters;
 mod incidents;
 mod mappers;
