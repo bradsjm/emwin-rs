@@ -163,7 +163,7 @@ function SearchForm({ product, values, onApply, at }) {
           </label>
           <div class="duo">
             <label>
-              Parser issues
+              Issues
               <DraftSelect name="has_issues" initial={values.has_issues}>
                 <option value="">Any</option>
                 <option value="true">With issues</option>
@@ -669,7 +669,7 @@ export function Incident({
             {current?.issue_count > 0 && (
               <button class="warn" onClick={() => change({ tab: 'issues' })}>
                 <Icon icon={TriangleAlert} />
-                {countOf(current.issue_count, 'parser issue')} · #{selectedId}
+                {countOf(current.issue_count, 'issue')} · #{selectedId}
               </button>
             )}
             <button class="primary wide" onClick={() => openProduct(incident.latest_product_id)}>
@@ -1079,7 +1079,7 @@ export function Inspector({ q, at, rev, change, focus, atlas, back, close, locat
                   Source: p.source,
                   Receiver: p.source_receiver,
                   Office: [p.office_code, p.office_city, p.office_state].filter(Boolean).join(' · '),
-                  'Parser issues': p.issue_count,
+                  Issues: p.issue_count,
                 }}
               />
               {!shapes.length && <p class="notice">No source geometry. See the office and area codes.</p>}

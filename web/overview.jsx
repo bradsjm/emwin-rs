@@ -46,16 +46,25 @@ export function PointCoverage({point, clear, minutes, end, change}) {
 function ratio(n, d) {
   return d === 0 ? 'N/A' : n + ' / ' + d
 }
-// Report the same six extraction outcomes for totals and individual families.
+// Separate product outcomes, individual diagnostics and data gaps for each scope.
 function Coverage({ counts: c }) {
-  return <Facts rows={{
-    Parsed: c.parsed, Partial: c.partial, Unstructured: c.unstructured,
-    Unsupported: c.unsupported, Malformed: c.malformed, Unknown: c.unknown,
-    'Missing required geometry': ratio(c.missing_required_geometry_total, c.required_geometry_total),
-    'Unknown UGC codes': ratio(c.unknown_ugc_identifiers_total, c.ugc_identifiers_total),
-    'Missing METAR reports': ratio(c.metar_missing_reports_total, c.metar_source_reports_total),
-    'Unresolved stations': c.unresolved_stations_total,
-  }} />
+  return <>
+    <Facts rows={{
+      Parsed: c.parsed, Partial: c.partial, Unstructured: c.unstructured,
+      Unsupported: c.unsupported, Malformed: c.malformed, Unknown: c.unknown,
+    }} />
+    <Facts rows={{
+      'Products with diagnostics': c.products_with_issues_total ?? 'Unavailable',
+      'Source date/time contradictions': c.source_contradictions_total ?? 'Unavailable',
+      'Other parser diagnostics': c.parse_issues_total ?? 'Unavailable',
+    }} />
+    <Facts rows={{
+      'Missing required geometry': ratio(c.missing_required_geometry_total, c.required_geometry_total),
+      'Unknown UGC codes': ratio(c.unknown_ugc_identifiers_total, c.ugc_identifiers_total),
+      'Missing METAR reports': ratio(c.metar_missing_reports_total, c.metar_source_reports_total),
+      'Unresolved stations': c.unresolved_stations_total,
+    }} />
+  </>
 }
 // Distinguish a missing stage from a receipt less than a second ago.
 function stage(seconds) {
@@ -108,6 +117,7 @@ function Monitoring({ health, state, tick }) {
         'Other persistence failures': m.persistence_failed_total - m.persistence_unconfirmed_commit_total,
       }} />}
       <h3>Extraction coverage</h3>
+      <small>Partial products kept extracted output; malformed products failed extraction. One product can have multiple diagnostics.</small>
       <h4>All families</h4>
       <Coverage counts={m.extraction_totals} />
       {Object.entries(m.extraction_families).map(([family, counts]) =>
@@ -275,7 +285,7 @@ export function Tray({ q, change, enabled, toggle, rows }) {
             </label>
           </div>
           <label>
-            Parser issues
+            Issues
             <DraftSelect name="issues" initial={q.issues || ''}>
               <option value="">Any</option>
               <option value="yes">With issues</option>

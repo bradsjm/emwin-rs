@@ -90,9 +90,16 @@ beforeAll(async () => {
           persistence_evicted_total: 9, persistence_rejected_total: 10,
           persistence_queue_len: 1, persistence_queue_capacity: 50, persistence_failed_total: 7,
           persistence_retry_exhausted_total: 4, persistence_unconfirmed_commit_total: 2,
-          extraction_totals: counts,
+          extraction_totals: {
+            ...counts, partial: 59, malformed: 1, products_with_issues_total: 59,
+            source_contradictions_total: 153, parse_issues_total: 2,
+          },
           extraction_families: {
-            rwr_bulletin: {...counts, metar_missing_reports_total: 0, metar_source_reports_total: 0},
+            aag_bulletin: {
+              ...counts, parsed: 0, partial: 58, unsupported: 0, products_with_issues_total: 58,
+              source_contradictions_total: 153, parse_issues_total: 0,
+            },
+            rwr_bulletin: {...counts, malformed: 1, metar_missing_reports_total: 0, metar_source_reports_total: 0},
           },
         })
       }
@@ -169,7 +176,7 @@ beforeAll(async () => {
                   },
                 ],
               },
-              issues: [{ message: 'Check source', code: 'partial' }],
+              issues: [{ message: 'Check source', code: 'shef_creation_date_mismatch' }],
             },
           },
         })
@@ -185,7 +192,10 @@ beforeAll(async () => {
             product_id: 4,
             source_timestamp_utc: 1750000000,
             product_json: {
-              issues: [{ code: 'partial', message: '<b>parser text</b>', line: 'bad source line' }],
+              issues: [
+                { code: 'aag_temporal_conflict', message: 'Forecast before issue time' },
+                { code: 'invalid_aag_period', message: '<b>parser text</b>', line: 'bad source line' },
+              ],
             },
           },
         })
@@ -475,6 +485,8 @@ test('SSE refresh, freeze, recovery, API errors, filters and optional geometry',
   await see(p, 'No mapped geometry')
   await click(p, 'Issues')
   await see(p, '<b>parser text</b>')
+  await see(p, 'Source date/time contradiction')
+  await see(p, 'Parser diagnostic')
   await click(p, 'Raw')
   await see(p, 'Not found')
   await p.close()
@@ -678,6 +690,7 @@ test('year-qualified timeline cursor, historical cutoff, binary source and keybo
   await click(p, 'Later bulletin')
   await click(p, 'Issues')
   await see(p, 'Check source')
+  await see(p, 'Source date/time contradiction')
   await click(p, 'Open latest product')
   await click(p, 'Raw')
   await see(p, 'Binary payload')
@@ -786,7 +799,18 @@ test('operations distinguishes feed stalls, losses, health failures and worker i
         ['Processing failed', '6'], ['Persistence evicted', '9'], ['Persistence rejected', '10'],
         ['Unconfirmed commits', '2'],
       ]) expect(await fact(label).innerText()).toBe(expected)
+      await p.getByText('aag_bulletin', {exact:true}).click()
+      for (const [label, total, family] of [
+        ['Partial', '59', '58'], ['Malformed', '1', '0'],
+        ['Products with diagnostics', '59', '58'], ['Source date/time contradictions', '153', '153'],
+        ['Other parser diagnostics', '2', '0'],
+      ]) {
+        expect(await fact(label).first().innerText()).toBe(total)
+        expect(await fact(label).nth(1).innerText()).toBe(family)
+      }
       await p.getByText('rwr_bulletin', {exact:true}).click()
+      expect(await fact('Source date/time contradictions').last().innerText()).toBe('Unavailable')
+      expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
       expect(await fact('Missing METAR reports').last().innerText()).toBe('N/A')
       feed = 'stale'
       poll = '2020-01-01T12:00:00Z'

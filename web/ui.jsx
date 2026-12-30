@@ -179,18 +179,23 @@ export function Facts({ rows }) {
     </dl>
   )
 }
-// Surface parser quality without relying on a change of color.
+// Match the two source contradiction codes counted in emwin-parser/src/quality.rs.
 export function Issues({ issues = [] }) {
   return issues.length ? (
     issues.map((i, n) => (
       <section class="notice" key={n}>
+        <div>
+          {i.code === 'aag_temporal_conflict' || i.code === 'shef_creation_date_mismatch'
+            ? 'Source date/time contradiction'
+            : 'Parser diagnostic'}
+        </div>
         <b>{i.code}</b>
         <p>{i.message}</p>
         {i.line && <pre>{i.line}</pre>}
       </section>
     ))
   ) : (
-    <p class="empty">No parser issues reported.</p>
+    <p class="empty">No issues reported.</p>
   )
 }
 // Keep long lists bounded to one page without discarding access to older results.
@@ -226,7 +231,7 @@ export function ProductRow({ product: p, open }) {
           {p.filename} ·{' '}
           {new Date(p.source_timestamp_utc * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC
         </small>
-        {p.issue_count > 0 && <small class="warn">{countOf(p.issue_count, 'parser issue')}</small>}
+        {p.issue_count > 0 && <small class="warn">{countOf(p.issue_count, 'issue')}</small>}
       </span>
       <Icon icon={ChevronRight} />
     </button>
