@@ -56,14 +56,15 @@ If the segment confirms current flooding and does not report an end, the result 
 
 When both direct answers are negative at 0.90 confidence or higher, the result is `not_mentioned`. This result means the segment confirms neither current flooding nor its end, even if it includes a forecast. It does not mean that flooding ended. The timeline can compare observations even when the forecast is uncertain.
 
-The archive keeps the four raw answers for `flooding` and records the forecast separately as `outlook`. The worker checks whether the forecaster says flooding may already have started and whether the forecaster predicts future flooding. Each required answer must reach 0.90 confidence.
+The archive keeps the four raw answers for `flooding` and records the forecast separately as `outlook`. The worker checks whether the forecaster says flooding may already have started and whether the forecaster predicts future flooding. Each required `Yes` or `No` answer must reach 0.90 confidence.
 
 | May already have started | Future flooding predicted | `outlook` |
-|---|---|---|
+| --- | --- | --- |
 | Yes | Any answer | `conditional` |
 | No | Yes | `anticipated` |
 | No | No | `none` |
-| Unclear or below threshold on a required answer | | `unknown` |
+| No | Unclear or below 0.90 | `unknown` |
+| Unclear or below 0.90 | Any answer | `unknown` |
 
 "Ongoing or expected to begin" is `conditional`. "Expected to begin shortly" alone is `anticipated`. A rain forecast or a routine list of locations alone gives `none`. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
 
