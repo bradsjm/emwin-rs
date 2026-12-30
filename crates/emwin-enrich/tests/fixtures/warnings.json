@@ -116,13 +116,15 @@
       "phenomena": "FF",
       "topic": "flooding",
       "text": "Flash flooding is ongoing or expected to begin shortly.",
-      "value": "conditional"
+      "value": "not_mentioned",
+      "outlook": "conditional"
     },
     {
       "phenomena": "FF",
       "topic": "flooding",
       "text": "Flash flooding is expected to begin shortly.",
-      "value": "anticipated"
+      "value": "not_mentioned",
+      "outlook": "anticipated"
     },
     {
       "phenomena": "FF",

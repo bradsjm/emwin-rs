@@ -32,26 +32,22 @@ fn flood_reply(topic: &str, q: &Value, expected: &str, score: f64) -> Option<Val
 }
 
 #[test]
-fn flood_resolution_requires_consistent_direct_evidence_before_outlook() {
+fn only_compatible_direct_evidence_establishes_observation_continuity() {
     let yes = ("yes", 0.90);
     let no = ("no", 0.96);
-    let conditional = ("conditional", 0.95);
-    let weak = ("anticipated", 0.899);
-    for (actual, ended, outlook, expected) in [
-        (yes, no, conditional, ("affirmed", 0.90)),
-        (no, yes, weak, ("explicitly_ended", 0.90)),
-        (no, no, conditional, ("conditional", 0.95)),
-        (no, no, ("none", 0.98), ("none", 0.96)),
-        (no, no, ("anticipated", 0.90), ("anticipated", 0.90)),
-        (no, no, weak, ("unknown", 0.899)),
-        (no, no, ("unclear", 0.98), ("unknown", 0.96)),
-        (yes, yes, conditional, ("unknown", 0.90)),
-        (("unclear", 0.98), no, conditional, ("unknown", 0.96)),
-        (no, ("unclear", 0.92), conditional, ("unknown", 0.92)),
-        (("no", 0.899), yes, conditional, ("unknown", 0.899)),
-        (yes, ("no", 0.899), conditional, ("unknown", 0.899)),
+    for (actual, ended, expected) in [
+        (yes, no, ("affirmed", 0.90)),
+        (no, yes, ("explicitly_ended", 0.90)),
+        (no, no, ("none", 0.96)),
+        (("no", 0.90), no, ("none", 0.90)),
+        (yes, yes, ("unknown", 0.90)),
+        (("unclear", 0.98), no, ("unknown", 0.96)),
+        (no, ("unclear", 0.92), ("unknown", 0.92)),
+        (("no", 0.899), yes, ("unknown", 0.899)),
+        (yes, ("no", 0.899), ("unknown", 0.899)),
+        (no, ("no", 0.899), ("unknown", 0.899)),
     ] {
-        assert_eq!(resolve_flood(actual, ended, outlook), expected);
+        assert_eq!(resolve_flood(actual, ended), expected);
     }
 }
 
@@ -174,7 +170,7 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
 }
 
 #[tokio::test]
-async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
+async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them() {
     let s = server().await;
     let client = JevClient::local(&s).await;
     let mut calls = Requests::default();
@@ -187,11 +183,26 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
     let text = format!(
         "{tags}\n\nWater covers Main Street.\nflash flood ...observed\n\nFLASH FLOODING IS ONGOING."
     );
-    for (assessment, confidence, expected) in [
-        ("conditional", 0.899, "unknown"),
-        ("conditional", 0.90, "conditional"),
-        ("anticipated", 0.90, "anticipated"),
-        ("affirmed", 0.90, "affirmed"),
+    for (assessment, direct_score, outlook, outlook_score, expected, forecast) in [
+        (
+            "none",
+            0.97,
+            "conditional",
+            0.899,
+            "not_mentioned",
+            "unknown",
+        ),
+        ("none", 0.90, "unclear", 0.99, "not_mentioned", "unknown"),
+        (
+            "none",
+            0.97,
+            "anticipated",
+            0.90,
+            "not_mentioned",
+            "anticipated",
+        ),
+        ("none", 0.899, "conditional", 0.95, "unknown", "conditional"),
+        ("affirmed", 0.90, "anticipated", 0.62, "affirmed", "unknown"),
     ] {
         let _mock = Mock::given(method("POST"))
             .respond_with(move |req: &Request| {
@@ -209,7 +220,9 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
                         if options.get("p002").is_some() {
                             assert!(options.get("p001").is_none());
                             answers[topic] = selected(q,"p002",0.81);
-                        } else if let Some(answer) = flood_reply(topic, q, assessment, confidence) {
+                        } else if topic == "flooding_outlook" {
+                            answers[topic] = selected(q, outlook, outlook_score);
+                        } else if let Some(answer) = flood_reply(topic, q, assessment, direct_score) {
                             answers[topic] = answer;
                         } else {
                             assert!(options.get("conditional").is_none());
@@ -224,7 +237,20 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
         let result = classify_segment(&client, "ff-w-v1", &json!({}), &text, &mut calls)
             .await
             .unwrap();
-        assert_eq!(result["flooding"]["value"], expected);
+        let finding = &result["flooding"];
+        assert_eq!(finding["value"], expected);
+        assert_eq!(finding["score"], direct_score);
+        let resolved = if expected == "affirmed" {
+            &finding["assessment"]
+        } else {
+            &finding["answer"]
+        };
+        assert_eq!(resolved["outlook"], forecast);
+        assert_eq!(resolved["inputs"]["flooding_outlook"]["choice"], outlook);
+        assert_eq!(
+            resolved["inputs"]["flooding_outlook"]["confidence"],
+            outlook_score
+        );
         if expected == "affirmed" {
             assert_eq!(
                 result["flooding"]["evidence"]["text"],
@@ -236,12 +262,8 @@ async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
                 result["flooding"]["answer"]["confidence"],
                 result["flooding"]["score"]
             );
-            assert_eq!(
-                result["flooding"]["answer"]["inputs"]["flooding_outlook"]["choice"],
-                assessment
-            );
-            if expected != "unknown" {
-                assert_eq!(result["flooding"]["answer"]["choice"], expected);
+            if expected == "not_mentioned" {
+                assert_eq!(resolved["choice"], "none");
             }
         }
     }
@@ -329,7 +351,9 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
                     let mut answers = json!({});
                     for (topic, q) in body["questions"].as_object().unwrap() {
                         let flood = if case["topic"] == "flooding" {
-                            case["value"].as_str().unwrap()
+                            case["outlook"]
+                                .as_str()
+                                .unwrap_or_else(|| case["value"].as_str().unwrap())
                         } else {
                             "none"
                         };
@@ -386,6 +410,9 @@ async fn controlled_warning_cases_use_only_the_hazard_topics() {
             );
             let answer = &result[c["topic"].as_str().unwrap()];
             assert_eq!(answer["value"], c["value"]);
+            if let Some(outlook) = c.get("outlook") {
+                assert_eq!(&answer["answer"]["outlook"], outlook);
+            }
             if matches!(
                 c["value"].as_str().unwrap(),
                 "affirmed" | "explicitly_ended"

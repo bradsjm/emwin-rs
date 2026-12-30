@@ -139,13 +139,12 @@ fn flood_questions() -> BTreeMap<String, Question> {
     ].map(|(id, question)| (id.into(), question)).into()
 }
 
-/// Resolve direct evidence first, then distinguish forecasts from silence.
-fn resolve_flood<'a>(
+/// Resolve observation continuity from the two direct answers alone.
+fn resolve_flood(
     (actual, actual_score): (&str, f64),
     (ended, ended_score): (&str, f64),
-    (outlook, outlook_score): (&'a str, f64),
-) -> (&'a str, f64) {
-    // A forecast cannot override an observation or establish an ending.
+) -> (&'static str, f64) {
+    // Both decisions must meet the threshold before an omission can be established.
     let score = actual_score.min(ended_score);
     if score < ACCEPT {
         return ("unknown", score);
@@ -153,14 +152,7 @@ fn resolve_flood<'a>(
     match (actual, ended) {
         ("yes", "no") => ("affirmed", score),
         ("no", "yes") => ("explicitly_ended", score),
-        ("no", "no") => {
-            // Omission requires a reliable reading of the forecast language too.
-            let score = score.min(outlook_score);
-            match outlook {
-                "conditional" | "anticipated" | "none" if score >= ACCEPT => (outlook, score),
-                _ => ("unknown", score),
-            }
-        }
+        ("no", "no") => ("none", score),
         _ => ("unknown", score),
     }
 }
@@ -213,7 +205,7 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
                     base,
                     flood_questions(),
                     FLOOD_TAGS,
-                    "v5: exclude tags; require compatible observation and cessation; outlook only after two negatives; minimum required score",
+                    "v6: exclude tags; minimum compatible direct score for observations and omissions; independent outlook",
                 ))?
             } else {
                 base
@@ -311,15 +303,21 @@ pub(crate) async fn classify_segment(
             let actual = &assessments["flooding_actual"];
             // Distinguish the end of flooding from the end of a warning.
             let ended = &assessments["flooding_ended"];
-            // This input matters only without an observation or an explicit end.
+            // Retain the raw forecast even if the wording is ambiguous.
             let outlook = &assessments["flooding_outlook"];
-            // Store the resolved score in the shape consumed by the incident history.
-            let (meaning, score) =
-                resolve_flood(decision(actual)?, decision(ended)?, decision(outlook)?);
+            // An uncertain forecast is distinct from a confident lack of forecast.
+            let forecast = match decision(outlook)? {
+                (choice @ ("conditional" | "anticipated" | "none"), score) if score >= ACCEPT => {
+                    choice
+                }
+                _ => "unknown",
+            };
+            // Only the observation score controls the incident history.
+            let (meaning, score) = resolve_flood(decision(actual)?, decision(ended)?);
             (
                 meaning,
                 score,
-                json!({"choice":meaning,"confidence":score,
+                json!({"choice":meaning,"confidence":score,"outlook":forecast,
                 "inputs":{"flooding_actual":actual,"flooding_ended":ended,"flooding_outlook":outlook}}),
             )
         } else {
@@ -341,10 +339,10 @@ pub(crate) async fn classify_segment(
             );
         } else {
             // These non-assertions never imply that actual flooding has ended.
-            let value = match meaning {
-                "none" if score >= ACCEPT => "not_mentioned",
-                "anticipated" | "conditional" if score >= ACCEPT => meaning,
-                _ => "unknown",
+            let value = if meaning == "none" && score >= ACCEPT {
+                "not_mentioned"
+            } else {
+                "unknown"
             };
             results[id] = json!({"answer":assessment,"score":score,"value":value});
         }

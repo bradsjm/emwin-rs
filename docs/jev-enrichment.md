@@ -40,7 +40,7 @@ A fully blocked road counts as obstructed. Only an explicit closure or statement
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
 
-The v5 revision changes only the flash flood question pack. The profile stays `ff-w-v1`, but its `pack_sha256` changes. Existing publication rows do not release v5 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
+The v6 revision changes only how the worker interprets flash flood answers. The profile stays `ff-w-v1`, but its `pack_sha256` changes. Existing publication rows do not release v6 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. The worker cannot cite them as narrative evidence. If no narrative text remains after tag removal, the worker skips the segment.
 
@@ -50,11 +50,13 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The v5 flash flood assessment asks eight questions in one request. Three questions determine one `flooding` result: current flooding, an explicit end and the forecast. Each required answer must reach 0.90 confidence. The worker uses the lowest required score and saves all three answers for review.
+The v6 flash flood assessment asks eight questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. A separate forecast answer cannot change this score.
 
 If the segment confirms current flooding and does not report an end, the result is `affirmed`. If it reports an end without current flooding, the result is `explicitly_ended`. A forecast cannot override either finding. Conflicting or uncertain answers about current flooding and its end produce `unknown`.
 
-When both direct answers are negative, the forecast determines the result. A forecast of future flooding is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional`. No forecast gives `not_mentioned`. These outcomes let the timeline compare confirmed observations and do not state that flooding ended.
+When both direct answers are negative, `not_mentioned` means the segment confirms neither current flooding nor its end. The timeline can compare observations even if the forecast is uncertain.
+
+The archive keeps all three raw answers and records the forecast separately as `outlook`. A forecast of future flooding is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional`. No forecast gives `none`. An unclear answer or a forecast score below 0.90 gives `unknown`.
 
 For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
