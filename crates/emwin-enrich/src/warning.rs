@@ -169,83 +169,6 @@ fn resolve_outlook(
     }
 }
 
-/// Identify geographic boilerplate without dropping mixed passages or assigning roles by position.
-fn paragraph_role(id: &str) -> Question {
-    Question::Choice {
-        instructions: format!("What role does paragraph {id} play? Read that paragraph in full. A list heading such as 'locations that will experience flooding include' introduces geography, not an independent prediction."),
-        criteria: [
-            ("location_list", "Only a routine list of affected places or a continuation of that list. No independent event details."),
-            ("mixed", "Lists places but also gives independent information such as timing, a site-specific prediction, observation, impact or instruction."),
-            ("other", "Not a routine location list. Includes reports, forecasts, guidance, administrative headers and codes."),
-            ("unclear", "Cannot determine the role."),
-        ].map(|(id, meaning)| (id.into(), meaning.into())).into(),
-    }
-}
-
-/// Reject a conflicting reinterpretation of a previously confident required decision.
-fn contradicts((first, confidence): (&str, f64), (second, _): (&str, f64)) -> bool {
-    confidence >= ACCEPT && matches!(first, "yes" | "no") && first != second
-}
-
-/// Revisit an uncertain outlook only when Jev identifies a geographic list.
-async fn review_outlook(
-    client: &JevClient,
-    state: &Value,
-    paragraphs: &BTreeMap<String, String>,
-    questions: &BTreeMap<String, Question>,
-    assessments: &BTreeMap<String, Answer>,
-    assessment: &mut Value,
-    requests: &mut Requests,
-) -> Result<(), EnrichmentError> {
-    // Each question names its paragraph because the model does not see question keys.
-    let roles = paragraphs
-        .keys()
-        .map(|id| (id.clone(), paragraph_role(id)))
-        .collect();
-    // One batch covers the original IDs, including any gaps from tag removal.
-    let answers = client.classify(state, &roles, requests).await?;
-    // Mixed and uncertain passages cannot justify a second assessment.
-    let lists: Vec<_> = answers
-        .iter()
-        .filter_map(|(id, answer)| match answer {
-            Answer::Choice {
-                choice, confidence, ..
-            } if choice == "location_list" && *confidence >= ACCEPT => Some(id),
-            _ => None,
-        })
-        .collect();
-    assessment["paragraph_roles"] = json!(answers);
-    if lists.is_empty() || lists.len() == paragraphs.len() {
-        return Ok(());
-    }
-    // Remove only trusted lists from the forecast copy. Keep all original IDs for citations.
-    let mut context = state.clone();
-    // Preserve every mixed or uncertain paragraph in the second assessment.
-    let remaining = context["paragraphs"]
-        .as_object_mut()
-        .ok_or(EnrichmentError::Invalid("warning paragraphs"))?;
-    for id in lists {
-        remaining.remove(id);
-    }
-    // Repeat the original forecast questions without revealing earlier answers.
-    let pair = ["flooding_possible_now", "flooding_predicted"]
-        .map(|id| (id.to_owned(), questions[id].clone()))
-        .into();
-    // Preserve the new answers even if a disagreement prevents a decision.
-    let review = client.classify(&context, &pair, requests).await?;
-    assessment["forecast_review"] = json!(review);
-    // Onset takes precedence, so future wording matters only for a negative onset answer.
-    let now = decision(&review["flooding_possible_now"])?;
-    // The independent forecast cannot change the observation score.
-    let future = decision(&review["flooding_predicted"])?;
-    if !contradicts(decision(&assessments["flooding_possible_now"])?, now)
-        && (now.0 == "yes" || !contradicts(decision(&assessments["flooding_predicted"])?, future))
-    {
-        assessment["outlook"] = json!(resolve_outlook(now, future));
-    }
-    Ok(())
-}
-
 /// Restrict attribution to numbered source passages or an explicit refusal.
 fn locations<'a>(paragraphs: impl Iterator<Item = &'a String>) -> BTreeMap<String, String> {
     paragraphs
@@ -294,8 +217,7 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
                     base,
                     flood_questions(),
                     FLOOD_TAGS,
-                    paragraph_role("p001"),
-                    "v8: exclude tags; direct minimum; possible onset first; recheck unknown outlook on nonempty text after excluding confident pure lists; require compatible decisions",
+                    "v7: exclude tags; minimum compatible direct score for observations and omissions; possible onset precedes future forecast",
                 ))?
             } else {
                 base
@@ -401,23 +323,13 @@ pub(crate) async fn classify_segment(
             let forecast = resolve_outlook(decision(possible_now)?, decision(predicted)?);
             // Only the observation score controls the incident history.
             let (meaning, score) = resolve_flood(decision(actual)?, decision(ended)?);
-            // Keep the original inputs separate from the optional role and forecast review.
-            let mut assessment = json!({"choice":meaning,"confidence":score,"outlook":forecast,
+            (
+                meaning,
+                score,
+                json!({"choice":meaning,"confidence":score,"outlook":forecast,
                 "inputs":{"flooding_actual":actual,"flooding_ended":ended,
-                "flooding_possible_now":possible_now,"flooding_predicted":predicted}});
-            if forecast == "unknown" {
-                review_outlook(
-                    client,
-                    &state,
-                    &paragraphs,
-                    &assess,
-                    &assessments,
-                    &mut assessment,
-                    requests,
-                )
-                .await?;
-            }
-            (meaning, score, assessment)
+                "flooding_possible_now":possible_now,"flooding_predicted":predicted}}),
+            )
         } else {
             // Other topics still have a single provider assessment.
             let (meaning, score) = decision(&assessments[id])?;

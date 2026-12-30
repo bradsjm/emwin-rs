@@ -20,7 +20,7 @@ cargo run -p emwin-cli -- enrich-worker --family warning --since "$SINCE" --limi
 
 The worker checks authentication once per run. The model list can contain only aliases. Each classification must return `jev-1.16.0`. The worker rejects any other version. Neither the server nor the alert worker starts this process.
 
-**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most 10 LSR requests, 100 flash flood requests or 50 tornado or severe thunderstorm requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
+**The limit counts claims, not requests or dollars.** A bounded run stops at the limit or when no claim is due. Ten first attempts use at most ten LSR requests or eighty warning requests. A crash or retry can repeat a request. Without a limit, the worker checks for new work every two seconds when idle. Stop it with Ctrl+C. Resume with the same family and time.
 
 The worker reads committed products with a stored content digest. Older rows without this digest remain ineligible. Do not replay archive writes to fill these gaps. A correction that changes the digest or parsed JSON starts a new generation. Readers immediately ignore results for older generations. Identical deliveries reuse completed work for the same model and question pack.
 
@@ -29,7 +29,7 @@ The worker reads committed products with a stored content digest. Older rows wit
 | Profile | Evidence and context | Requests per attempt |
 | --- | --- | --- |
 | `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with 13 questions. |
-| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to two forecast review requests, up to one paragraph search and up to six passage checks. |
+| `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to one paragraph search and up to six passage checks. |
 | `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One assessment, up to one paragraph search and up to three passage checks. |
 
 Requests also include shared interpretation rules, examples and question definitions. The worker checks warning payload bytes against the stored SHA-256 digest. It verifies segment identity against archived VTEC codes. It skips ambiguous, unsupported or mismatched segments and segments over 128 paragraphs or 16 KiB. It does not truncate text.
@@ -40,7 +40,7 @@ A fully blocked road counts as obstructed. Only an explicit closure or statement
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
 
-The v8 revision adds a review of uncertain flash flood forecasts. Only the `ff-w-v1` pack hash (`pack_sha256`) changes. Existing publication rows do not release v8 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
+The v7 revision changes only the flash flood forecast questions and how the worker interprets their answers. The profile stays `ff-w-v1`, but its `pack_sha256` changes. Existing publication rows do not release v7 results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. The worker cannot cite them as narrative evidence. If no narrative text remains after tag removal, the worker skips the segment.
 
@@ -50,7 +50,7 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The initial flash flood assessment asks nine questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. The two forecast answers cannot change the `flooding` result or its score.
+The v7 flash flood assessment asks nine questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. The two forecast answers cannot change the `flooding` result or its score.
 
 If the segment confirms current flooding and does not report an end, the result is `affirmed`. If it reports an end without current flooding, the result is `explicitly_ended`. A forecast cannot override either finding. Conflicting or uncertain answers about current flooding and its end produce `unknown`.
 
@@ -66,13 +66,7 @@ The archive keeps the four raw answers for `flooding` and records the forecast s
 | No | Unclear or below 0.90 | `unknown` |
 | Unclear or below 0.90 | Any answer | `unknown` |
 
-"Ongoing or expected to begin" is `conditional`. "Expected to begin shortly" alone is `anticipated`. A rain forecast or a routine list of locations alone does not predict flooding.
-
-If the initial `outlook` is `unknown`, Jev identifies the role of each paragraph in one request. Only a routine list of places with confidence of at least 0.90 qualifies for a second forecast assessment. A list with a separate observation, instruction or site-specific forecast does not qualify.
-
-The worker removes qualifying lists only from the second forecast assessment. It repeats the two forecast questions with the remaining paragraphs. If no list qualifies or no other paragraphs remain, the forecast stays `unknown`. The worker applies the same thresholds and keeps `unknown` if a required answer contradicts a confident initial answer.
-
-The archive keeps the initial answers, any paragraph roles in `paragraph_roles` and any new answers in `forecast_review`. These extra answers cannot change observation results, scores or citations. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
+"Ongoing or expected to begin" is `conditional`. "Expected to begin shortly" alone is `anticipated`. A rain forecast or a routine list of locations alone gives `none`. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
 
 For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
@@ -113,6 +107,18 @@ Publish validated LSR topics first, then evaluate each warning profile independe
 | `to-w-v1`, `sv-w-v1` | `reported_damage`, `rescues`, `shelter_now` |
 
 Use one `road_condition` publication for all four road labels. Older packs still return at most one road label. Validate each v4 label separately before publishing the group: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
+
+### Flash flood forecast trial (v8)
+
+The worker keeps the v7 flash flood pack. Two v8 trials tested whether routine lists of places caused uncertain forecasts. Neither resolved any of the 11 cases with a location list and no independent forecast. The worker still records an uncertain forecast as `unknown`.
+
+Two AI reviewers independently labeled each of 66 public warning segments before classification. They used separate sessions of the same model and agreed on 64 forecast labels. Both trials reused the original Jev answers and the 0.90 threshold.
+
+- Marking the lists as geographic context added 43 requests. The results stayed at 38 correct forecasts, 26 abstentions and no incorrect forecasts.
+- Removing the lists from the forecast check resolved one abstention correctly and one incorrectly. The Boise warning said "Flash flooding is expected to be occurring." Jev classified this as future flooding instead of possible current flooding.
+- On 11 additional segments from different offices, both v7 and the removal trial produced eight correct forecasts and three abstentions.
+
+These targeted samples do not establish accuracy on live traffic. The forecast remains separate from confirmed observations and does not control the incident timeline.
 
 ## Publish or withdraw a topic
 
