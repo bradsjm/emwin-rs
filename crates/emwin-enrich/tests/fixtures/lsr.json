@@ -79,9 +79,14 @@
       "exclude": ["road_closed"]
     },
     {
-      "text": "Police closed Route 4 due to debris.",
+      "text": "Police closed Route 4 as a precaution.",
       "labels": ["road_closed"],
       "exclude": ["road_obstructed"]
+    },
+    {
+      "text": "Debris and floodwater on Highway 52. Crews closed both lanes.",
+      "labels": ["road_closed", "road_obstructed", "road_water"],
+      "exclude": ["road_hazardous_surface"]
     },
     {
       "text": "No injuries. Estimated gust 60 mph.",

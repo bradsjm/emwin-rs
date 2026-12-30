@@ -98,7 +98,19 @@
       "phenomena": "FF",
       "topic": "flooding",
       "text": "Flash flooding is ongoing or expected to begin shortly.",
-      "value": "not_mentioned"
+      "value": "conditional"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "Flash flooding is expected to begin shortly.",
+      "value": "anticipated"
+    },
+    {
+      "phenomena": "FF",
+      "topic": "flooding",
+      "text": "Flooding is expected elsewhere. Police report water over city streets.",
+      "value": "affirmed"
     },
     {
       "phenomena": "FF",

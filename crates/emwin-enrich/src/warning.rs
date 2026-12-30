@@ -31,6 +31,8 @@ fn rules(profile: &str) -> String {
 
 /// Decide meaning across all paragraphs before attributing any passage.
 const ASSESS: &str = "What does the entire warning segment explicitly say about this topic? Repeated supporting statements agree. An unrelated ending or a forecast alone is not a mention:";
+/// Separate confident descriptions of unconfirmed flooding from uncertain interpretation.
+const ASSESS_FLOOD: &str = "How does this segment describe flooding? Use the strongest direct narrative evidence. Actual inundation takes priority over mixed or forecast wording. If no flooding is confirmed, distinguish the standard either/or wording from a prediction alone:";
 /// Locate a passage without ranking the finding itself.
 const LOCATE: &str = "Select one paragraph that independently supports the required meaning. Prefer the most explicit statement. If equivalent, choose the earliest. Use none if no single paragraph suffices.";
 /// Check only the chosen evidence without revealing the earlier decision.
@@ -102,6 +104,18 @@ fn decisions(verification: bool) -> BTreeMap<String, String> {
     ].map(|(key, description)| (key.into(), description.into())).into()
 }
 
+/// Only the whole-segment flooding assessment distinguishes forecasts from absent coverage.
+fn flood_decisions() -> BTreeMap<String, String> {
+    [
+        ("affirmed", "Actual flooding explicitly reported or observed, even if more is expected."),
+        ("explicitly_ended", "Floodwaters have receded or flooding expressly ended. Not merely easing, rain ending or a cancellation."),
+        ("conditional", "Flooding is ongoing OR expected to begin, or may already be occurring. The author leaves onset open. No independent confirmation."),
+        ("anticipated", "Flooding is forecast or possible, with no statement that it might already be happening."),
+        ("none", "No report, forecast or express end of flooding. Rain, a warning title, typical impacts and safety advice alone do not count."),
+        ("unclear", "Irreconcilable or unintelligible evidence. The either/or formula has its own category."),
+    ].map(|(key, description)| (key.into(),description.into())).into()
+}
+
 /// Restrict attribution to numbered source passages or an explicit refusal.
 fn locations<'a>(paragraphs: impl Iterator<Item = &'a String>) -> BTreeMap<String, String> {
     paragraphs
@@ -128,26 +142,51 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
     PROFILES[1..]
         .iter()
         .map(|&profile| {
-            Ok((
-                profile.into(),
+            // The two non-flood packs retain their original request and revision.
+            let base = pack_sha256(&(
+                profile,
+                topics(profile),
+                rules(profile),
+                ASSESS,
+                LOCATE,
+                VERIFY,
+                decisions(false),
+                decisions(true),
+                locations([String::from("p001")].iter()),
+                "v2: matching semantic decisions; locator routes only",
+                MAX_BYTES,
+                MAX_PARAGRAPHS,
+                ACCEPT,
+            ))?;
+            // Include the extra assessment choices and the pre-classification tag policy.
+            let revision = if profile == "ff-w-v1" {
                 pack_sha256(&(
-                    profile,
-                    topics(profile),
-                    rules(profile),
-                    ASSESS,
-                    LOCATE,
-                    VERIFY,
-                    decisions(false),
-                    decisions(true),
-                    locations([String::from("p001")].iter()),
-                    "v2: matching semantic decisions; locator routes only",
-                    MAX_BYTES,
-                    MAX_PARAGRAPHS,
-                    ACCEPT,
-                ))?,
-            ))
+                    base,
+                    ASSESS_FLOOD,
+                    flood_decisions(),
+                    FLOOD_TAGS,
+                    "v4: exclude tag lines; forecast-only is not confirmation",
+                ))?
+            } else {
+                base
+            };
+            Ok((profile.into(), revision))
         })
         .collect()
+}
+
+/// Exclude official flash flood codes, not narrative descriptions of a hazard.
+const FLOOD_TAGS: [&str; 2] = ["FLASHFLOOD", "FLASHFLOODDAMAGETHREAT"];
+
+/// Separate official tag lines from the narrative before any classification step.
+fn flood_tag(line: &str) -> bool {
+    // Ignore spacing variations only in the structured field name.
+    let Some((field, _)) = line.split_once("...") else {
+        return false;
+    };
+    // Compare complete field names so a sentence about flash flooding remains eligible.
+    let key = field.split_ascii_whitespace().collect::<String>();
+    FLOOD_TAGS.iter().any(|tag| key.eq_ignore_ascii_case(tag))
 }
 
 /// Assess each topic, locate evidence for strong findings and verify passages in isolation.
@@ -162,15 +201,31 @@ pub(crate) async fn classify_segment(
         return Err(EnrichmentError::Skip("segment_too_long"));
     }
     // Parser conditioning already removes CRs and trailing whitespace on each line.
-    let paragraphs: BTreeMap<_, _> = text
+    let mut paragraphs: BTreeMap<_, _> = text
         .split("\n\n")
         .map(|s| s.trim_matches('\n'))
         .filter(|s| !s.trim().is_empty())
         .enumerate()
-        .map(|(i, s)| (format!("p{:03}", i + 1), s))
+        .map(|(i, s)| (format!("p{:03}", i + 1), s.to_owned()))
         .collect();
     if paragraphs.is_empty() || paragraphs.len() > MAX_PARAGRAPHS {
         return Err(EnrichmentError::Skip("paragraph_count"));
+    }
+    // Preserve original paragraph IDs, including gaps left by tag-only paragraphs.
+    if profile == "ff-w-v1" {
+        paragraphs.retain(|_, passage| {
+            if passage.lines().any(flood_tag) {
+                *passage = passage
+                    .lines()
+                    .filter(|line| !flood_tag(line))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+            }
+            !passage.trim().is_empty()
+        });
+        if paragraphs.is_empty() {
+            return Err(EnrichmentError::Skip("no_narrative"));
+        }
     }
     // Use the same interpretation rules for the whole segment and each isolated passage.
     let rules = rules(profile);
@@ -182,11 +237,17 @@ pub(crate) async fn classify_segment(
     let assess = definitions
         .iter()
         .map(|(&id, definition)| {
+            // Forecast and conditional meanings are specific to flooding, not other topics.
+            let (prompt, criteria) = if id == "flooding" {
+                (ASSESS_FLOOD, flood_decisions())
+            } else {
+                (ASSESS, decisions(false))
+            };
             (
                 id.into(),
                 Question::Choice {
-                    instructions: format!("{ASSESS} {definition}"),
-                    criteria: decisions(false),
+                    instructions: format!("{prompt} {definition}"),
+                    criteria,
                 },
             )
         })
@@ -212,11 +273,11 @@ pub(crate) async fn classify_segment(
                 },
             );
         } else {
-            // A high-confidence absence is the only path to an omission.
-            let value = if score >= ACCEPT && meaning == "none" {
-                "not_mentioned"
-            } else {
-                "unknown"
+            // These non-assertions never imply that actual flooding has ended.
+            let value = match meaning {
+                "none" if score >= ACCEPT => "not_mentioned",
+                "anticipated" | "conditional" if score >= ACCEPT => meaning,
+                _ => "unknown",
             };
             results[id] = json!({"answer":assessment,"score":score,"value":value});
         }
@@ -245,7 +306,7 @@ pub(crate) async fn classify_segment(
     }
     for (paragraph_id, questions) in groups {
         // The provider can only choose a paragraph from the validated vocabulary.
-        let passage = paragraphs[paragraph_id];
+        let passage = &paragraphs[paragraph_id];
         // Do not reveal the initial interpretation, scores or surrounding paragraphs.
         let state = json!({"source":meta,"rules":rules,"role":"selected warning paragraph","passage":passage});
         for (id, answer) in client.classify(&state, &questions, requests).await? {

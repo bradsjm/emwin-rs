@@ -110,6 +110,69 @@ async fn weak_locator_cannot_hide_verified_findings_or_supply_missing_evidence()
 }
 
 #[tokio::test]
+async fn flood_tags_are_not_evidence_and_forecast_uncertainty_is_not_absence() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    let mut calls = Requests::default();
+    let tags = "FLASH FLOOD...OBSERVED\nFLASH FLOOD DAMAGE THREAT...CATASTROPHIC";
+    assert!(matches!(
+        classify_segment(&client, "ff-w-v1", &json!({}), tags, &mut calls).await,
+        Err(EnrichmentError::Skip(_))
+    ));
+    assert_eq!(calls.count, 0);
+    let text = format!(
+        "{tags}\n\nWater covers Main Street.\nflash flood ...observed\n\nFLASH FLOODING IS ONGOING."
+    );
+    for (assessment, confidence, expected) in [
+        ("conditional", 0.899, "unknown"),
+        ("conditional", 0.90, "conditional"),
+        ("anticipated", 0.90, "anticipated"),
+        ("affirmed", 0.90, "affirmed"),
+    ] {
+        let _mock = Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let state = &body["state"];
+                let mut answers = json!({});
+                for (topic,q) in body["questions"].as_object().unwrap() {
+                    if state["passage"].is_string() {
+                        assert_eq!(state["passage"], "Water covers Main Street.");
+                        assert!(q["criteria"].get("conditional").is_none());
+                        answers[topic] = selected(q,"affirmed",0.98);
+                    } else {
+                        assert_eq!(state["paragraphs"],json!({"p002":"Water covers Main Street.","p003":"FLASH FLOODING IS ONGOING."}));
+                        let options = &q["criteria"];
+                        if options.get("p002").is_some() {
+                            assert!(options.get("p001").is_none());
+                            answers[topic] = selected(q,"p002",0.81);
+                        } else if topic == "flooding" {
+                            answers[topic] = selected(q,assessment,confidence);
+                        } else {
+                            assert!(options.get("conditional").is_none());
+                            answers[topic] = selected(q,"none",0.99);
+                        }
+                    }
+                }
+                ResponseTemplate::new(200).set_body_json(reply(answers))
+            })
+            .expect(if expected=="affirmed" {3} else {1})
+            .mount_as_scoped(&s).await;
+        let result = classify_segment(&client, "ff-w-v1", &json!({}), &text, &mut calls)
+            .await
+            .unwrap();
+        assert_eq!(result["flooding"]["value"], expected);
+        if expected == "affirmed" {
+            assert_eq!(
+                result["flooding"]["evidence"]["text"],
+                "Water covers Main Street."
+            );
+        } else {
+            assert!(result["flooding"].get("evidence").is_none());
+        }
+    }
+}
+
+#[tokio::test]
 async fn disputed_polarity_or_missing_citation_never_becomes_a_change() {
     let s = server().await;
     let client = JevClient::local(&s).await;

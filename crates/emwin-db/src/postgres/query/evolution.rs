@@ -56,7 +56,7 @@ impl History {
         // Preserve the earlier passage even when the current report omits it.
         let previous_evidence = self.last.clone();
         // An unknown breaks continuity, including any earlier affirmative source.
-        let change = match mention(row).unwrap_or(Mention::Gap) {
+        let change = match mention(row, topic).unwrap_or(Mention::Gap) {
             Mention::Gap => {
                 *self = Self {
                     end,
@@ -113,12 +113,20 @@ impl History {
 }
 
 /// Require a matching verified paragraph before exposing either explicit state.
-fn mention(row: &sqlx::postgres::PgRow) -> Option<Mention> {
+fn mention(row: &sqlx::postgres::PgRow, topic: NarrativeTopic) -> Option<Mention> {
     // Read optional model data defensively without affecting required official fields.
     let finding: serde_json::Value = row.try_get("finding").ok()?;
-    // Only a confident selector absence can establish an omission.
+    // An omission concerns the confirmed observation, not a forecast or the end of a hazard.
     let value = finding["value"].as_str()?;
     if value == "not_mentioned" && finding["answer"]["choice"] == "none" {
+        return Some(Mention::Absent);
+    }
+    if matches!(value, "anticipated" | "conditional")
+        && row.try_get::<&str, _>("profile").ok()? == "ff-w-v1"
+        && topic == NarrativeTopic::Flooding
+        && finding["answer"]["choice"] == value
+        && finding["answer"]["confidence"] == finding["score"]
+    {
         return Some(Mention::Absent);
     }
     if !matches!(value, "affirmed" | "explicitly_ended") || finding["answer"]["choice"] != value {

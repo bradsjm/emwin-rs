@@ -4,7 +4,7 @@ Jev classifies what a bulletin says. A score describes classification confidence
 
 ## Start with unpublished results
 
-1. Upgrade the server and archive readers together. The first connection applies migration `0017_jev_enrichment.sql` to a fresh archive or one on `0016`. For earlier schemas, follow the [archive cutover](server-mode.md#incident-identity-and-upgrades).
+1. Upgrade the server and archive readers together. The first connection applies pending migrations through `0018_jev_road_labels.sql` on a fresh archive or one on `0016` or `0017`. For earlier schemas, follow the [archive cutover](server-mode.md#incident-identity-and-upgrades).
 2. Verify that `SELECT count(*) FROM enrichment_publications` returns zero on initial deployment. The worker can save results, but the API and Stormscope cannot show them yet.
 3. Get authorization to send the selected archive data to [TypeSafe](https://docs.typesafe.ai/api/system-one). Classification requests can incur charges. Report remarks can contain personal information.
 4. Set `EMWIN_PERSIST_DATABASE_URL` for the intended archive. The worker also accepts `--database-url`. For warnings, give it read access to the retained payload locations.
@@ -28,25 +28,29 @@ The worker reads committed products with a stored content digest. Older rows wit
 
 | Profile | Evidence and context | Requests per attempt |
 | --- | --- | --- |
-| `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with ten questions. |
+| `lsr-v1` | One joined remark, event type, reporting source and magnitude qualifier when available. No sibling observations. | Zero for empty remarks. Otherwise one request with 13 questions. |
 | `ff-w-v1` | One accepted flash flood warning segment, office, hazard, issue time and action. | One assessment, up to one paragraph search and up to six passage checks. |
 | `to-w-v1`, `sv-w-v1` | The same fields for tornado or severe thunderstorm warnings and follow-up statements. | One assessment, up to one paragraph search and up to three passage checks. |
 
 Requests also include shared interpretation rules, examples and question definitions. The worker checks warning payload bytes against the stored SHA-256 digest. It verifies segment identity against archived VTEC codes. It skips ambiguous, unsupported or mismatched segments and segments over 128 paragraphs or 16 KiB. It does not truncate text.
 
-LSR labels require a yes score or choice confidence of at least 0.90. Scores at or below 0.10 mean no for binary questions. Intermediate binary scores and uncertain choices produce no label. The worker asks two independent road questions in the same request. The first checks for an actual road impact. The second identifies the condition. Both must reach 0.90 for a road label. The displayed score is the condition confidence.
+Each LSR question requires a yes score of at least 0.90 for a positive finding. Scores at or below 0.10 mean no. Intermediate scores produce no label. The worker asks independently about closures, obstructions, water and hazardous surfaces. A report of debris and floodwater on a road can support both obstruction and water. Each label has its own score.
 
-A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. The archive retains the separate `road_impact` answer for evaluation, even when the condition is uncertain. The API does not expose this answer as an LSR label.
+A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. The archive retains the separate `road_impact` answer for evaluation. It neither adds nor suppresses individual labels. The API does not expose it.
 
-The revised LSR and flash flood question packs keep their existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
+The v4 LSR and flash flood question packs keep their existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
+
+The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. They cannot serve as narrative citations. If only tags remain, the worker skips the segment.
 
 The warning worker checks each topic in three stages:
 
 1. Jev assesses the whole segment. Only `none` at confidence 0.90 or higher establishes `not_mentioned`.
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
+
+For `flooding`, the worker records two more outcomes at 0.90 or higher. A forecast alone is `anticipated`. Wording such as “ongoing or expected to begin” is `conditional` unless another passage confirms flooding. Neither outcome confirms flooding or says it ended. Both let the timeline compare confirmed observations. For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
 The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation produces `unknown`, not an omission. Missing and unknown results break comparison continuity. For flash floods, the worker distinguishes rainfall, predicted hazards and observed water. Floodwater still on roads supports an affirmed `flooding` finding even after the rain stops. A `flooded_crossings` finding requires direct evidence of flooding at that site. Immediate instructions to climb to safety count as `higher_ground`, including directions for people who encounter floodwater.
 
@@ -84,7 +88,7 @@ Publish validated LSR topics first, then evaluate each warning profile independe
 | `ff-w-v1` | `flooding`, `flooded_crossings`, `rescues`, `higher_ground`, `camper_guidance`, `evacuation_order` |
 | `to-w-v1`, `sv-w-v1` | `reported_damage`, `rescues`, `shelter_now` |
 
-For `road_condition`, validate all four labels before publishing: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
+Use one `road_condition` publication for all four labels. Older packs still return at most one road label. Validate each v4 label separately before publishing the group: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
 
 ## Publish or withdraw a topic
 
