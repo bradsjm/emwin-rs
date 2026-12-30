@@ -468,7 +468,7 @@ function Narrative({ item, areas, openProduct }) {
           )}
           {change.history_incomplete && <small>Earlier bulletin history is incomplete.</small>}
           {change.change === 'omitted' && (
-            <p>This segment of bulletin #{item.product_id} no longer mentions this. It does not say the situation ended.</p>
+            <p>This segment of bulletin #{item.product_id} does not confirm the earlier finding. It does not say the situation ended.</p>
           )}
           {[change.current_evidence, change.previous_evidence].map((source, i) => source && (
             <div>

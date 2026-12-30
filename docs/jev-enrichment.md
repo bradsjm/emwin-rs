@@ -36,13 +36,13 @@ Requests also include shared interpretation rules, examples and question definit
 
 Each LSR question requires a yes score of at least 0.90 for a positive finding. Scores at or below 0.10 mean no. Intermediate scores produce no label. The worker asks independently about closures, obstructions, water and hazardous surfaces. A report of debris and floodwater on a road can support both obstruction and water. Each label has its own score.
 
-A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. The archive retains the separate `road_impact` answer for evaluation. It neither adds nor suppresses individual labels. The API does not expose it.
+A fully blocked road counts as obstructed. Only an explicit closure or statement that the road is impassable counts as closed. A road name alone does not establish an obstruction. The archive retains the separate `road_impact` answer for evaluation. It does not add or suppress individual labels. The API does not expose `road_impact` as an LSR label.
 
 The v4 LSR and flash flood question packs keep their existing profile names. The worker uses a new `pack_sha256` for each revised profile. Existing publication rows do not release these results. If you reuse an earlier `--since` time, the worker can reclassify earlier products and incur new charges.
 
 The LSR worker asks separately about contact with electrical equipment, physical damage and service interruptions. A tree resting on a power line affects the line but does not prove damage. A broken line does not prove an outage. The additional `power_equipment_affected` result is for evaluation only. The API does not expose it as an LSR label.
 
-The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. They cannot serve as narrative citations. If only tags remain, the worker skips the segment.
+The worker numbers the original paragraphs before it removes `FLASH FLOOD...` and `FLASH FLOOD DAMAGE THREAT...` tag lines from flash flood classification requests. The original bulletin retains these official tags. The worker cannot cite them as narrative evidence. If no narrative text remains after tag removal, the worker skips the segment.
 
 The warning worker checks each topic in three stages:
 
@@ -50,7 +50,7 @@ The warning worker checks each topic in three stages:
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-For `flooding`, the worker records two more outcomes at 0.90 or higher. A forecast alone is `anticipated`. Wording such as “ongoing or expected to begin” is `conditional` unless another passage confirms flooding. Neither outcome confirms flooding or says it ended. Both let the timeline compare confirmed observations. For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
+For `flooding`, the worker records two more outcomes at 0.90 or higher. A forecast alone is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional` unless another passage confirms flooding. Neither outcome confirms flooding or states that it ended, and both let the timeline compare confirmed observations. For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
 The display uses the lower of the segment and passage scores. A missing citation, disagreement or uncertain interpretation produces `unknown`, not an omission. Missing and unknown results break comparison continuity. For flash floods, the worker distinguishes rainfall, predicted hazards and observed water. Floodwater still on roads supports an affirmed `flooding` finding even after the rain stops. A `flooded_crossings` finding requires direct evidence of flooding at that site. Immediate instructions to climb to safety count as `higher_ground`, including directions for people who encounter floodwater.
 
@@ -88,7 +88,7 @@ Publish validated LSR topics first, then evaluate each warning profile independe
 | `ff-w-v1` | `flooding`, `flooded_crossings`, `rescues`, `higher_ground`, `camper_guidance`, `evacuation_order` |
 | `to-w-v1`, `sv-w-v1` | `reported_damage`, `rescues`, `shelter_now` |
 
-Use one `road_condition` publication for all four labels. Older packs still return at most one road label. Validate each v4 label separately before publishing the group: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
+Use one `road_condition` publication for all four road labels. Older packs still return at most one road label. Validate each v4 label separately before publishing the group: `road_closed`, `road_obstructed`, `road_water` and `road_hazardous_surface`.
 
 ## Publish or withdraw a topic
 

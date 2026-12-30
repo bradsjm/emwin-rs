@@ -598,7 +598,7 @@ test('Jev findings stay with visible reports and the selected warning step', asy
       const url=origin+'?incident='+identity(other)
       await p.goto(url)
       await see(p,'Rescues are underway.')
-      await see(p,'This segment of bulletin #3 no longer mentions this')
+      await see(p,'This segment of bulletin #3 does not confirm the earlier finding. It does not say the situation ended.')
       await see(p,'Rescues · omitted')
       const repeated = p.locator('.narrative .stat').filter({hasText:'Flooding · repeated'})
       await repeated.getByText('Same wording as the current source.').waitFor()

@@ -30,9 +30,9 @@ The public crate surface stays narrow. These modules are internal implementation
 
 ## Operations
 
-Migration `0017` adds [Jev results and publication controls](../../docs/jev-enrichment.md) to an archive on `0016`. Migration `0018` lets a report show multiple road labels under the existing publication control. Existing rows without a verified content digest remain ineligible.
+Migration `0017` adds [Jev results and publication controls](../../docs/jev-enrichment.md) to an archive on `0016`. Migration `0018` lets a report show multiple road labels under the existing `road_condition` publication control. Existing rows without a verified content digest remain ineligible.
 
-Use a fresh PostgreSQL/PostGIS database and a separate payload path for migration `0016`. Startup detects populated EMWIN archives without the `0016` schema and refuses to start before SQLx runs migrations; reconnecting to an archive already on `0016` succeeds. Read the [cutover instructions](../../docs/server-mode.md#incident-identity-and-upgrades) before connecting. The embedded NWS boundary edition is 2026-04-16. Run `uv run --script scripts/generate_map_data.py` from the workspace root to rebuild the display boundaries from the pinned public archives. The worker drains its queue on shutdown, but writes can still be lost. See [archive recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
+Use a fresh PostgreSQL/PostGIS database and a separate payload path for migration `0016`. Startup detects populated EMWIN archives without the `0016` schema and refuses to start before SQLx runs migrations. Reconnecting to an archive on `0016` or later succeeds. Read the [cutover instructions](../../docs/server-mode.md#incident-identity-and-upgrades) before connecting. The embedded NWS boundary edition is 2026-04-16. Run `uv run --script scripts/generate_map_data.py` from the workspace root to rebuild the display boundaries from the pinned public archives. The worker drains its queue on shutdown, but writes can still be lost. See [archive recovery](../../docs/server-mode.md#archive-shutdown-and-recovery).
 
 ## Validation
 
