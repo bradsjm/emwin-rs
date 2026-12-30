@@ -596,6 +596,8 @@ test('Jev findings stay with visible reports and the selected warning step', asy
         if (new URL(req.url()).pathname === '/v1/products/4') warningLoads++
       })
       const url=origin+'?incident='+identity(other)
+      // Keep the active-area lookup on the same clock while the initial map snapshot loads.
+      await p.clock.setFixedTime(new Date(1750000100000))
       await p.goto(url)
       await see(p,'Rescues are underway.')
       await see(p,'This segment of bulletin #3 does not confirm the earlier finding. It does not say the situation ended.')
