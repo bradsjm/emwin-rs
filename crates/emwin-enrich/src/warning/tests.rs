@@ -1,5 +1,6 @@
 //! Protect the semantic gate from split locator scores and unsupported transitions.
 //! Only these HTTP tests exercise routing and agreement on real segment boundaries.
+//! Incomplete forecast coverage must not manufacture an absence or change a verified observation.
 use super::*;
 use crate::client::tests::{reply, server};
 use flate2::read::GzDecoder;
@@ -230,7 +231,11 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                     } else {
                         assert_eq!(state["paragraphs"],json!({"p002":"Water covers Main Street.","p003":"FLASH FLOODING IS ONGOING."}));
                         let options = &q["criteria"];
-                        if options.get("p002").is_some() {
+                        if topic.starts_with("p00") {
+                            assert!(topic.starts_with("p002_") || topic.starts_with("p003_"));
+                            assert_eq!(body["questions"].as_object().unwrap().len(), 10);
+                            answers[topic] = selected(q, "unclear", 1.0);
+                        } else if options.get("p002").is_some() {
                             assert!(options.get("p001").is_none());
                             answers[topic] = selected(q,"p002",0.81);
                         } else if topic == "flooding_possible_now" {
@@ -247,7 +252,7 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                 }
                 ResponseTemplate::new(200).set_body_json(reply(answers))
             })
-            .expect(if expected=="affirmed" {3} else {1})
+            .expect((if expected=="affirmed" {3} else {1}) + u64::from(forecast=="unknown"))
             .mount_as_scoped(&s).await;
         let result = classify_segment(&client, "ff-w-v1", &json!({}), &text, &mut calls)
             .await
@@ -283,6 +288,110 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                 assert_eq!(resolved["choice"], "none");
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn paragraph_forecasts_require_evidence_and_keep_original_observations() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    let text = "FLASH FLOOD...OBSERVED\n\nWater covers Main Street. Expect worse flooding.\n\nMore flooding is possible.";
+    // Unspecified facts are confident negatives. A weak or contradictory one prevents recovery.
+    for (override_id, override_choice, score, expected, witnesses) in [
+        ("", "no", 0.90, "anticipated", vec!["p002", "p003"]),
+        ("p003_onset", "yes", 0.90, "conditional", vec!["p003"]),
+        ("p003_onset", "no", 0.8999, "unknown", vec![]),
+        ("p002_geography", "yes", 0.90, "unknown", vec![]),
+        ("p003_withdrawn", "yes", 0.90, "unknown", vec![]),
+        ("p003_onset", "unclear", 1.0, "unknown", vec![]),
+        ("flooding_predicted", "no", 0.90, "unknown", vec![]),
+        ("no_forecast", "no", 0.90, "none", vec![]),
+        ("no_forecast", "no", 0.8999, "unknown", vec![]),
+    ] {
+        let _case = Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let mut answers = json!({});
+                for (topic, q) in body["questions"].as_object().unwrap() {
+                    let (id, confidence) = if topic == override_id {
+                        (override_choice, score)
+                    } else if topic.starts_with("p00") {
+                        let (passage, fact) = topic.split_once('_').unwrap();
+                        assert_eq!(body["questions"].as_object().unwrap().len(), 10);
+                        let original = body["state"]["paragraphs"][passage].as_str().unwrap();
+                        assert!(q["instructions"].as_str().unwrap().contains(original));
+                        match fact {
+                            "future" if override_id == "no_forecast" => ("no", score),
+                            "future" => ("yes", 0.90),
+                            "observed" if passage == "p002" => ("yes", 0.99),
+                            _ => ("no", 0.99),
+                        }
+                    } else if q["criteria"].get("p002").is_some() {
+                        ("p002", 0.60)
+                    } else if body["state"]["passage"].is_string() {
+                        ("affirmed", 0.95)
+                    } else if topic == "flooding_possible_now" || topic == "flooding_predicted" {
+                        ("unclear", 0.45)
+                    } else if let Some(answer) = flood_reply(topic, q, "affirmed", 0.97) {
+                        answers[topic] = answer;
+                        continue;
+                    } else {
+                        ("none", 0.99)
+                    };
+                    answers[topic] = selected(q, id, confidence);
+                }
+                ResponseTemplate::new(200).set_body_json(reply(answers))
+            })
+            .expect(4)
+            .mount_as_scoped(&s)
+            .await;
+        let mut calls = Requests::default();
+        let r = classify_segment(&client, "ff-w-v1", &json!({}), text, &mut calls)
+            .await
+            .unwrap();
+        let a = &r["flooding"]["assessment"];
+        assert_eq!(a["outlook"], expected, "{override_id} at {score}");
+        assert_eq!(a["paragraph_review"]["support"], json!(witnesses));
+        assert_eq!(
+            a["paragraph_review"]["answers"]["p002_observed"]["confidence"],
+            0.99
+        );
+        assert_eq!(a["inputs"]["flooding_possible_now"]["choice"], "unclear");
+        assert_eq!(r["flooding"]["value"], "affirmed");
+        assert_eq!(r["flooding"]["score"], 0.95);
+        assert_eq!(r["flooding"]["evidence"]["paragraph_id"], "p002");
+        assert_eq!(calls.usage.input_tokens, 80);
+    }
+}
+
+#[tokio::test]
+async fn oversized_paragraph_batch_leaves_the_forecast_open_without_truncation() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    Mock::given(method("POST"))
+        .respond_with(|req: &Request| {
+            let body: Value = req.body_json().unwrap();
+            let mut answers = json!({});
+            for (id, q) in body["questions"].as_object().unwrap() {
+                answers[id] =
+                    flood_reply(id, q, "none", 0.8).unwrap_or_else(|| selected(q, "none", 0.99));
+            }
+            ResponseTemplate::new(200).set_body_json(reply(answers))
+        })
+        .expect(2)
+        .mount(&s)
+        .await;
+    for text in ["Listed city.\n\n".repeat(128), "s".repeat(16384)] {
+        let mut calls = Requests::default();
+        let r = classify_segment(&client, "ff-w-v1", &json!({}), &text, &mut calls)
+            .await
+            .unwrap();
+        assert_eq!(r["flooding"]["answer"]["outlook"], "unknown");
+        assert_eq!(
+            r["flooding"]["answer"]["paragraph_review"]["status"],
+            "oversize"
+        );
+        assert_eq!(calls.count, 1);
     }
 }
 

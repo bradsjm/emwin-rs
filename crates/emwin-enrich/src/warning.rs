@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+/// Review uncertain forecasts separately from the observed warning evidence.
+mod outlook;
+
 /// Apply both thresholds before rounding any score.
 const ACCEPT: f64 = 0.90;
 /// Limit the text before any provider request.
@@ -217,6 +220,7 @@ pub(crate) fn revisions() -> Result<BTreeMap<String, String>, EnrichmentError> {
                     base,
                     flood_questions(),
                     FLOOD_TAGS,
+                    outlook::revision()?,
                     "v7: exclude tags; minimum compatible direct score for observations and omissions; possible onset precedes future forecast",
                 ))?
             } else {
@@ -320,16 +324,25 @@ pub(crate) async fn classify_segment(
             // A location list alone is not a prediction for this event.
             let predicted = &assessments["flooding_predicted"];
             // Resolve the two wording questions without reference to observation confidence.
-            let forecast = resolve_outlook(decision(possible_now)?, decision(predicted)?);
+            let now = decision(possible_now)?;
+            // Keep the original future prediction to guard against a contradictory recovery.
+            let future = decision(predicted)?;
+            // Leave settled outlooks and all original answers intact.
+            let forecast = resolve_outlook(now, future);
             // Only the observation score controls the incident history.
             let (meaning, score) = resolve_flood(decision(actual)?, decision(ended)?);
-            (
-                meaning,
-                score,
-                json!({"choice":meaning,"confidence":score,"outlook":forecast,
+            // Keep the archive-only review separate from the source of an observation.
+            let mut assessment = json!({"choice":meaning,"confidence":score,"outlook":forecast,
                 "inputs":{"flooding_actual":actual,"flooding_ended":ended,
-                "flooding_possible_now":possible_now,"flooding_predicted":predicted}}),
-            )
+                "flooding_possible_now":possible_now,"flooding_predicted":predicted}});
+            if forecast == "unknown" {
+                // Review the same complete, tag-filtered segment without disclosing earlier answers.
+                let (resolved, review) =
+                    outlook::review(client, &state, &paragraphs, now, future, requests).await?;
+                assessment["outlook"] = json!(resolved);
+                assessment["paragraph_review"] = review;
+            }
+            (meaning, score, assessment)
         } else {
             // Other topics still have a single provider assessment.
             let (meaning, score) = decision(&assessments[id])?;
