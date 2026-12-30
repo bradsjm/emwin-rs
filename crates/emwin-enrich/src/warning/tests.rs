@@ -212,7 +212,9 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                     } else {
                         assert_eq!(state["paragraphs"],json!({"p002":"Water covers Main Street.","p003":"FLASH FLOODING IS ONGOING."}));
                         let options = &q["criteria"];
-                        if options.get("p002").is_some() {
+                        if options.get("location_list").is_some() {
+                            answers[topic] = selected(q,"other",0.99);
+                        } else if options.get("p002").is_some() {
                             assert!(options.get("p001").is_none());
                             answers[topic] = selected(q,"p002",0.81);
                         } else if topic == "flooding_possible_now" {
@@ -229,7 +231,7 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
                 }
                 ResponseTemplate::new(200).set_body_json(reply(answers))
             })
-            .expect(if expected=="affirmed" {3} else {1})
+            .expect(if expected=="affirmed" {3} else {1} + u64::from(forecast=="unknown"))
             .mount_as_scoped(&s).await;
         let result = classify_segment(&client, "ff-w-v1", &json!({}), &text, &mut calls)
             .await
@@ -264,6 +266,125 @@ async fn flood_tags_cannot_confirm_observations_and_forecasts_cannot_erase_them(
             if expected == "not_mentioned" {
                 assert_eq!(resolved["choice"], "none");
             }
+        }
+    }
+}
+
+// A geographic list may clarify an uncertain forecast, never replace a site-specific report.
+#[tokio::test]
+async fn only_trusted_pure_lists_prompt_a_separate_forecast_check() {
+    let s = server().await;
+    let client = JevClient::local(&s).await;
+    let text = "FLASH FLOOD...OBSERVED\n\nLocations that will experience flooding include Hillside.\n\nWater covers Main Street. Further flooding is expected by noon.";
+    let yes = ("yes", 0.90);
+    let no = ("no", 0.94);
+    let weak = ("yes", 0.899);
+    for (role, initial, retry, forecast, extra_calls) in [
+        (
+            ("location_list", 0.90),
+            (no, weak),
+            (no, yes),
+            "anticipated",
+            2,
+        ),
+        (("location_list", 0.97), (no, weak), (no, no), "none", 2),
+        (
+            ("location_list", 0.97),
+            (weak, no),
+            (yes, weak),
+            "conditional",
+            2,
+        ),
+        (("location_list", 0.97), (no, weak), (yes, no), "unknown", 2),
+        (("location_list", 0.97), (weak, yes), (no, no), "unknown", 2),
+        (
+            ("location_list", 0.97),
+            (no, weak),
+            (no, weak),
+            "unknown",
+            2,
+        ),
+        (("location_list", 0.899), (no, weak), (no, no), "unknown", 1),
+        (("mixed", 0.99), (no, weak), (no, no), "unknown", 1),
+        (
+            ("location_list", 0.99),
+            (no, yes),
+            (no, no),
+            "anticipated",
+            0,
+        ),
+    ] {
+        let _mock = Mock::given(method("POST"))
+            .respond_with(move |req: &Request| {
+                let body: Value = req.body_json().unwrap();
+                let mut answers = json!({});
+                let follow_up = body["state"]["location_lists"].is_array();
+                let pair = if follow_up { retry } else { initial };
+                for (id, q) in body["questions"].as_object().unwrap() {
+                    let (choice, score) = match id.as_str() {
+                        "p002" => role,
+                        "p003" => ("mixed", 0.99),
+                        "flooding_possible_now" => pair.0,
+                        "flooding_predicted" => pair.1,
+                        "flooding_actual" => yes,
+                        "flooding_ended" => no,
+                        "flooding" if q["criteria"].get("p003").is_some() => ("p003", 0.52),
+                        "flooding" => ("affirmed", 0.99),
+                        _ => ("none", 0.95),
+                    };
+                    answers[id] = selected(q, choice, score);
+                }
+                ResponseTemplate::new(200).set_body_json(reply(answers))
+            })
+            .expect(3 + extra_calls)
+            .mount_as_scoped(&s)
+            .await;
+        let mut calls = Requests::default();
+        let result = classify_segment(&client, "ff-w-v1", &json!({}), text, &mut calls)
+            .await
+            .unwrap();
+        let flood = &result["flooding"];
+        assert_eq!(flood["value"], "affirmed");
+        assert_eq!(flood["score"], 0.90);
+        assert_eq!(flood["evidence"]["paragraph_id"], "p003");
+        let a = &flood["assessment"];
+        assert_eq!(a["outlook"], forecast);
+        assert_eq!(a["inputs"]["flooding_predicted"]["confidence"], initial.1.1);
+        assert_eq!(u64::from(calls.count), 3 + extra_calls);
+        let reqs = s.received_requests().await.unwrap();
+        let sent: Vec<Value> = reqs
+            .iter()
+            .rev()
+            .take(calls.count as usize)
+            .rev()
+            .map(|r| r.body_json().unwrap())
+            .collect();
+        assert_eq!(sent[0]["state"], sent[sent.len() - 2]["state"]);
+        assert!(
+            sent.last().unwrap()["state"]
+                .get("location_lists")
+                .is_none()
+        );
+        if extra_calls >= 1 {
+            assert_eq!(sent[1]["questions"].as_object().unwrap().len(), 2);
+            assert_eq!(a["paragraph_roles"]["p002"]["choice"], role.0);
+            assert_eq!(a["paragraph_roles"]["p003"]["choice"], "mixed");
+        }
+        if extra_calls == 2 {
+            assert_eq!(sent[2]["questions"].as_object().unwrap().len(), 2);
+            assert_eq!(
+                sent[2]["state"]["paragraphs"],
+                sent[0]["state"]["paragraphs"]
+            );
+            assert_eq!(sent[2]["state"]["location_lists"], json!(["p002"]));
+            assert_eq!(
+                a["forecast_review"]["flooding_possible_now"]["choice"],
+                retry.0.0
+            );
+            assert_eq!(
+                a["forecast_review"]["flooding_predicted"]["choice"],
+                retry.1.0
+            );
         }
     }
 }
