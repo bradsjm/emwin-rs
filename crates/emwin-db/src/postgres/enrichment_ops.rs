@@ -63,7 +63,7 @@ impl EnrichmentRevision {
     ) -> PersistResult<Self> {
         if !supported(&profile, &topic) {
             return Err(PersistError::InvalidRequest(
-                "Unsupported topic for this profile. Use road_condition for all four road labels."
+                "Unsupported profile or topic. For lsr-v1, use road_condition for all four road labels."
                     .into(),
             ));
         }
@@ -72,7 +72,7 @@ impl EnrichmentRevision {
             || matches!(model.as_str(), "jev-latest" | "jev-preview")
         {
             return Err(PersistError::InvalidRequest(
-                "Use the exact model version from enrich status.".into(),
+                "Invalid model version. Use the exact model version from enrich status, not an alias.".into(),
             ));
         }
         if pack_sha256.len() != 64
@@ -81,7 +81,7 @@ impl EnrichmentRevision {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         {
             return Err(PersistError::InvalidRequest(
-                "Use all 64 lowercase hexadecimal digits from pack_sha256 in enrich status.".into(),
+                "Invalid pack_sha256 digest. Use all 64 lowercase hexadecimal digits from enrich status.".into(),
             ));
         }
         Ok(Self {
@@ -270,7 +270,7 @@ impl EnrichmentOps {
         .execute(&self.pool)
         .await?;
         if inserted.rows_affected() == 0 {
-            return Err(PersistError::InvalidRequest("No current results or this topic is already published. Check enrich status and withdraw the existing revision before switching.".into()));
+            return Err(PersistError::InvalidRequest("No current complete results exist for this revision and topic, or this topic is already published. Run enrich status and withdraw any existing publication before publishing.".into()));
         }
         Ok(())
     }
@@ -290,7 +290,7 @@ impl EnrichmentOps {
         .await?;
         if deleted.rows_affected() == 0 {
             return Err(PersistError::InvalidRequest(
-                "That revision is not published. Check enrich status for the current revision."
+                "That revision is not published. Run enrich status to check published revisions."
                     .into(),
             ));
         }

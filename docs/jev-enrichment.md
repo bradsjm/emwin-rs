@@ -74,27 +74,27 @@ The display uses the lower of the segment and passage scores. A missing citation
 
 ## Inspect a trial
 
-Use the `enrich` commands with an existing archive on migration `0018` or later. They do not apply migrations, contact TypeSafe or start a worker. They require no TypeSafe key. Set `EMWIN_PERSIST_DATABASE_URL` or put `--database-url` between `enrich` and the command name.
+Use the `enrich` commands with an existing archive on migration `0018` or later. They do not apply migrations, contact TypeSafe or start a worker. They require no TypeSafe key. Set `EMWIN_PERSIST_DATABASE_URL` or put `--database-url` between `enrich` and the subcommand (`status`, `review`, `publish` or `withdraw`).
 
 ```sh
 cargo run -p emwin-cli -- enrich status
 ```
 
-Each item identifies one profile, exact model and full `pack_sha256`. State counts cover reports or segments with a current result row, not all eligible archive products. The `outcomes` counts group decisions by question and value. A single report can have four road decisions. The `published_topics` list includes releases with zero current subjects.
+Each item identifies one profile, exact model and full `pack_sha256`. State counts cover reports or segments with a current result row, not all eligible archive products. The `outcomes` counts group reviewable decisions by question and value, excluding evaluation-only fields such as `outlook`, `road_impact` and `power_equipment_affected`. A single report can have four road decisions. The status output still lists a published revision when zero current subjects remain.
 
-For read-only access, grant `SELECT` on `_sqlx_migrations`, `products`, `enrichment_results`, `enrichment_publications` and `incident_area_history`. Review output can contain personal information from report remarks. Keep the output with the authorized reviewers.
+For read-only access, grant `SELECT` on `_sqlx_migrations`, `products`, `enrichment_results`, `enrichment_publications` and `incident_area_history`. Review output can contain personal information from report remarks. Share review output only with authorized reviewers.
 
-Choose a profile, model and digest from one status item. Choose its [publication topic](#validate-each-topic-before-publication). This shell example uses the flash flood observation topic. Set `PACK` to the 64 lowercase hexadecimal digits from the selected revision.
+Choose a profile, model and `pack_sha256` from one status item. Choose its [publication topic](#validate-each-topic-before-publication). This shell example uses the flash flood observation topic. Set `PACK` to the 64 lowercase hexadecimal digits from the selected revision.
 
 ```sh
 set -- --profile ff-w-v1 --topic flooding --model jev-1.16.0 --pack-sha256 "${PACK:?Set PACK from enrich status}"
 cargo run -p emwin-cli -- enrich review "$@" --limit 20
 ```
 
-Review returns up to 20 completed subjects by default. Set `--limit` from 1 to 100. If `next_cursor` is not null, repeat the command with `--cursor` and that value. Keep the same revision. Each page uses one database snapshot ordered by product ID and source index. Restart the review if the source data changes.
+Review returns up to 20 completed subjects by default. Set `--limit` from 1 to 100. If `next_cursor` is not null, repeat the command with `--cursor` and that value. Keep the same revision. Each page reads one database snapshot ordered by product ID and source index. Restart from the first page if source data changes between pages.
 
 - For a report, compare `findings` with the indexed `remark`. A binary score measures support for yes. Use `road_condition` to inspect all four independent labels or the single choice from an older pack.
-- For a warning, compare each finding with its selected passage when available. The `warning_evolution` preview uses earlier bulletins in source order, including predecessors outside the page. An omission cites the earlier bulletin. The preview excludes the v7 forecast answers.
+- For a warning, compare each finding with its selected passage when available. The `warning_evolution` preview uses earlier bulletins in source order, including predecessors outside the page. An omission cites the earlier bulletin. Review output excludes the v7 forecast answers.
 - Negative and uncertain decisions remain visible for validation. A score is not proof that the model chose the correct answer. Record reference labels before opening the review.
 
 Check worker diagnostics on stderr for claims, requests, retries, completions, abstentions, failures and token counts. Record elapsed time and compare usage and retry rates by family.
@@ -103,7 +103,7 @@ Each subject has a 180-second lease and a 150-second processing limit. Each HTTP
 
 - Timeouts, temporary payload failures and HTTP 408, 429 or 5xx responses use delays of 5, 30 and 120 seconds. A longer valid `Retry-After` takes precedence. The fourth transient failure ends retries.
 - Check credentials, account access, quota and model availability if the worker stops on a provider access or version error. Correct the configuration before restarting. Database errors stop the worker. Unfinished leases expire.
-- Inspect `failure_code` for skipped text and permanent failures. A malformed response cannot publish a partial result. The worker stores provider answers, selected passages, usage and request digests, not credentials or complete requests.
+- Inspect `failure_code` in `enrichment_results` for skipped text and permanent failures. A malformed response cannot publish a partial result. The worker stores provider answers, selected passages, usage and request digests, not credentials or complete requests.
 
 ## Validate each topic before publication
 
@@ -149,7 +149,7 @@ An offline check used the original segment answer to rule out possible current f
 
 ## Publish or withdraw a topic
 
-Use the exact arguments from the review in the same shell. In addition to read access, the database role needs `INSERT` and `DELETE` on `enrichment_publications`. The CLI requires `--validated` to confirm that you checked the [validation requirements](#validate-each-topic-before-publication). It does not calculate accuracy or certify the revision.
+In the same shell, reuse the four target arguments from the review. In addition to read access, the database role needs `INSERT` and `DELETE` on `enrichment_publications`. The CLI requires `--validated` to confirm that you checked the [validation requirements](#validate-each-topic-before-publication). It does not calculate accuracy or certify the revision.
 
 ```sh
 cargo run -p emwin-cli -- enrich publish "$@" --validated

@@ -228,24 +228,28 @@ async fn compare_source_pages_and_late_evidence() {
     );
     let ops = operator().await;
     let target = candidate("ff-w-v1", "rescues", "a");
-    let mut cursor = None;
-    let mut previews = BTreeMap::new();
-    loop {
-        let page = ops.review(&target, 2, cursor.as_deref()).await.unwrap();
-        assert!(
-            !serde_json::to_string(&page)
-                .unwrap()
-                .contains("private-forecast")
-        );
-        for item in page.items {
-            assert_eq!(item.incident.as_ref(), Some(&key));
-            previews.insert(item.product_id, item.warning_evolution);
+    let preview = async |revision: &EnrichmentRevision| {
+        let mut cursor = None;
+        let mut previews = BTreeMap::new();
+        loop {
+            let page = ops.review(revision, 2, cursor.as_deref()).await.unwrap();
+            assert!(
+                !serde_json::to_string(&page)
+                    .unwrap()
+                    .contains("private-forecast")
+            );
+            for item in page.items {
+                assert_eq!(item.incident.as_ref(), Some(&key));
+                previews.insert(item.product_id, item.warning_evolution);
+            }
+            cursor = page.next_cursor;
+            if cursor.is_none() {
+                break;
+            }
         }
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            break;
-        }
-    }
+        previews
+    };
+    let previews = preview(&target).await;
     assert_eq!(previews.len(), 9);
     assert!(
         all()
@@ -282,6 +286,15 @@ async fn compare_source_pages_and_late_evidence() {
         assert!(events(i)[0].history_incomplete);
         assert_eq!(events(i)[0].change, C::FirstSeen);
     }
+    // A weak predecessor is still reviewable, but cannot establish a known absence.
+    sqlx::query("UPDATE enrichment_results SET result_json=jsonb_set(result_json,'{rescues,score}','0.89') WHERE product_id=$1")
+        .bind(ids[0]).execute(&sink.pool()).await.unwrap();
+    let weak = all().await.unwrap().items;
+    assert_eq!(weak[1].warning_evolution[0].change, C::FirstSeen);
+    assert!(weak[1].warning_evolution[0].history_incomplete);
+    let previews = preview(&target).await;
+    assert_eq!(previews[&ids[1]], weak[1].warning_evolution);
+
     // Forecast-only wording is a known baseline for observed flooding, never a withdrawal.
     sqlx::query("UPDATE enrichment_results SET result_json = jsonb_build_object('flooding',result_json->'rescues') WHERE product_id = ANY($1)")
         .bind(&ids[..]).execute(&sink.pool()).await.unwrap();
@@ -301,6 +314,10 @@ async fn compare_source_pages_and_late_evidence() {
     assert_eq!(items[1].warning_evolution[0].change, C::Introduced);
     assert_eq!(items[2].warning_evolution[0].change, C::Omitted);
     assert_eq!(items[4].warning_evolution[0].change, C::Repeated);
+    let flooding = candidate("ff-w-v1", "flooding", "a");
+    let previews = preview(&flooding).await;
+    assert_eq!(previews[&ids[1]], items[1].warning_evolution);
+    assert_eq!(previews[&ids[2]], items[2].warning_evolution);
     let mut cursor = None;
     for item in &items {
         let page = sink
@@ -325,6 +342,11 @@ async fn compare_source_pages_and_late_evidence() {
             .previous_evidence
             .is_none()
     );
+    // The superseded subject must disappear from both the preview and its successors' evidence.
+    let previews = preview(&flooding).await;
+    assert!(!previews.contains_key(&ids[1]));
+    assert_eq!(previews[&ids[2]], corrected[2].warning_evolution);
+    assert_eq!(previews[&ids[4]], corrected[4].warning_evolution);
     sqlx::query(
         "DELETE FROM enrichment_publications WHERE model='test-model' AND profile='ff-w-v1'",
     )

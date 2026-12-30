@@ -8,7 +8,7 @@ use serde_json::json;
 /// Connect to an existing archive, not a worker or a server.
 #[derive(Debug, Args)]
 pub(crate) struct EnrichOptions {
-    /// PostgreSQL archive with migration 0018 already applied.
+    /// PostgreSQL URL for an existing archive on migration 0018 or later.
     #[arg(long, env = "EMWIN_PERSIST_DATABASE_URL", hide_env_values = true)]
     database_url: String,
     /// Operation on stored results.
@@ -19,7 +19,7 @@ pub(crate) struct EnrichOptions {
 /// Each action has its own required flags.
 #[derive(Debug, Subcommand)]
 enum Action {
-    /// Count current subjects and answers by revision and list published topics.
+    /// Count current subjects and decisions by revision and list published topics.
     Status,
     /// Inspect a page of decisions, source evidence and warning changes before publication.
     Review {
@@ -38,7 +38,7 @@ enum Action {
         /// The exact validated revision.
         #[command(flatten)]
         target: Target,
-        /// Confirm that this revision passed the independent validation requirements.
+        /// Confirm that this revision passed the validation requirements.
         #[arg(long, required = true)]
         validated: bool,
     },
@@ -62,7 +62,7 @@ struct Target {
     /// Exact model version from enrich status.
     #[arg(long)]
     model: String,
-    /// Full lowercase question pack digest from enrich status.
+    /// Full 64-character lowercase SHA-256 pack digest from enrich status.
     #[arg(long)]
     pack_sha256: String,
 }
