@@ -46,17 +46,17 @@ The worker numbers the original paragraphs before it removes `FLASH FLOOD...` an
 
 The warning worker checks each topic in three stages:
 
-1. Jev assesses the whole segment. Only `none` at confidence 0.90 or higher establishes `not_mentioned`.
+1. Jev assesses the whole segment. Only `none` at confidence 0.90 or higher establishes `not_mentioned`. For `flooding`, two negative direct answers resolve to `none`.
 2. For assertions and explicit endings at or above 0.90, Jev selects one supporting paragraph per topic. Several paragraphs can support the same finding. The selection score ranks passages but does not measure confidence in the finding.
 3. Jev checks each selected paragraph without the earlier answers or surrounding text. Topics that cite the same paragraph share one request. The paragraph must support the same assertion or ending at confidence 0.90 or higher.
 
-The v6 flash flood assessment asks eight questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. A separate forecast answer cannot change this score.
+The v6 flash flood assessment asks eight questions in one request. Two answers determine the `flooding` observation: current flooding and an explicit end. Each answer must reach 0.90 confidence. The worker uses the lower score for the observation. A separate forecast answer cannot change the `flooding` result or its score.
 
 If the segment confirms current flooding and does not report an end, the result is `affirmed`. If it reports an end without current flooding, the result is `explicitly_ended`. A forecast cannot override either finding. Conflicting or uncertain answers about current flooding and its end produce `unknown`.
 
-When both direct answers are negative, `not_mentioned` means the segment confirms neither current flooding nor its end. The timeline can compare observations even if the forecast is uncertain.
+When both direct answers are negative at 0.90 confidence or higher, the result is `not_mentioned`. This result means the segment confirms neither current flooding nor its end, even if it includes a forecast. It does not mean that flooding ended. The timeline can compare observations even when the forecast is uncertain.
 
-The archive keeps all three raw answers and records the forecast separately as `outlook`. A forecast of future flooding is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional`. No forecast gives `none`. An unclear answer or a forecast score below 0.90 gives `unknown`.
+For each completed flash flood segment, the archive keeps all three raw answers and records the resolved forecast separately as `outlook`. A forecast of future flooding is `anticipated`. Wording such as "ongoing or expected to begin" is `conditional`. No positive forecast of flooding gives `none`. An unclear answer or a forecast score below 0.90 gives `unknown`. The API does not expose `outlook`, and an `unknown` `outlook` does not break timeline continuity.
 
 For example, a first confirmation after a conditional forecast appears as `introduced`. If a forecast replaces a confirmed observation, `omitted` refers to the missing confirmation.
 
